@@ -3,7 +3,7 @@
   "frames": 790,
   "workerMs": 0,
   "maxRssMB": 0,
-  "totalMs": 13037,
+  "totalMs": 12471,
   "speechSource": "transcript words",
   "twoShotSpeakerAccuracy": 0.919,
   "twoShotCoverage": 0.712,
@@ -15,12 +15,12 @@
   "offscreenAttributed": 0,
   "speakerInCrop": {
    "phase6": 0.443,
-   "phase7": 0.925,
+   "phase7": 0.962,
    "steps": 106
   },
   "cropTravelPerMin": {
    "phase6": 0,
-   "phase7": 0.6
+   "phase7": 0.59
   },
   "speakerSwitches": {
    "phase7": 2,
@@ -60,7 +60,7 @@
     "keys": 1
    },
    "p7": {
-    "keys": 12,
+    "keys": 10,
     "recommendations": []
    }
   },

@@ -88,7 +88,11 @@ export const FOLLOW_MAX_SPEED = 0.35;
 export function smoothFollow(keys: { t: number; cx: number; cy: number }[], maxSpeed = FOLLOW_MAX_SPEED): { t: number; cx: number; cy: number }[] {
   if (!keys.length) return [];
   const out = [{ ...keys[0]! }];
-  for (const k of keys.slice(1)) {
+  for (const [j, k] of keys.slice(1).entries()) {
+    // Phase 7: a move too fast for the limit arrives later (before the next key) instead of being cut short;
+    // truncating it left the crop drifting until the next key, possibly many seconds later.
+    const p0 = out.at(-1)!, need = Math.max(Math.abs(k.cx - p0.cx), Math.abs(k.cy - p0.cy)) / maxSpeed, next = keys[j + 2]?.t ?? Infinity;
+    if (k.t - p0.t > 0.05 && need > k.t - p0.t && p0.t + need < next - 0.02) { out.push({ t: Math.round((p0.t + need) * 100) / 100, cx: r2(k.cx), cy: r2(k.cy) }); continue; }
     // Keys ≤ 0.05 s apart mark a cut (hard step): no speed limit there (Phase 7; it used to pan across cuts).
     const prev = out.at(-1)!, dt = Math.max(1e-3, k.t - prev.t), lim = dt <= 0.05 ? Infinity : maxSpeed * dt;
     const step = (a: number, b: number) => a + Math.max(-lim, Math.min(lim, b - a));

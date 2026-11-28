@@ -69,7 +69,7 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     if (fast.length > pages.length * 0.2) add({ code: 'caption-fast', class: 'advisory', msg: `${fast.length}/${pages.length} caption pages exceed 22 characters/s (subtitle guidelines: ≤ 20 cps for adults)`, evidence: [`median page ${r2(median(pages.map((pg) => pg.e - pg.s)))} s`], at: [r2(fast[0]!.s), r2(fast.at(-1)!.e)] });
     const low = words.filter((w) => (w.p ?? 1) < 0.5);
     if (low.length) add({ code: 'low-confidence-caption', class: 'advisory', msg: `${low.length} captioned words have recogniser confidence < 0.5: review them`, evidence: low.slice(0, 6).map((w) => `"${w.w}" at ${r2(w.s)} s (p=${r2(w.p!)})`) });
-    if (o.transcript?.unverified || o.transcript?.approx) add({ code: 'unverified-captions', class: 'objective', msg: `burned-in captions come from ${o.transcript.unverified ?? 'an approximate transcript'} without measured caption-grade accuracy`, evidence: ['docs/phase-7/INTELLIGENCE.md: only Parakeet-TDT measured caption-grade (FLEURS-en WER 9.6 %)'], fixOps: [] });
+    if (o.transcript?.unverified || o.transcript?.approx) add({ code: 'unverified-captions', class: c.captions === true ? 'preference' : 'objective', msg: `burned-in captions (${c.captions === true ? 'explicitly requested' : 'not reviewed'}) come from ${o.transcript.unverified ?? 'an approximate transcript'} without measured caption-grade accuracy`, evidence: ['docs/phase-7/INTELLIGENCE.md: only Parakeet-TDT measured caption-grade (FLEURS-en WER 9.6 %)'], fixOps: [] });
     // Competing text: a graphic with text on screen together with captions for > 1.5 s.
     for (const g of tl.gfx) {
       const t = at(g.ref);
@@ -108,7 +108,11 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const a = analyses.get(p.clip.src), f = p.clip.follow;
     if (!a || !f || f.length < 2) continue;
     const cw = Math.min(1, (a.asset.h * tl.settings.w) / tl.settings.h / a.asset.w);
-    const travel = f.slice(1).reduce((s, k, i) => s + (k.t - f[i]!.t > 0.05 ? Math.abs(k.cx - f[i]!.cx) * (1 - cw) : 0), 0);
+    // Only the movement inside this clip's source range (follow keys may span the whole source).
+    const ox = (t: number) => cropCentre(p.clip, t)[0];
+    let travel = 0;
+    for (let t = p.clip.in; t + 0.1 <= p.clip.out; t += 0.1) travel += Math.abs(ox(t + 0.1) - ox(t)) * (1 - cw);
+    for (const k of f) if (k.t > p.clip.in && k.t < p.clip.out) { const i = f.indexOf(k); if (i > 0 && k.t - f[i - 1]!.t <= 0.05) travel -= Math.abs(k.cx - f[i - 1]!.cx) * (1 - cw); }
     const perMin = (travel / Math.max(1, p.clip.out - p.clip.in)) * 60;
     if (perMin > 1.5) add({ code: 'excessive-crop-motion', class: 'advisory', msg: `clip ${p.clip.id}: the crop travels ${r2(perMin)} frame widths/min`, evidence: [`${f.length} follow keys`], at: [r2(p.start), r2(p.start + p.dur)] });
   }

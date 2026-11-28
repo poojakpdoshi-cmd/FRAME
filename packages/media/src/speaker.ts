@@ -138,11 +138,12 @@ export function activeSpeakers(tracks: FaceTrack[], env: number[], speech: boole
  * speaker moves the crop with an eased 0.5 s move (or a cut at a shot boundary). Rapid alternation
  * between faces that cannot share a crop is reported as a split-screen recommendation.
  */
-export function speakerFraming(tracks: FaceTrack[], windows: SpeakerWindow[], crop: { w: number; h: number }, shots: { t0: number }[] = [], hop = 0.25): { keys: { t: number; cx: number; cy: number }[]; travelPerMin: number; recommendations: Recommendation[] } {
+export function speakerFraming(tracks: FaceTrack[], windows: SpeakerWindow[], crop: { w: number; h: number }, shots: { t0: number }[] = [], hop = 0.25, lead = 0.75): { keys: { t: number; cx: number; cy: number }[]; travelPerMin: number; recommendations: Recommendation[] } {
   const byId = new Map(tracks.map((t) => [t.id, t]));
   const at = (tr: FaceTrack, t: number) => tr.samples.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b));
   const keys: { t: number; cx: number; cy: number }[] = [];
   let prev: { cx: number; cy: number } | undefined, prevFocus: string | undefined, lastSpeaker: string | undefined, travel = 0;
+  let pending: string | undefined, pendingSince = 0;
   const switches: { t: number; split: boolean }[] = [];
   const push = (t: number, cx: number, cy: number) => keys.push({ t: r3(t), cx: r3(cx), cy: r3(cy) });
   for (const w of windows) {
@@ -162,14 +163,23 @@ export function speakerFraming(tracks: FaceTrack[], windows: SpeakerWindow[], cr
     if (!prev || cut) {
       // A new shot starts on its own subject: a hard step at the cut, never a pan across it.
       if (prev && cut) push(cut.t0 - 0.04, prev.cx, prev.cy);
-      push(cut?.t0 ?? w.t, cx, cy); prev = { cx, cy }; prevFocus = focusId; continue;
+      push(cut?.t0 ?? w.t, cx, cy); prev = { cx, cy }; prevFocus = focusId; pending = undefined; continue;
     }
     if (focusId !== prevFocus) {
+      // A group ↔ single framing change must hold for 0.5 s before the crop moves, so faces
+      // drifting in and out of "fit together" or a brief turn do not make the crop oscillate.
+      if (pending !== focusId) { pending = focusId; pendingSince = w.t; }
+      if ((focusId === 'group' || prevFocus === 'group') && w.t - pendingSince < 0.5) continue;
       // Speaker change: ease to the new speaker over 0.5 s unless they already sit near the crop centre.
-      prevFocus = focusId;
-      if (Math.abs(cx - prev.cx) > crop.w * 0.1 || Math.abs(cy - prev.cy) > crop.h * 0.1) { push(w.t, prev.cx, prev.cy); push(w.t + 0.5, cx, cy); travel += Math.abs(cx - prev.cx); prev = { cx, cy }; }
+      const was = prevFocus; prevFocus = focusId; pending = undefined;
+      // Editing is offline: a speaker change starts up to `lead` earlier, compensating the detector's own
+      // latency (0.5 s challenge + one 0.25 s hop), never before the previous key or the shot start.
+      const lastT = keys.at(-1)?.t ?? -Infinity, shotT = shots.filter((sh) => sh.t0 <= w.t).at(-1)?.t0 ?? -Infinity;
+      const start = focusId !== 'group' && focus ? Math.max(w.t - lead, lastT + 0.05, shotT + 0.05, focus.tr.t0) : w.t; void was;
+      if (Math.abs(cx - prev.cx) > crop.w * 0.1 || Math.abs(cy - prev.cy) > crop.h * 0.1) { push(start, prev.cx, prev.cy); push(start + 0.5, cx, cy); travel += Math.abs(cx - prev.cx); prev = { cx, cy }; }
       continue;
     }
+    pending = undefined;
     // Same subject: a dead zone of ±30 % of the crop; beyond it the crop moves only by the excess.
     const ex = (d: number, lim: number) => (Math.abs(d) > lim ? d - Math.sign(d) * lim : 0);
     const dx = ex(cx - prev.cx, crop.w * 0.3), dy = ex(cy - prev.cy, crop.h * 0.3);

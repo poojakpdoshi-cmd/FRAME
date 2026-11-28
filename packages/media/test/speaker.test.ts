@@ -80,3 +80,9 @@ test('rapid alternation between distant faces recommends a split screen', () => 
   const f = speakerFraming(tr, activeSpeakers(tr, env, mask, 0.1, 0, 12).windows, { w: 0.32, h: 1 });
   assert.ok(f.recommendations.some((r) => r.kind === 'split-screen'), JSON.stringify(f.recommendations));
 });
+
+test('smoothing completes a fast move later instead of drifting until the next key', () => {
+  const sm = smoothFollow([{ t: 10, cx: 0.7, cy: 0.5 }, { t: 13, cx: 0.7, cy: 0.5 }, { t: 13.5, cx: 0.37, cy: 0.5 }, { t: 23.75, cx: 0.37, cy: 0.5 }]);
+  const arrive = sm.find((k) => k.cx === 0.37)!;
+  assert.ok(arrive.t > 13.5 && arrive.t < 14.5, JSON.stringify(sm));
+});

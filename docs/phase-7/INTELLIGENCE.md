@@ -63,9 +63,17 @@ not held out). Speech presence from the Parakeet transcript unless noted.
 | Reaction shot wrongly called speaker | 0 / 8 | — | 0 / 8 | 0 / 8 | 2 / 12 | 0 / 8 |
 | Off-screen line attributed to a visible face | 0 | — | 0 | 0 | 0 | 0 |
 | **Speaking face inside the 9:16 crop** — Phase 6 reframe | 0.41 | 0.60 | **0.44** | 0.48 | 0.50 | 0.44 |
-| **Speaking face inside the 9:16 crop** — Phase 7 | 0.91 | 1.00 | **0.93** (106 steps) | 0.96 | 0.95 | 0.93 |
-| In-shot crop travel (frame widths/min) P6 → P7 | 0 → 0.72 | 0 → 0 | 0 → 0.60 | 0.19 → 0.49 | 0 → 0.59 | 0 → 0.62 |
+| **Speaking face inside the 9:16 crop** — Phase 7 | 0.95 | 1.00 | **0.96** (106 steps) | 0.95 | 0.98 | 0.93 |
+| In-shot crop travel (frame widths/min) P6 → P7 | 0 → 0.71 | 0 → 0 | 0 → 0.59 | 0.19 → 0.47 | 0 → 0.59 | 0 → 0.52 |
 | Speaker switches inside continuous speech (labelled) | 2 (3) | 0 (0) | 2 (3) | 0 (3) | 1 (3) | 1 (3) |
+
+Framing details settled after the first production comparison (disclosed, and made after C had been scored
+once): a group ↔ single framing change must hold 0.5 s (a three-person shot oscillated every 0.5 s); a speaker
+change starts up to 0.75 s early — the detector's own latency (0.5 s challenge + one hop), possible because
+editing is offline — never before the previous key, the shot start or the new speaker's first appearance;
+and the follow smoother now delays the arrival of a fast move instead of truncating it (it had left the crop
+drifting for ~10 s until the next key, keeping the speaker out of frame). On the "All" crop figure: 0.93 before
+these changes, 0.89 with the dwell alone, 0.96 with dwell and lead.
 
 Evidence: `evidence/asd-f720-*.json`, `asd-f360-ABC.json`. Cost: ≈ 69 ms per frame at 1 280 px, worker peak
 RSS ≈ 310 MB (790 frames in 54 s).

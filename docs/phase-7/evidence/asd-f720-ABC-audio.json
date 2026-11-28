@@ -3,7 +3,7 @@
   "frames": 790,
   "workerMs": 0,
   "maxRssMB": 0,
-  "totalMs": 12660,
+  "totalMs": 13591,
   "speechSource": "audio level",
   "twoShotSpeakerAccuracy": 0.955,
   "twoShotCoverage": 0.423,
@@ -15,7 +15,7 @@
   "offscreenAttributed": 0,
   "speakerInCrop": {
    "phase6": 0.496,
-   "phase7": 0.949,
+   "phase7": 0.983,
    "steps": 117
   },
   "cropTravelPerMin": {
@@ -60,7 +60,7 @@
     "keys": 1
    },
    "p7": {
-    "keys": 13,
+    "keys": 10,
     "recommendations": []
    }
   },
