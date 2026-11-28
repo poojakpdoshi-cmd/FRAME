@@ -8,6 +8,7 @@
  * background happens unless the user asked for it. Explicit user constraints always win.
  */
 import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { storyDecision } from './creative.ts';
 import type { StyleProfile } from '../../media/src/style.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
@@ -27,6 +28,8 @@ export interface Constraints {
   /** Sound effects on graphic entrances (Phase 7; default by genre). */
   sfx?: boolean;
   music?: string;
+  /** 'source' keeps the spoken order; 'any' (default for talk genres) lets a stronger hook open the edit. */
+  order?: 'source' | 'any';
   /** Source ranges that must stay / must go (seconds). */
   keep?: [number, number][];
   avoid?: [number, number][];
@@ -50,6 +53,8 @@ export interface Strategy {
   transitions: { allowed: boolean; kinds: string[] };
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
   sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
+  /** Phase 8: chosen story structure (candidates compared; close calls left open). */
+  story?: { structure: string; ranges: [number, number][]; seconds: number; dropped?: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
   /** Phase 7: how a multi-person frame is reframed. */
   framing: { mode: 'active-speaker' | 'primary-subject' | 'centre'; reason: string };
   colour: { corrective: boolean; look?: { saturation?: number; reason: string } };
@@ -80,7 +85,7 @@ export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
   return upper < lower ? 'upper' : 'lower';
 }
 
-export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile } = {}): Strategy {
+export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[] }[] } = {}): Strategy {
   const g = intent.genre, P = POLICY[g], c = intent.constraints ?? {};
   const decisions: Strategy['decisions'] = [];
   const open: string[] = [];
@@ -129,10 +134,23 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   // SFX: only on graphic entrances, only for genres whose graphics carry information, never by default elsewhere.
   const sfxAllowed = user(c.sfx, !!P.sfx && graphicsAllowed, 'sound effects');
   if (sfxAllowed) say(`sound effect "${P.sfx ?? 'pop'}" on graphic entrances only`, 'a sound is motivated by a visual event; none on cuts or speech', c.sfx !== undefined ? 'user' : 'policy');
+  // Story structure (Phase 8): bounded candidates compared on the request, information, continuity, hook,
+  // assets and cost; a near tie is reported, not hidden.
+  const sd = storyDecision({ words, dur: a.asset.dur ?? 0, genre: g, constraints: c, moments: a.inferred.moments, assetTerms: opts.assetTerms, pause, pad: 0.15 });
+  if (sd) {
+    say(`structure: ${sd.chosen.id} (${sd.chosen.seconds} s)`, `${sd.ranking.map((r) => `${r.id} ${r.total}`).join(' > ')}; ${sd.chosen.notes.join('; ')}`, c.order === 'source' ? 'user' : 'footage');
+    if (sd.understanding.retakes || sd.understanding.fillers || sd.understanding.stutters) say(`clean speech: ${sd.understanding.retakes} retake(s), ${sd.understanding.fillers} filler(s), ${sd.understanding.stutters} stutter(s) removed`, 'a restarted line keeps only its final take', 'footage');
+    open.push(...sd.unresolved);
+  }
+  // Music (Phase 8): only authorized library tracks; applied only when the user asked for automatic music.
+  const tracks = opts.music ?? [];
+  let autoMusic: string | undefined;
+  if (c.music === 'auto') { autoMusic = tracks[0]?.id; if (autoMusic) say(`music: ${autoMusic}`, 'music:auto requested; first authorized track in the library', 'user'); else open.push('music: auto requested but the library has no track with a verified licence'); }
+  else if (!c.music && tracks.length && g !== 'cinematic') open.push(`music: ${tracks.length} authorized track(s) available (${tracks.slice(0, 3).map((t) => t.id).join(', ')}); not applied without a choice`);
   if (c.min) say(`minimum length ${c.min} s`, 'explicit user instruction: if speech is shorter, motivated beats (moments with motion or audio evidence) are kept, never silence', 'user');
   if (!c.allowBackgroundChange) say('no background change', 'never without an explicit instruction', 'policy');
   if (P.graphics.length && graphicsAllowed) open.push('graphic wording beyond spoken figures/lists (titles, names) needs the user');
-  if (!c.music && g !== 'cinematic') open.push('music: none chosen (selection is a creative decision)');
+  if (!c.music && !tracks.length && g !== 'cinematic') open.push('music: none chosen (selection is a creative decision)');
   return {
     schema: STRATEGY_SCHEMA, genre: g, ...(c.target && { target: c.target }), ratio: c.ratio ?? '9:16',
     pacing: { removePausesOver: pause, padding: 0.15, ...(cpmGoal && { cutsPerMinuteGoal: cpmGoal }) },
@@ -144,7 +162,8 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
     colour: { corrective: true, ...(look && { look }) },
-    audio: { compress: !!words.length && a.asset.audio, ...(c.music && { music: c.music }) },
+    audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? c.music }) },
+    ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),
     assets: { allowed: P.assets && graphicsAllowed !== false },
     effectBudgetPerMinute: budget, decisions, open,
   };
