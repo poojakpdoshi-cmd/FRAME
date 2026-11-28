@@ -79,6 +79,8 @@ export interface SemanticRecord {
 export interface SpeakerRecord {
   fps: number; faceTracks: { id: string; t0: number; t1: number; x: number; area: number }[];
   segments: SpeakerSegment[]; recommendations: Recommendation[]; speech: 'transcript' | 'audio level'; basis: string; ms: number;
+  /** Phase 8: share of speech-with-faces windows with a decided speaker; abstention reason when too low. */
+  coverage?: number; abstained?: string;
 }
 /** Phase 6 taxonomy (docs/phase-6/PROGRESS.md); `other` when neither the classifier nor a rule applies. */
 export type SceneType = SceneClass | 'other';
@@ -290,6 +292,7 @@ export function poseActivities(frames: SemFrame[], tracks: Track[], camera?: { d
 
 // ---------- scene types ----------
 
+export const SCENE_ABSTAIN = 0.4;
 export function sceneTypes(a: FootageAnalysis, frames: SemFrame[]): SemanticRecord['inferred']['sceneTypes'] {
   const medMotion = median(a.observed.shots.map((s) => s.motion)) || 1;
   return a.observed.shots.map((s) => {
@@ -297,6 +300,9 @@ export function sceneTypes(a: FootageAnalysis, frames: SemFrame[]): SemanticReco
     if (!fr.length) return { shot: s.id, label: 'other' as SceneType, confidence: 0, evidence: ['no semantic samples in this shot'] };
     // Phase 6: the trained classifier when its features were computed; the Phase 5 rules otherwise.
     const c = classifyFrames(fr);
+    // Phase 8 abstention: below SCENE_ABSTAIN the shot is 'other' (uncertain) instead of a likely-wrong label
+    // (Phase 7 untouched frames: all 69.6 %; confidence ≥ 0.4 → 81.4 % on 76 % of frames).
+    if (c && c.confidence < SCENE_ABSTAIN) return { shot: s.id, label: 'other' as SceneType, confidence: c.confidence, evidence: [`classifier unsure: ${c.label} ${c.confidence} < ${SCENE_ABSTAIN} (runner-up ${c.runnerUp}); abstained`] };
     if (c) return { shot: s.id, label: c.label, confidence: c.confidence, evidence: [`scene classifier over ${c.frames} frames (runner-up: ${c.runnerUp})`] };
     const share = (p: (f: SemFrame) => boolean) => fr.filter(p).length / fr.length;
     const persons = (f: SemFrame) => (f.objects ?? []).filter((o) => o[0] === 'person');
@@ -486,7 +492,10 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
   // Phase 7 active speakers: a second, denser pass (mouth movement needs ≥ 5 fps) over footage with faces
   // and audio, when the face-landmarker model is installed. Its framing replaces the single-subject
   // reframe when two or more faces share the screen.
-  const faced = frames.some((f) => (f.faces?.length ?? 0) > 0 || (f.poses?.length ?? 0) > 0);
+  // Selective loading (Phase 8): the face-landmarker pass only runs where two or more people share a frame;
+  // a single presenter is framed by the primary-subject reframe without it.
+  const people = (f: SemFrame) => Math.max(f.faces?.length ?? 0, f.poses?.length ?? 0, (f.objects ?? []).filter((o) => o[0] === 'person' && o[4] * o[5] >= 0.01).length);
+  const faced = frames.filter((f) => people(f) >= 2).length >= Math.max(2, frames.length * 0.05);
   if (opts.speakers !== false && a.asset.audio && faced && seconds <= 900 && (await modelStatus(['faceMesh'])).models.every((m) => m.verified)) {
     const ts = Date.now(), sfps = seconds <= 180 ? 8 : 5;
     const sw = Math.min(1280, a.asset.w), sh = Math.max(2, Math.round((sw * a.asset.h) / a.asset.w / 2) * 2);
@@ -496,7 +505,11 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
     const sp = activeSpeakers(ft, env, speechMask(env, 0.1, opts.words), 0.1, 0, seconds);
     const multi = ft.some((x, i) => ft.some((y, j) => j > i && y.samples[0]!.t < x.samples.at(-1)!.t - 1 && x.samples[0]!.t < y.samples.at(-1)!.t - 1));
     const recs: Recommendation[] = [];
-    if (multi && sp.segments.length) {
+    // Abstention (Phase 8): when speakers are decided for < 50 % of the speech with faces on screen, the
+    // detector is unsure (small or profile faces); keep the primary-subject reframe and say so.
+    const withFaces = sp.windows.filter((w) => w.speech && w.faces > 0), decided = withFaces.filter((w) => w.speaker).length;
+    const coverage = withFaces.length ? decided / withFaces.length : 0;
+    if (multi && sp.segments.length && coverage >= 0.5) {
       record.inferred.reframe = record.inferred.reframe.map((rf) => {
         const [aw, ah] = rf.aspect.split(':').map(Number) as [number, number];
         const cw = Math.min(1, (a.asset.h * aw) / ah / a.asset.w), ch = Math.min(1, (a.asset.w * ah) / aw / a.asset.h);
@@ -508,7 +521,7 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
         return { aspect: rf.aspect, subject: 'active speaker', keys: f.keys, crop: { w: r3(cw), h: r3(ch) }, subjectInside: r3(inside / Math.max(1, spk.length)), basis: `frames the active speaker (mouth movement during speech, hysteresis 1.2 s dwell / 0.5 s lead); faces that fit together share the crop; speaker changes ease over 0.5 s, cuts step; in-shot crop travel ${f.travelPerMin} frame widths/min` };
       });
     }
-    record.inferred.speakers = { fps: sfps, faceTracks: ft.map((x) => ({ id: x.id, t0: x.samples[0]!.t, t1: x.samples.at(-1)!.t, x: x.x, area: x.area })), segments: sp.segments, recommendations: recs, speech: opts.words?.length ? 'transcript' : 'audio level', basis: 'MediaPipe FaceLandmarker jawOpen + inner-lip gap per face (head crops from pose for small faces); active = mouth-opening variability over ±1 s during speech', ms: Date.now() - ts };
+    record.inferred.speakers = { fps: sfps, faceTracks: ft.map((x) => ({ id: x.id, t0: x.samples[0]!.t, t1: x.samples.at(-1)!.t, x: x.x, area: x.area })), segments: sp.segments, recommendations: recs, speech: opts.words?.length ? 'transcript' : 'audio level', coverage: r3(coverage), ...(multi && sp.segments.length && coverage < 0.5 && { abstained: `speakers decided for ${Math.round(coverage * 100)} % of speech with faces (< 50 %): primary-subject framing kept` }), basis: 'MediaPipe FaceLandmarker jawOpen + inner-lip gap per face (head crops from pose for small faces); active = mouth-opening variability over ±1 s during speech', ms: Date.now() - ts };
   }
   const per = frames.map((f) => f.ms ?? 0);
   return { record, ms: Date.now() - t0, loadMs, perFrameMs: r3(mean(per)), maxRssMB };

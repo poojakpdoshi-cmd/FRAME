@@ -21,7 +21,7 @@ export interface EditorialFinding {
   code: string; class: EditorialClass; severity: 'defect' | 'advisory'; msg: string; evidence: string[];
   /** Timeline seconds the finding concerns (the correction engine re-renders only this range). */
   at?: [number, number];
-  /** Ops that address the finding; only objective findings carry them. */
+  /** Ops that address the finding (objective fixes; for some advisories an alternative to compare). */
   fixOps?: Record<string, unknown>[];
   detail?: Record<string, unknown>;
 }
@@ -114,7 +114,11 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     for (let t = p.clip.in; t + 0.1 <= p.clip.out; t += 0.1) travel += Math.abs(ox(t + 0.1) - ox(t)) * (1 - cw);
     for (const k of f) if (k.t > p.clip.in && k.t < p.clip.out) { const i = f.indexOf(k); if (i > 0 && k.t - f[i - 1]!.t <= 0.05) travel -= Math.abs(k.cx - f[i - 1]!.cx) * (1 - cw); }
     const perMin = (travel / Math.max(1, p.clip.out - p.clip.in)) * 60;
-    if (perMin > 1.5) add({ code: 'excessive-crop-motion', class: 'advisory', msg: `clip ${p.clip.id}: the crop travels ${r2(perMin)} frame widths/min`, evidence: [`${f.length} follow keys`], at: [r2(p.start), r2(p.start + p.dur)] });
+    const inClip = f.filter((k) => k.t >= p.clip.in && k.t <= p.clip.out).map((k) => k.cx).sort((x, y) => x - y);
+    const med = inClip.length ? inClip[Math.floor(inClip.length / 2)]! : p.clip.cx;
+    // Alternative (Phase 8 creative revision): one static crop at the median position; re-inspection rejects it
+    // if it leaves the active speaker out.
+    if (perMin > 1.5) add({ code: 'excessive-crop-motion', class: 'advisory', msg: `clip ${p.clip.id}: the crop travels ${r2(perMin)} frame widths/min`, evidence: [`${f.length} follow keys`], at: [r2(p.start), r2(p.start + p.dur)], fixOps: [{ op: 'reframe', clip: p.clip.id, cx: r2(med), cy: p.clip.cy, follow: [] }], detail: { clip: p.clip.id } });
   }
 
   // ---- b-roll: hides a gesture (advisory), unmotivated by what is said (advisory)
@@ -158,11 +162,21 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   if (types.length >= 4 && new Set(types).size === 1 && types[0] !== 'cut') add({ code: 'repetitive-pattern', class: c.transitions === true ? 'preference' : 'advisory', msg: `every transition is "${types[0]}" (${types.length}×): a uniform effect reads as a template`, evidence: [`${types.length} transitions`] });
   const presets = tl.gfx.map((g) => [at(g.ref) ?? 0, g.preset] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
   for (let i = 0; i + 2 < presets.length; i++) if (presets[i] === presets[i + 1] && presets[i] === presets[i + 2]) { add({ code: 'repetitive-pattern', class: 'advisory', msg: `three consecutive "${presets[i]}" graphics`, evidence: [presets.join(', ')] }); break; }
-  const zt = placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed)).sort((x, y) => x - y), gaps = zt.slice(1).map((t, i) => t - zt[i]!);
+  // Scale moves: zoom entries (source time) and keyframed scale changes such as punch-ins (clip-local time).
+  const kfMoves = (p: (typeof placed)[number]) => (p.clip.fx ?? []).flatMap((e) => (e.type === 'kf' ? e.keys.filter((k, i) => i > 0 && k.s !== undefined && Math.abs(k.s - (e.keys[i - 1]!.s ?? 1)) > 0.04).slice(0, 1).map(() => p.start + e.keys[0]!.t) : []));
+  const zt = placed.flatMap((p) => [...p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed), ...kfMoves(p)]).sort((x, y) => x - y), gaps = zt.slice(1).map((t, i) => t - zt[i]!);
   if (gaps.length >= 4) { const m = gaps.reduce((s, x) => s + x, 0) / gaps.length, sd = Math.sqrt(gaps.reduce((s, x) => s + (x - m) ** 2, 0) / gaps.length); if (sd < 0.15 * m) add({ code: 'repetitive-pattern', class: c.zooms === true ? 'preference' : 'advisory', msg: `zooms every ${r2(m)} s like clockwork (sd ${r2(sd)} s): motivate them by content`, evidence: [`${zt.length} zooms`] }); }
   const changes = [0, ...placed.slice(1).map((p) => p.start), ...zt, ...tl.gfx.map((g) => at(g.ref) ?? 0), ...tl.broll.flatMap((b) => { const t = at(b.ref) ?? 0; return [t, t + b.d]; }), dur].sort((x, y) => x - y);
   const still = changes.slice(1).map((t, i) => [changes[i]!, t] as const).filter(([x, y]) => y - x > (tl.settings.h > tl.settings.w ? 12 : 20));
-  if (still.length && dur <= 180) add({ code: 'static-stretch', class: 'advisory', msg: `${still.length} stretch(es) with no visual change longer than ${tl.settings.h > tl.settings.w ? 12 : 20} s`, evidence: still.map(([x, y]) => `${r2(x)}–${r2(y)} s`), at: [r2(still[0]![0]), r2(still[0]![1])] });
+  // Alternative: a restrained punch-in on the sentence start nearest the middle of each stretch (motivated by
+  // the speech, not a fixed interval); zoom constraints are enforced by the correction engine.
+  const limit = tl.settings.h > tl.settings.w ? 12 : 20;
+  const punchAt = (x: number, y: number) => {
+    const n = Math.floor((y - x) / (limit * 0.75)), starts = words.filter((w, k) => w.s > x + 2 && w.s < y - 2 && (k === 0 || w.s - words[k - 1]!.e > 0.25 || /[.!?]$/.test(words[k - 1]!.w)));
+    return Array.from({ length: n }, (_, i) => x + ((i + 1) * (y - x)) / (n + 1)).map((g) => [...starts].sort((a, b) => Math.abs(a.s - g) - Math.abs(b.s - g))[0]?.s).filter((t, i, a): t is number => t !== undefined && a.indexOf(t) === i);
+  };
+  const punches = still.flatMap(([x, y]) => punchAt(x, y));
+  if (still.length && dur <= 180) add({ code: 'static-stretch', class: 'advisory', msg: `${still.length} stretch(es) with no visual change longer than ${tl.settings.h > tl.settings.w ? 12 : 20} s`, evidence: still.map(([x, y]) => `${r2(x)}–${r2(y)} s`), at: [r2(still[0]![0]), r2(still[0]![1])], ...(punches.length && { fixOps: punches.map((t) => ({ op: 'punch', at: r2(t), to: 1.08, d: 0.5 })) }) });
   const shotLen = placed.length > 3 ? dur / placed.length : Infinity;
   if (shotLen < 1.2 && words.length / Math.max(1, dur) > 1.5) add({ code: 'frantic-pacing', class: 'advisory', msg: `average clip length ${r2(shotLen)} s under continuous speech`, evidence: [`${placed.length} clips in ${r2(dur)} s`] });
 

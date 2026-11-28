@@ -27,6 +27,7 @@ export const STAGES = ['ingest', 'intelligence', 'brief', 'strategy', 'roughcut'
 export type Stage = (typeof STAGES)[number];
 const EDIT_STAGES: Stage[] = ['roughcut', 'assets', 'motion', 'fine', 'finish', 'correct'];
 const MAX_CORRECTION_CYCLES = 2;
+const MAX_CREATIVE = 3;
 
 export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; drop?: string[] }
 export interface ProductionInput {
@@ -260,7 +261,12 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const ra = (await api.footageAnalysis(p, { asset: pr.reference, temporalText: true, semantic: inp.semantic })).analysis;
           pr.style = styleFromAnalysis(ra, await colourStats((await p.asset(pr.reference)).path));
         }
-        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style });
+        const lib = (await api.readLibrary(p)).entries;
+        // Recommendable visuals: declared or verified licences only (Phase 6 rule). Music: audio the user imported
+        // into the project (their own authorization); never fetched.
+        const assetTerms = lib.filter((e) => e.licence?.status !== 'unknown').flatMap((e) => [...e.tags, ...(e.modelTags ?? []), ...(e.title ? e.title.split(/\s+/) : [])]);
+        const music = (await p.assets()).filter((x) => x.kind === 'audio' && x.id !== pr.asset).map((x) => ({ id: x.id, tags: [x.name] }));
+        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music });
         return { decisions: pr.strategy.decisions.length, open: pr.strategy.open };
       }
       case 'roughcut': {
@@ -269,10 +275,12 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const lib = (await api.readLibrary(p)).entries;
         pr.plan = buildPlan({ asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
-        const fit = fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
+        // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
+        const story = s.story?.ranges.length ? s.story : undefined;
+        const fit = story ? (story.structure === 'hook-first' ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
         retain.ops[0]!.ranges = fit.ranges;
         const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...retain.ops], 'rough cut');
-        return { ...res, ranges: fit.ranges.length, seconds: Math.round(fit.ranges.reduce((x, [u, v]) => x + v - u, 0) * 10) / 10, droppedSentences: fit.dropped, ...(fit.beats?.length && { beats: fit.beats }) };
+        return { ...res, ranges: fit.ranges.length, seconds: Math.round(fit.ranges.reduce((x, [u, v]) => x + v - u, 0) * 10) / 10, droppedSentences: fit.dropped, ...((fit as { beats?: unknown[] }).beats?.length && { beats: (fit as { beats?: unknown[] }).beats }), ...(story && { structure: story.structure }) };
       }
       case 'assets': case 'motion': case 'fine': case 'finish': {
         const s = pr.strategy!, plan = pr.plan!;
@@ -360,11 +368,26 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       }
       if (!progressed) break;
     }
+    // Phase 8 creative revisions: alternatives for craft advisories (static stretches, wandering crops), each
+    // previewed and kept only if its advisory goes away with no new finding of any class and no instruction
+    // conflict. This is a bounded comparison against the Inspector, not a judgement of taste.
+    const creative: Record<string, unknown>[] = [];
+    for (const f of findings.filter((x) => x.class === 'advisory' && x.fixOps?.length).slice(0, MAX_CREATIVE)) {
+      const conflict = conflicts(f.fixOps!, pr.constraints) ?? (f.fixOps!.some((o) => o.op === 'punch' || o.op === 'zoom') && !pr.strategy?.zooms.allowed ? `zooms are off in the ${pr.genre} strategy` : undefined);
+      if (conflict) { creative.push({ finding: sig(f), verdict: 'refused', reason: conflict }); continue; }
+      const r = await api.edit(ctx, { ops: f.fixOps!, note: `production ${pr.id}: creative revision ${f.code}` }) as { rev: number };
+      if (f.at) { const out = path.join(p.root, 'renders', `${pr.id}-alt-${r.rev}.mp4`); await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600 }).catch(() => undefined); }
+      const next = prioritize(await qa(null));
+      const was = new Set(findings.map(sig)), introduced = next.filter((x) => !was.has(sig(x)) && x.severity !== 'info').map(sig);
+      const ok = !next.some((x) => sig(x) === sig(f)) && !introduced.length;
+      creative.push({ finding: sig(f), ops: f.fixOps, verdict: ok ? 'accepted' : 'rejected', reason: ok ? 'advisory resolved, nothing new' : introduced.length ? `introduces ${introduced.join(', ')}` : 'advisory persists', subjective: true });
+      if (ok) { base = r.rev; findings = next; } else await api.edit(ctx, { checkout: base });
+    }
     if ((await p.manifest()).head !== base) await api.edit(ctx, { checkout: base });
     const unresolved = findings.filter((f) => f.severity !== 'info').map((f) => `${f.code}${f.class ? ` [${f.class}]` : ''}: ${f.msg}`.slice(0, 200));
     return {
       cycles, attempts, applied: attempts.filter((x) => x.verdict === 'accepted').map((x) => x.finding), refused: attempts.filter((x) => x.verdict === 'refused').map((x) => `${x.finding}: ${x.reason}`),
-      unresolved, objectiveRemaining: findings.filter(objective).length, previewMs, rev: base,
+      creative, unresolved, objectiveRemaining: findings.filter(objective).length, previewMs, rev: base,
       note: 'Verified against the Inspector only: no objective findings is not proof of creative quality.',
     };
   }
@@ -408,8 +431,22 @@ const UNVERIFIED_ENGINES = new Set(['sherpa-onnx']);
 const CAPTION_GRADE_MODELS = /parakeet/i;
 async function transcriptQuality(p: Awaited<ReturnType<typeof api.openProject>>, asset: string): Promise<{ approx: boolean; unverified?: string }> {
   const a = await p.asset(asset);
-  const tr = await readJsonOr<{ approx?: boolean; engine?: string; model?: string } | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined);
-  return { approx: !!tr?.approx, ...(tr?.engine && UNVERIFIED_ENGINES.has(tr.engine) && !CAPTION_GRADE_MODELS.test(tr.model ?? '') && { unverified: `${tr.engine}${tr.model ? ` ${tr.model}` : ''}` }) };
+  const tr = await readJsonOr<{ approx?: boolean; engine?: string; model?: string; language?: string; words?: { p?: number }[] } | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined);
+  return { approx: !!tr?.approx, ...(tr && reviewGate(tr) && { unverified: reviewGate(tr) }) };
+}
+
+/**
+ * Phase 8 transcript review gate. A model measured caption-grade on clean read English is not trusted
+ * blindly: other languages (incl. Hindi/Hinglish), or many low-confidence words, still need review.
+ */
+export function reviewGate(tr: { engine?: string; model?: string; language?: string; words?: { p?: number }[] }): string | undefined {
+  if (!tr.engine || !UNVERIFIED_ENGINES.has(tr.engine)) return undefined;
+  const name = `${tr.engine}${tr.model ? ` ${tr.model}` : ''}`;
+  if (!CAPTION_GRADE_MODELS.test(tr.model ?? '')) return name;
+  if (tr.language && !/^en/i.test(tr.language)) return `${name} (language ${tr.language}: caption-grade only measured for English)`;
+  const ps = (tr.words ?? []).map((w) => w.p).filter((x): x is number => typeof x === 'number');
+  if (ps.length >= 20 && ps.filter((x) => x < 0.5).length / ps.length > 0.15) return `${name} (${Math.round((ps.filter((x) => x < 0.5).length / ps.length) * 100)} % of words below 0.5 confidence)`;
+  return undefined;
 }
 
 function report(pr: Production): Record<string, unknown> {
