@@ -20,7 +20,7 @@ const root = path.resolve(arg('--root', '.')!), label = arg('--label', 'run')!, 
 const only = arg('--only')?.split(',');
 const api = await import(pathToFileURL(path.join(root, 'packages/engine/src/api.ts')).href);
 const { produce } = await import(pathToFileURL(path.join(root, 'packages/engine/src/production.ts')).href);
-const { estimateTokens } = await import(pathToFileURL(path.resolve('bench/tokens.ts')).href);
+const { estimateTokens } = await import(new URL('../tokens.ts', import.meta.url).href);
 fs.mkdirSync(out, { recursive: true });
 
 // Identical for every version; `min` is the rubric's 30 s floor (a version that cannot express it ignores it).

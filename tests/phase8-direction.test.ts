@@ -38,6 +38,10 @@ test('production: story structure and verified creative revisions', { timeout: 4
     if (process.env.FRAME_TEST_LOG) console.log(JSON.stringify({ creative: out.creative, attempts: out.attempts, unresolved: out.unresolved }));
     assert.equal(out.objectiveRemaining, 0, JSON.stringify(out.unresolved));
     for (const c of out.creative) assert.ok(['accepted', 'rejected', 'refused'].includes(c.verdict) && c.reason);
+    // Compact interface: the minimal view is small and carries only what an agent acts on.
+    const m = await produce({ ...ctx, detail: 'minimal' }, { action: 'status', id: 'p8' }) as any;
+    assert.equal(m.objective, 0); assert.match(m.structure, /hook-first/); assert.ok(Array.isArray(m.ask) && m.ask.every((a: any) => ['creative', 'review', 'input'].includes(a.kind)));
+    assert.ok(JSON.stringify(m).length < 1500, `minimal view ${JSON.stringify(m).length} chars`);
     // A single 28 s take with no visual change: the punch-in alternative is previewed and judged.
     const r3 = await produce(ctx, { action: 'start', id: 'long', asset: 'v1', genre: 'informative', constraints: { ratio: '9:16', captions: false, graphics: false }, overrides: { roughcut: { ops: [{ op: 'format', ratio: '9:16' }, { op: 'keep', src: 'v1', ranges: [[0, 29]] }] }, motion: { skip: true } } }) as any;
     if (process.env.FRAME_TEST_LOG) console.log(JSON.stringify(r3.stages.correct.out.creative));

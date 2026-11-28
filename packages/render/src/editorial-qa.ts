@@ -118,7 +118,9 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const med = inClip.length ? inClip[Math.floor(inClip.length / 2)]! : p.clip.cx;
     // Alternative (Phase 8 creative revision): one static crop at the median position; re-inspection rejects it
     // if it leaves the active speaker out.
-    if (perMin > 1.5) add({ code: 'excessive-crop-motion', class: 'advisory', msg: `clip ${p.clip.id}: the crop travels ${r2(perMin)} frame widths/min`, evidence: [`${f.length} follow keys`], at: [r2(p.start), r2(p.start + p.dur)], fixOps: [{ op: 'reframe', clip: p.clip.id, cx: r2(med), cy: p.clip.cy, follow: [] }], detail: { clip: p.clip.id } });
+    // Movement that follows speaker changes is motivated: no static alternative is offered for it.
+    const speakerDriven = !!a.inferred.reframe?.some((r) => r.subject === 'active speaker' && r.aspect === tl.settings.ratio);
+    if (perMin > 1.5) add({ code: 'excessive-crop-motion', class: 'advisory', msg: `clip ${p.clip.id}: the crop travels ${r2(perMin)} frame widths/min${speakerDriven ? ' (following speaker changes)' : ''}`, evidence: [`${f.length} follow keys`], at: [r2(p.start), r2(p.start + p.dur)], ...(!speakerDriven && { fixOps: [{ op: 'reframe', clip: p.clip.id, cx: r2(med), cy: p.clip.cy, follow: [] }] }), detail: { clip: p.clip.id } });
   }
 
   // ---- b-roll: hides a gesture (advisory), unmotivated by what is said (advisory)

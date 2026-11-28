@@ -12,14 +12,14 @@
  * within 0.05 the choice is reported as an open creative decision.
  */
 import { isFiller } from '../../core/src/index.ts';
-import { keywords, scoreSentence, sentences, type Sentence } from '../../speech/src/analyze.ts';
+import { keywords, scoreSentence, sentences, STOPWORDS, type Sentence } from '../../speech/src/analyze.ts';
 
 type W = { w: string; s: number; e: number; p?: number };
 export type Role = 'hook' | 'setup' | 'point' | 'example' | 'payoff' | 'cta';
 export interface Beat { i: number; s: number; e: number; text: string; role: Role; value: number; hook: number; evidence: string[]; retakeOf?: number; dangling?: boolean }
 export interface Understanding { beats: Beat[]; topic: string[]; retakes: number[]; fillers: { s: number; e: number; w: string }[]; stutters: { s: number; e: number; w: string }[] }
 export interface Candidate {
-  id: 'chronological' | 'hook-first' | 'highlights'; ranges: [number, number][]; beats: number[]; seconds: number;
+  id: 'chronological' | 'hook-first' | 'highlights'; ranges: [number, number][]; beats: number[]; seconds: number; dropped: number;
   scores: { requirements: number; information: number; continuity: number; hook: number; assets: number; cost: number }; total: number; notes: string[];
 }
 export interface CreativeInput {
@@ -66,7 +66,9 @@ export function understand(words: W[], moments: { t: number; confidence: number 
     if (m >= 3 || (m >= 2 && m >= 0.6 * Math.min(a.length, b.length))) { retakes.push(k); beats[k]!.retakeOf = j; break; }
   }
   const fillers = words.filter((w) => isFiller(w.w)).map((w) => ({ s: w.s, e: w.e, w: w.w }));
-  const stutters = words.filter((w, k) => k > 0 && norm(w.w) && norm(w.w) === norm(words[k - 1]!.w) && w.s - words[k - 1]!.e < 0.4 && !/^(very|really|no|so)$/.test(norm(w.w))).map((w, k) => ({ s: words[words.indexOf(w) - 1]!.s, e: words[words.indexOf(w) - 1]!.e, w: w.w, k }));
+  // Stutters: an unpunctuated short function word said twice ("I I", "the the"); deliberate repetition
+  // ("Go! Go!", "very very") is kept.
+  const stutters = words.filter((w, k) => { const a = words[k - 1]; return !!a && norm(w.w) !== '' && norm(w.w) === norm(a.w) && w.s - a.e < 0.4 && !/[.!?,;:]$/.test(a.w) && norm(a.w).length <= 4 && STOPWORDS.has(norm(a.w)) && !/^(very|really|no|so|go)$/.test(norm(a.w)); }).map((w) => ({ s: words[words.indexOf(w) - 1]!.s, e: words[words.indexOf(w) - 1]!.e, w: w.w, k: 0 }));
   return { beats, topic: [...kw].slice(0, 6), retakes, fillers, stutters: stutters.map(({ s, e, w }) => ({ s, e, w })) };
 }
 
@@ -81,8 +83,9 @@ function rangesFor(words: W[], u: Understanding, beatIdx: number[], pause: numbe
     for (const w of ws) { const l = seg.at(-1); if (l && w.s - l[1] < pause) l[1] = w.e; else seg.push([w.s, w.e]); }
     out.push(...seg.map(([s, e]) => [r2(Math.max(0, s - pad)), r2(Math.min(dur, e + pad))] as [number, number]));
   }
-  // Merge overlaps only when consecutive in playback order and in source order.
-  return out.reduce<[number, number][]>((acc, r) => { const l = acc.at(-1); if (l && r[0] <= l[1] && r[0] >= l[0]) l[1] = Math.max(l[1], r[1]); else acc.push([...r]); return acc; }, []);
+  // Merge ranges consecutive in playback and source order when the pause between them is shorter than `pause`
+  // (a natural pause between sentences is kept; only long ones are removed).
+  return out.reduce<[number, number][]>((acc, r) => { const l = acc.at(-1); if (l && r[0] >= l[0] && r[0] - l[1] + 2 * pad < pause) l[1] = Math.max(l[1], r[1]); else acc.push([...r]); return acc; }, []);
 }
 
 const len = (rs: [number, number][]) => rs.reduce((s, [a, b]) => s + b - a, 0);
@@ -136,7 +139,7 @@ export function candidates(inp: CreativeInput, u = understand(inp.words, inp.mom
     const total = r2(Object.entries(scores).reduce((s, [k, v]) => s + v * w[k as keyof typeof w], 0));
     if (dangling) notes.push(`${dangling} sentence(s) start with a reference to something cut ("this", "so", …)`);
     if (!lenOk) notes.push(`${seconds} s is outside the requested ${c.min ?? 0}–${Number.isFinite(target) ? target : '∞'} s`);
-    return { id, ranges, beats: order, seconds, scores, total, notes };
+    return { id, ranges, beats: order, seconds, dropped: usable.length - order.length, scores, total, notes };
   }).sort((a, b) => b.total - a.total);
 }
 

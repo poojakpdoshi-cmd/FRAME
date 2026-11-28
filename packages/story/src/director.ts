@@ -54,7 +54,7 @@ export interface Strategy {
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
   sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
   /** Phase 8: chosen story structure (candidates compared; close calls left open). */
-  story?: { structure: string; ranges: [number, number][]; seconds: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
+  story?: { structure: string; ranges: [number, number][]; seconds: number; dropped?: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
   /** Phase 7: how a multi-person frame is reframed. */
   framing: { mode: 'active-speaker' | 'primary-subject' | 'centre'; reason: string };
   colour: { corrective: boolean; look?: { saturation?: number; reason: string } };
@@ -163,7 +163,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     framing,
     colour: { corrective: true, ...(look && { look }) },
     audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? c.music }) },
-    ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),
+    ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),
     assets: { allowed: P.assets && graphicsAllowed !== false },
     effectBudgetPerMinute: budget, decisions, open,
   };

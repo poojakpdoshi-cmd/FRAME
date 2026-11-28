@@ -293,6 +293,7 @@ export function poseActivities(frames: SemFrame[], tracks: Track[], camera?: { d
 // ---------- scene types ----------
 
 export const SCENE_ABSTAIN = 0.4;
+export const SPEAKER_ABSTAIN = 0.25;
 export function sceneTypes(a: FootageAnalysis, frames: SemFrame[]): SemanticRecord['inferred']['sceneTypes'] {
   const medMotion = median(a.observed.shots.map((s) => s.motion)) || 1;
   return a.observed.shots.map((s) => {
@@ -505,11 +506,11 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
     const sp = activeSpeakers(ft, env, speechMask(env, 0.1, opts.words), 0.1, 0, seconds);
     const multi = ft.some((x, i) => ft.some((y, j) => j > i && y.samples[0]!.t < x.samples.at(-1)!.t - 1 && x.samples[0]!.t < y.samples.at(-1)!.t - 1));
     const recs: Recommendation[] = [];
-    // Abstention (Phase 8): when speakers are decided for < 50 % of the speech with faces on screen, the
-    // detector is unsure (small or profile faces); keep the primary-subject reframe and say so.
+    // Abstention (Phase 8): undecided moments already hold the previous framing; the whole speaker framing is
+    // abandoned only when speakers are decided for < 25 % of the speech with faces on screen.
     const withFaces = sp.windows.filter((w) => w.speech && w.faces > 0), decided = withFaces.filter((w) => w.speaker).length;
     const coverage = withFaces.length ? decided / withFaces.length : 0;
-    if (multi && sp.segments.length && coverage >= 0.5) {
+    if (multi && sp.segments.length && coverage >= SPEAKER_ABSTAIN) {
       record.inferred.reframe = record.inferred.reframe.map((rf) => {
         const [aw, ah] = rf.aspect.split(':').map(Number) as [number, number];
         const cw = Math.min(1, (a.asset.h * aw) / ah / a.asset.w), ch = Math.min(1, (a.asset.w * ah) / aw / a.asset.h);
@@ -521,7 +522,7 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
         return { aspect: rf.aspect, subject: 'active speaker', keys: f.keys, crop: { w: r3(cw), h: r3(ch) }, subjectInside: r3(inside / Math.max(1, spk.length)), basis: `frames the active speaker (mouth movement during speech, hysteresis 1.2 s dwell / 0.5 s lead); faces that fit together share the crop; speaker changes ease over 0.5 s, cuts step; in-shot crop travel ${f.travelPerMin} frame widths/min` };
       });
     }
-    record.inferred.speakers = { fps: sfps, faceTracks: ft.map((x) => ({ id: x.id, t0: x.samples[0]!.t, t1: x.samples.at(-1)!.t, x: x.x, area: x.area })), segments: sp.segments, recommendations: recs, speech: opts.words?.length ? 'transcript' : 'audio level', coverage: r3(coverage), ...(multi && sp.segments.length && coverage < 0.5 && { abstained: `speakers decided for ${Math.round(coverage * 100)} % of speech with faces (< 50 %): primary-subject framing kept` }), basis: 'MediaPipe FaceLandmarker jawOpen + inner-lip gap per face (head crops from pose for small faces); active = mouth-opening variability over ±1 s during speech', ms: Date.now() - ts };
+    record.inferred.speakers = { fps: sfps, faceTracks: ft.map((x) => ({ id: x.id, t0: x.samples[0]!.t, t1: x.samples.at(-1)!.t, x: x.x, area: x.area })), segments: sp.segments, recommendations: recs, speech: opts.words?.length ? 'transcript' : 'audio level', coverage: r3(coverage), ...(multi && sp.segments.length && coverage < SPEAKER_ABSTAIN && { abstained: `speakers decided for ${Math.round(coverage * 100)} % of speech with faces (< ${SPEAKER_ABSTAIN * 100} %): primary-subject framing kept` }), basis: 'MediaPipe FaceLandmarker jawOpen + inner-lip gap per face (head crops from pose for small faces); active = mouth-opening variability over ±1 s during speech', ms: Date.now() - ts };
   }
   const per = frames.map((f) => f.ms ?? 0);
   return { record, ms: Date.now() - t0, loadMs, perFrameMs: r3(mean(per)), maxRssMB };

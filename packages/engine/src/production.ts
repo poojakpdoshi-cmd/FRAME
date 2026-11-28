@@ -280,7 +280,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const fit = story ? (story.structure === 'hook-first' ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
         retain.ops[0]!.ranges = fit.ranges;
         const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...retain.ops], 'rough cut');
-        return { ...res, ranges: fit.ranges.length, seconds: Math.round(fit.ranges.reduce((x, [u, v]) => x + v - u, 0) * 10) / 10, droppedSentences: fit.dropped, ...((fit as { beats?: unknown[] }).beats?.length && { beats: (fit as { beats?: unknown[] }).beats }), ...(story && { structure: story.structure }) };
+        return { ...res, ranges: fit.ranges.length, seconds: Math.round(fit.ranges.reduce((x, [u, v]) => x + v - u, 0) * 10) / 10, droppedSentences: fit.dropped + (story?.dropped ?? 0), ...((fit as { beats?: unknown[] }).beats?.length && { beats: (fit as { beats?: unknown[] }).beats }), ...(story && { structure: story.structure }) };
       }
       case 'assets': case 'motion': case 'fine': case 'finish': {
         const s = pr.strategy!, plan = pr.plan!;
@@ -457,10 +457,24 @@ function report(pr: Production): Record<string, unknown> {
     ...(s && { decisions: s.decisions.map((d) => `${d.what} — ${d.why}`), openDecisions: s.open }),
     ...(pr.stages.correct.out && { unresolved: pr.stages.correct.out.unresolved, refused: pr.stages.correct.out.refused }),
     ...(pr.stages.final.out?.file ? { output: pr.stages.final.out.file } : pr.stages.preview.out?.file ? { preview: pr.stages.preview.out.file } : {}),
+    ...(s?.story && { structure: `${s.story.structure} (${s.story.seconds} s)` }),
+    ...(pr.stages.correct.out && { quality: { objectiveRemaining: pr.stages.correct.out.objectiveRemaining, corrections: (pr.stages.correct.out.applied as unknown[] | undefined)?.length ?? 0, creativeAccepted: ((pr.stages.correct.out.creative as { verdict: string }[] | undefined) ?? []).filter((c) => c.verdict === 'accepted').length, note: 'Inspector-verified only; not a judgement of creative quality' } }),
+    ...(s && { ask: askFor(s.open) }),
   };
 }
 
+/**
+ * Phase 8: what is left for someone else, by kind — `creative` (taste: an external AI or the user may decide),
+ * `review` (a human must check, e.g. unreviewed captions) or `input` (missing material or instruction).
+ * Everything deterministic was decided locally.
+ */
+export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input'; q: string }[] {
+  return open.map((q) => ({ kind: /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour/i.test(q) ? 'creative' as const : 'input' as const, q: q.length > 160 ? `${q.slice(0, 157)}…` : q }));
+}
+
 function view(pr: Production, detail?: string): Record<string, unknown> {
+  const rep = pr.report ?? report(pr);
+  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
   return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
 }
 
