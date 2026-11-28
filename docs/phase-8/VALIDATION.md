@@ -10,4 +10,4 @@
 | Security / bounds | no new runtime network access or downloads; music only from user-imported audio; creative revisions ≤ 3 per production, each tried once; per-production lock unchanged |
 | Render correctness | Phase 8 reproduces Phase 7's ranges, durations and loudness on both real segments |
 | Paid API calls | none |
-| CI | see PR #35 |
+| CI | **6/6 success** at `2b2b4e5` (run 46201640536); the earlier `1696ca1` run failed one e2e test (dropped-sentence count), fixed in `2b2b4e5` |
