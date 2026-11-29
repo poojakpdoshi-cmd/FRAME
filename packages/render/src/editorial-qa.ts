@@ -204,7 +204,10 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const span = win.reduce((sum, [x, y]) => sum + y - x, 0);
     if (span < 0.5) continue; // segment not in the edit
     // Phase 12: a composition (scene) that shows an image or video counts as a supporting visual too.
-    const shown = [...tl.broll.map((b) => [at(b.ref), b.d] as const), ...(tl.scenes ?? []).filter((e) => e.spec.layers.some((l) => l.kind === 'image' || (l.kind === 'video' && !tl.clips.some((c) => c.src === (l as { asset?: string }).asset)))).map((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [a, b - a] as const; } catch { return [undefined, 0] as const; } })];
+    // A random cutaway cannot satisfy an essential interface requirement. The engine resolves the
+    // genuine library match to its imported media identity before asking the Inspector.
+    const requiredAsset = op.need?.found?.asset;
+    const shown = [...tl.broll.filter((b) => requiredAsset && b.src === requiredAsset).map((b) => [at(b.ref), b.d] as const), ...(tl.scenes ?? []).filter((e) => requiredAsset && e.spec.layers.some((l) => (l.kind === 'image' || l.kind === 'video') && (l as { asset?: string }).asset === requiredAsset)).map((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [a, b - a] as const; } catch { return [undefined, 0] as const; } })];
     const covered = win.reduce((sum, [x, y]) => sum + shown.reduce((c, [t, d]) => (t === undefined ? c : c + Math.max(0, Math.min(y, t + d) - Math.max(x, t))), 0), 0);
     if (covered / span < 0.4) add({ code: 'missing-supporting-visual', class: 'advisory', msg: `${r2(win[0]![0])}–${r2(win.at(-1)![1])} s: ${op.purpose}, but nothing shows it (${op.need?.found ? 'the matched asset was not placed' : `needs ${op.need?.describe ?? 'a supporting visual'}`})`, evidence: [`opportunity ${op.id} (essential)`, `covered ${Math.round((covered / span) * 100)} %`], at: [r2(win[0]![0]), r2(win.at(-1)![1])] });
   }

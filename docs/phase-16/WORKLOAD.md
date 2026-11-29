@@ -18,6 +18,12 @@ Both versions received the same two synthetic spoken videos and constraints thro
 | Graphics / supporting visuals | 0 / 0 | 1 / 1 |
 | Full final encoded inspection | existing pipeline lacks it | performed; objective defects 0, advisories retained |
 
-The extra acquisition, creative work and full final inspection increase runtime and memory. No overall speed or token saving is claimed. Both complete videos, result JSON and resource logs are retained locally. The final implementation is being re-rendered after integration regression fixes; the final result will be recorded here.
+Final re-render after the integration fixes: production **63,841 ms**, harness **65,697 ms**, peak tree **1,106 MB**, one graphic and one supporting visual, **18.700 s** encoded duration. Final audio: **−14.26 LUFS**, **−1.5 dBTP**, zero measured sync offset in the two speech clips (r 0.981/0.986). No black/silence segments. Two substantive advisories remain: competing caption/stat text and full-range luma extremes. No human-quality pass is claimed. Raw results/resource records are `demo-before-results.json`, `demo-after-results.json`, `demo-before-resources.json`, `demo-after-resources.json`.
+
+The extra acquisition, creative work and full final inspection increase runtime and memory. No overall speed or token saving is claimed. Project disk use: baseline 10,203,244 bytes; revised 11,824,712 bytes; shared inputs 321,018 bytes. Both complete videos, result JSON and resource logs are retained locally. Both harnesses used five public tool calls; no provider tokens were reported.
+
+## Square framing, encoded pixels
+
+`node bench/phase16/square.ts <new work folder> <Phase15 checkout>` uses one seven-second synthetic marker video and labelled speaker keys, then renders with each checkout's actual planner. At 4.25 s after the turn, the old output has **0 red marker pixels** at 108×108 analysis resolution; the revised output has **240**. At 5 s the old output has only 96, while the revised output still has 240; both have 240 at 1 s and 6 s. This demonstrates the second speed limiter delaying a turn and the revised planner preserving it. It does not measure real face detection. Complete square videos and `square-results.json` are retained.
 
 Reproduce from the Phase 16 checkout with `node bench/phase16/demo.ts --repo <checkout> --dir <new project folder> --inputs <shared input folder>`, wrapping with `node bench/phase8/proctree.ts --` on Linux. Use the same input folder for both versions. Local Chromium is required for automatic fixture capture. The Phase 15 baseline must be `a783f20f7499794ef7f3e995eec96c3fe72ae333`.

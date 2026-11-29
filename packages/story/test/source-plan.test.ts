@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { emptyTimeline, newClip, layout } from '../../core/src/index.ts';
 import { compilePlan, buildPlan, type EditPlan } from '../src/plan.ts';
 import { creativeOpportunities, creativeCritique } from '../../render/src/creative-qa.ts';
+import { editorialFindings } from '../../render/src/editorial-qa.ts';
 
 test('source-scoped compile maps reordered sources and scopes audio/colour/framing to their clips', () => {
   const tl = emptyTimeline('1:1', 30);
@@ -51,4 +52,17 @@ test('criticism distinguishes missing treatments, excess interventions and unkno
   const c = creativeCritique(fs, { rendered: false, sources: 2, analysed: 2 });
   assert.equal(c.criteria.length, 17); assert.ok(c.criteria.every((i) => i.status !== 'pass'));
   assert.equal(c.scope.encodedOutput, false);
+});
+
+test('unrelated cutaways cannot satisfy a genuine visual requirement on another source', async () => {
+  const tl = emptyTimeline('16:9', 30);
+  tl.captions.style = 'none';
+  tl.clips.push(newClip(tl, 'v1', 0, 5), newClip(tl, 'v2', 0, 5));
+  tl.broll.push({ id: 'b1', src: 'iWrong', in: 0, d: 4, ref: { at: 5 }, fit: 'contain' });
+  const opts = { opportunities: [{ id: 'q', source: 'v2', at: [0, 4] as [number, number], kind: 'supporting-visual', priority: 'essential', purpose: 'show this control', need: { describe: 'genuine interface', found: { asset: 'iRight' } } }] };
+  const before = await editorialFindings(tl, [], new Map(), opts);
+  assert.deepEqual(before.findings.find((f) => f.code === 'missing-supporting-visual')!.at, [5, 9]);
+  tl.broll[0]!.src = 'iRight';
+  const after = await editorialFindings(tl, [], new Map(), opts);
+  assert.ok(!after.findings.some((f) => f.code === 'missing-supporting-visual'));
 });

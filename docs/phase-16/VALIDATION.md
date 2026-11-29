@@ -4,7 +4,7 @@ Phase 15 handoff baseline: remote branch and supplied commit match; local workin
 
 Local baseline type checking passed. The first baseline unit run passed 325/327: Chromium's package was present but its default executable was absent, and FFmpeg 7 rejected an effect/xfade graph's cleared frame-rate metadata. Using installed Chromium via `FRAME_CHROMIUM=/usr/bin/chromium` and reasserting CFR fixed these. A subsequent regression run passed 327/327, zero skips. New source-planning tests pass 3/3; targeted treatment tests pass 6/6; unit-span inspection passes; the public multi-source MCP integration passes; Phase 7 correction and Phase 15 long-form integration tests pass 3/3 combined, including encoded-before/after correction records and selective chapter revisions. Type checking remains clean.
 
-The full final unit/render suite and Phase 16 cross-platform CI are pending at the time of this initial report. This file will be updated with their actual results. No production-readiness claim is made.
+Final local unit run: **331/331 passed, zero skipped**. Type checking is clean. The full render suite and Phase 16 cross-platform CI remain running; results will be updated. No production-readiness claim is made. A further source-relevance regression verifies that an unrelated cutaway cannot satisfy a genuine interface requirement.
 
 The public integration regression uncovered and fixed source-duration and early-caption-policy defects before the draft was prepared. The test requires a non-video-first input, secondary-source graphic generation, actionable genuine acquisition requirements, source-scoped compression, a rendered preview and explicit caption compliance.
 

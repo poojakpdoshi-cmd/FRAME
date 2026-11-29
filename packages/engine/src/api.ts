@@ -986,10 +986,17 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const extra = footageFindings(tl, analyses);
       // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
       const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
-      const lib = (tl.broll.length ? (await readLibrary(p)).entries : []);
+      const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
       const assetTerms = new Map<string, string[]>();
       for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
-      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities: inp.opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+      const opportunities = inp.opportunities?.map((o) => {
+        const found = o.need?.found;
+        if (!found) return o;
+        const entry = lib.find((e) => e.id === found.asset);
+        const asset = entry && [...assets.values()].find((a) => path.resolve(a.path) === path.resolve(entry.file));
+        return asset ? { ...o, need: { ...o.need!, found: { ...found, asset: asset.id } } } : o;
+      });
+      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
       const findings = [...report.findings, ...extra, ...ed.findings];
       const objective = report.defects + ed.summary.objective;
       return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size }) };

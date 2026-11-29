@@ -110,11 +110,11 @@ function strategySection(st: Stage, s?: Strategy): unknown {
 function stageHash(pr: Production, st: Stage, upstream: string, lib = ''): string {
   const c = pr.constraints, o = pr.overrides[st];
   const rel: Partial<Record<Stage, unknown>> = {
-    ingest: [pr.asset, pr.assets], intelligence: [pr.asset, pr.assets], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib],
+    ingest: [pr.asset, pr.assets], intelligence: [pr.asset, pr.assets], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, 'creative-sources-v1'],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
     // Phase 15: a multi-source rough cut depends on the long-form plan's operations (a chapter revision changes them).
-    roughcut: [c.target, c.keep, c.avoid, lib, pr.longformOps ? hashOf(pr.longformOps) : null, pr.longform ? hashOf(pr.longform.cutaways) : null], assets: [lib], motion: [c.graphics], fine: [c.zooms, c.captions, c.transitions], finish: [c.music, c.allowLook],
+    roughcut: [c.target, c.keep, c.avoid, lib, pr.longformOps ? hashOf(pr.longformOps) : null, pr.longform ? hashOf(pr.longform.cutaways) : null, 'source-placement-v1'], assets: [lib], motion: [c.graphics], fine: [c.zooms, c.captions, c.transitions], finish: [c.music, c.allowLook],
     preview: [], inspect: [], correct: [], final: [],
   };
   return hashOf({ st, upstream, rel: rel[st] ?? null, o: o ?? null });

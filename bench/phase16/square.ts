@@ -4,13 +4,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ffmpeg, ffmpegInfo } from '../../packages/media/src/ffmpeg.ts';
 import { runBinary } from '../../packages/media/src/exec.ts';
-const dir = process.argv[2];
-if (!dir) throw new Error('usage: node bench/phase16/square.ts <new evidence folder>');
+const dir = process.argv[2], baseline = process.argv[3];
+if (!dir || !baseline) throw new Error('usage: node bench/phase16/square.ts <new evidence folder> <phase15 checkout>');
 fs.mkdirSync(dir, { recursive: true });
 const source = path.join(dir, 'known-turn.mp4');
 await ffmpeg({ args: ['-f', 'lavfi', '-i', 'color=c=0x304050:s=320x180:r=30:d=7', '-f', 'lavfi', '-i', 'color=c=red:s=16x40:r=30:d=7', '-filter_complex', "[0][1]overlay=x='if(lt(t,4),56,248)':y=40[v]", '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', source] });
 const results = [];
-for (const [name, repo] of [['phase15', '/workspace/frame-phase15'], ['phase16', process.cwd()]]) {
+for (const [name, repo] of [['phase15', path.resolve(baseline)], ['phase16', process.cwd()]]) {
   const api = await import(pathToFileURL(path.join(repo!, 'packages/engine/src/api.ts')).href);
   const { buildPlan, compilePlan } = await import(pathToFileURL(path.join(repo!, 'packages/story/src/plan.ts')).href);
   const project = path.join(dir, name!), ctx = { project, mediaRoots: [dir], detail: 'debug' };

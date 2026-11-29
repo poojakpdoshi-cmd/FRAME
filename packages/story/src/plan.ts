@@ -267,10 +267,15 @@ export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => stri
         void left; bad = `composition at ${sp.at} s would run past the end of the edit (${Math.round(end * 100) / 100} s)`;
       }
       // A speaker card must remain on its own continuous source span after take/chapter selection.
-      const at = sp?.at ?? o.at, d = sp?.duration ?? o.d;
+      const at = sp?.at ?? o.at, d = sp?.duration ?? o.d ?? (o.op === 'gfx' ? 2.5 : undefined);
       if (it.source && opts.timeline && typeof at === 'number' && typeof d === 'number') {
         const q = placed.find((p) => p.clip.src === it.source && at >= p.start - 1e-6 && at < p.start + p.dur);
-        if (!q || at + d > q.start + q.dur + 1e-6) bad = 'treatment crosses a retained source boundary; preserve synchronization';
+        if (!q) bad = 'treatment starts outside its retained source';
+        else if (at + d > q.start + q.dur + 1e-6) {
+          const room = Math.floor((q.start + q.dur - at) * 1000) / 1000;
+          if (o.op === 'gfx' && room >= 1.5) o.d = room;
+          else bad = 'treatment crosses a retained source boundary; preserve synchronization';
+        }
       }
       if (bad) skipped.push({ id: it.id, why: bad });
       else if (it.source && opts.timeline && ['reframe', 'audio', 'color'].includes(String(o.op)) && !o.clip) {
