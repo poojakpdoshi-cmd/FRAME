@@ -60,6 +60,8 @@ export interface QaReport {
 
 export interface InspectOptions {
   renderedPath?: string;
+  /** Actual unit-aligned timeline span of a segment render. */
+  renderedRange?: [number, number];
   targetLufs?: number;
   safeZonePlatform?: 'reels' | 'shorts' | 'tiktok' | 'youtube' | 'square' | 'default';
   assets?: Map<string, Asset>;
@@ -123,6 +125,7 @@ export async function runInspector(tl: Timeline, words: TlWord[], opts: InspectO
 
   // 3. Rendered file checks (if renderedPath provided)
   if (opts.renderedPath) {
+    const expectedRenderDur = opts.renderedRange ? opts.renderedRange[1] - opts.renderedRange[0] : expectedDur;
     const pr = await probe(opts.renderedPath);
     metrics.videoDur = pr.dur;
     const { ffmpeg: bin, ffprobe: pbin } = await ffmpegInfo();
@@ -141,11 +144,11 @@ export async function runInspector(tl: Timeline, words: TlWord[], opts: InspectO
     if (aDur !== undefined) metrics.audioDur = aDur;
 
     const frameTol = Math.max(0.05, 1.5 / fps);
-    if (Math.abs(vDur - expectedDur) > frameTol) {
+    if (Math.abs(vDur - expectedRenderDur) > frameTol) {
       findings.push({
         code: 'av-sync',
         severity: 'defect',
-        msg: `video duration ${vDur.toFixed(3)}s differs from timeline ${expectedDur.toFixed(3)}s`,
+        msg: `video duration ${vDur.toFixed(3)}s differs from expected rendered span ${expectedRenderDur.toFixed(3)}s`,
       });
     }
     // Container durations of AAC streams include encoder priming and frame padding (up to ~2 × 1024
@@ -162,12 +165,13 @@ export async function runInspector(tl: Timeline, words: TlWord[], opts: InspectO
         msg: `audio duration ${aReal.toFixed(3)}s (decoded) drifts from video ${vDur.toFixed(3)}s`,
       });
     }
-    if (vStream?.nb_frames && Math.abs(Number(vStream.nb_frames) - totalFrames(tl)) > 2) {
+    const expectedFrames = opts.renderedRange ? Math.round(expectedRenderDur * fps) : totalFrames(tl);
+    if (vStream?.nb_frames && Math.abs(Number(vStream.nb_frames) - expectedFrames) > 2) {
       metrics.fpsMismatch = true;
       findings.push({
         code: 'dropped-or-duplicated-frames',
         severity: 'defect',
-        msg: `rendered frame count ${vStream.nb_frames} != expected ${totalFrames(tl)}`,
+        msg: `rendered frame count ${vStream.nb_frames} != expected ${expectedFrames}`,
       });
     }
 
@@ -179,6 +183,7 @@ export async function runInspector(tl: Timeline, words: TlWord[], opts: InspectO
         '-af', `volumedetect,loudnorm=I=${targetLufs < 0 ? targetLufs : -14}:TP=-1.0:LRA=11:print_format=json,silencedetect=noise=-50dB:d=1.5`,
         '-f', 'null', '-',
       ]);
+      if (aRes.code !== 0) throw new Error('encoded audio measurements failed; verification is incomplete');
       const aText = `${aRes.stdout}\n${aRes.stderr}`;
       const maxVolMatch = /max_volume:\s*([-\d.]+)\s*dB/.exec(aText);
       if (maxVolMatch) {
@@ -221,9 +226,10 @@ export async function runInspector(tl: Timeline, words: TlWord[], opts: InspectO
     // Video blackdetect + colour clipping
     const vRes = await run(bin, [
       '-v', 'info', '-i', opts.renderedPath, '-an',
-      '-vf', 'blackdetect=d=0.5:pic_th=0.98,signalstats,metadata=mode=print:file=-',
+      '-vf', 'blackdetect=d=0.5:pic_th=0.98,fps=2,signalstats,metadata=mode=print:file=-',
       '-f', 'null', '-',
     ]);
+    if (vRes.code !== 0) throw new Error('encoded video measurements failed; verification is incomplete');
     const vText = `${vRes.stdout}\n${vRes.stderr}`;
     const blackMatches = [...vText.matchAll(/black_duration:\s*([\d.]+)/g)];
     metrics.blackSegments = blackMatches.length;

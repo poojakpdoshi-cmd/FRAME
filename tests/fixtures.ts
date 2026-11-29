@@ -36,7 +36,7 @@ export interface Fixture {
   tts: 'flite' | 'tone';
 }
 
-export async function makeFixture(dir: string, opts: { w?: number; h?: number; fps?: number } = {}): Promise<Fixture> {
+export async function makeFixture(dir: string, opts: { w?: number; h?: number; fps?: number; script?: typeof SCRIPT } = {}): Promise<Fixture> {
   await fsp.mkdir(dir, { recursive: true });
   const video = path.join(dir, 'talking_head.mp4');
   const truth = path.join(dir, 'talking_head.words.json');
@@ -52,7 +52,7 @@ export async function makeFixture(dir: string, opts: { w?: number; h?: number; f
   const clips: { file: string; at: number }[] = [];
   let t = 0.8;
   let n = 0;
-  for (const sent of SCRIPT) {
+  for (const sent of opts.script ?? SCRIPT) {
     for (const fw of sent.words) {
       const file = path.join(wdir, `${String(n++).padStart(3, '0')}.wav`);
       const say = (fw.say ?? fw.w).replace(/[^A-Za-z0-9 ]/g, '');

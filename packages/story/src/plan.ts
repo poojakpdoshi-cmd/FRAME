@@ -8,7 +8,7 @@
  * for identical inputs.
  */
 import { createHash } from 'node:crypto';
-import type { Word } from '../../core/src/index.ts';
+import { layout, type Timeline, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
 import { chooseTreatments, designSystem } from './treatments.ts';
@@ -23,6 +23,8 @@ export type Dep = 'footage' | 'transcript' | 'library' | 'format';
 
 export interface PlanItem {
   id: string; kind: PlanKind;
+  /** Source identity for multi-source placements and clip-scoped treatments. */
+  source?: string;
   /** Phase 11: communication priority from the opportunity analysis (essential items survive genre policy). */
   priority?: 'essential' | 'recommended' | 'optional';
   /** Source-time span the item concerns. */
@@ -40,7 +42,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
+export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -113,7 +115,7 @@ export function smoothFollow(keys: { t: number; cx: number; cy: number }[], maxS
 export function buildPlan(i: PlanInputs): EditPlan {
   const a = i.analysis, inf = a.inferred, items: PlanItem[] = [];
   const add = (it: Omit<PlanItem, 'id' | 'status'>) => items.push({ ...it, id: `${it.kind}-${it.at ? it.at[0].toFixed(2) : items.filter((x) => x.kind === it.kind).length}`, status: 'proposed' });
-  const ret = retainedRanges(i, i.pad ?? 0.15, i.pause ?? 0.8);
+  const ret = i.retained ? { ranges: i.retained, basis: 'already selected source ranges' } : retainedRanges(i, i.pad ?? 0.15, i.pause ?? 0.8);
   add({ kind: 'retain', at: [0, r2(i.dur)], ops: [{ op: 'keep', src: i.asset, ranges: ret.ranges }], reason: `keep ${ret.ranges.length} ranges (${r2(ret.ranges.reduce((s, [x, y]) => s + y - x, 0))} of ${r2(i.dur)} s)`, evidence: [ret.basis], confidence: i.words.length ? 0.9 : 0.6, deps: i.words.length ? ['transcript'] : ['footage'] });
 
   const talky = ['informative', 'podcast', 'educational', 'generic', 'product'].includes(i.task);
@@ -155,12 +157,15 @@ export function buildPlan(i: PlanInputs): EditPlan {
   const rf = inf.reframe?.find((r) => r.aspect === i.ratio && r.keys.length);
   if (rf) {
     // Keys are window centres; the renderer takes offsets (cx/cy/follow convention).
-    const cw = rf.crop?.w ?? Math.min(1, (a.asset.h * 9) / 16 / a.asset.w), ch = rf.crop?.h ?? 1;
+    const [aw, ah] = i.ratio.split(':').map(Number) as [number, number];
+    const cw = rf.crop?.w ?? Math.min(1, (a.asset.h * aw) / ah / a.asset.w), ch = rf.crop?.h ?? Math.min(1, (a.asset.w * ah) / aw / a.asset.h);
     const off = rf.keys.map((k) => ({ t: k.t, cx: centreToOffset(k.cx, cw), cy: centreToOffset(k.cy, ch) }));
     const xs = off.map((k) => k.cx).sort((p, q) => p - q), ys = off.map((k) => k.cy).sort((p, q) => p - q);
     const cx = xs[Math.floor(xs.length / 2)]!, cy = ys[Math.floor(ys.length / 2)]!;
-    const travels = xs.at(-1)! - xs[0]! > 0.15;
-    const follow = travels ? smoothFollow(off) : undefined;
+    const travels = xs.at(-1)! - xs[0]! > 0.15 || ys.at(-1)! - ys[0]! > 0.15;
+    // Speaker changes already have dwell/lead/easing. A second speed limiter can leave a speaker
+    // outside wider crops (including 1:1) for seconds after a turn. Preserve those measured keys.
+    const follow = travels ? (rf.subject === 'active speaker' ? off : smoothFollow(off)) : undefined;
     add({ kind: 'reframe', ops: [follow ? { op: 'reframe', cx, cy, follow } : { op: 'reframe', cx, cy }], reason: rf.subject === 'active speaker' ? `frame the active speaker in ${i.ratio} (${follow ? `${follow.length} keys, eased moves at speaker changes, steps at cuts` : 'static: speakers share the crop'})` : follow ? `follow ${rf.subject} with a smoothed ${i.ratio} crop (${follow.length} keys)` : `centre the ${i.ratio} crop on ${rf.subject}`, evidence: [rf.basis, `subject inside the crop in ${Math.round(rf.subjectInside * 100)}% of samples`, ...(travels ? [`subject travels (crop centre ${xs[0]}–${xs.at(-1)}): keyframed follow, speed-limited to ${FOLLOW_MAX_SPEED} frame widths/s`] : [])], confidence: r2(0.4 + 0.5 * rf.subjectInside), deps: ['footage', 'format'] });
   }
 
@@ -229,18 +234,25 @@ export function applyOverrides(plan: EditPlan, overrides: Record<string, Overrid
 }
 
 /** Deterministic op list: keep first, then everything else in kind order with mapped times. */
-export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => string, opts: { ranges?: [number, number][] } = {}): { ops: Record<string, unknown>[]; skipped: { id: string; why: string }[] } {
+export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => string, opts: { ranges?: [number, number][]; timeline?: Timeline } = {}): { ops: Record<string, unknown>[]; skipped: { id: string; why: string }[] } {
   const live = plan.items.filter((it) => it.status !== 'dropped');
   const retain = live.find((it) => it.kind === 'retain');
   // Explicit ranges (an already-applied rough cut) map times without emitting the keep op again.
   const ranges = opts.ranges ?? (retain?.ops[0]?.ranges as [number, number][] | undefined) ?? [[0, Infinity]];
   const ops: Record<string, unknown>[] = [], skipped: { id: string; why: string }[] = [];
+  const placed = opts.timeline ? layout(opts.timeline) : [];
   for (const it of [...live].sort((x, y) => PLAN_KINDS.indexOf(x.kind) - PLAN_KINDS.indexOf(y.kind) || (x.at?.[0] ?? 0) - (y.at?.[0] ?? 0))) {
     for (const op of it.ops) {
       let bad = '';
       // Phase 12: references are resolved at any depth (scene specs carry `at` and asset ids inside).
       const res = (v: unknown, k: string): unknown => {
-        if (typeof v === 'string' && v.startsWith('tl:')) { const t = mapToTimeline(ranges, Number(v.slice(3))); if (t === undefined) bad = `${k} ${v.slice(3)} s falls in removed footage`; return t; }
+        if (typeof v === 'string' && v.startsWith('tl:')) {
+          const srcT = Number(v.slice(3));
+          const q = it.source && opts.timeline ? placed.find((p) => p.clip.src === it.source && srcT >= p.clip.in && srcT < p.clip.out) : undefined;
+          const t = it.source && opts.timeline ? q && q.start + (srcT - q.clip.in) / q.clip.speed : mapToTimeline(ranges, srcT);
+          if (t === undefined) bad = `${k} ${v.slice(3)} s falls in removed footage`;
+          return t;
+        }
         if (typeof v === 'string' && v.startsWith('library:')) return resolveLibrary(v.slice(8));
         if (Array.isArray(v)) return v.map((x) => res(x, k));
         if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([kk, vv]) => [kk, res(vv, kk)]));
@@ -248,13 +260,22 @@ export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => stri
       };
       const o = res(op, 'op') as Record<string, unknown>;
       // A composition must end inside the edit (treatments size it to fit; anything still overrunning is skipped).
-      const end = ranges.reduce((sum, [x, y]) => sum + (Number.isFinite(y) ? y - x : Infinity), 0);
+      const end = opts.timeline ? placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0) : ranges.reduce((sum, [x, y]) => sum + (Number.isFinite(y) ? y - x : Infinity), 0);
       const sp = o.op === 'scene' ? (o.spec as { at?: unknown; duration?: number }) : undefined;
       if (!bad && sp && typeof sp.at === 'number' && sp.duration && sp.at + sp.duration > end - 0.05) {
         const left = Math.floor((end - 0.05 - sp.at) * 100) / 100;
         void left; bad = `composition at ${sp.at} s would run past the end of the edit (${Math.round(end * 100) / 100} s)`;
       }
-      if (bad) skipped.push({ id: it.id, why: bad }); else ops.push(o);
+      // A speaker card must remain on its own continuous source span after take/chapter selection.
+      const at = sp?.at ?? o.at, d = sp?.duration ?? o.d;
+      if (it.source && opts.timeline && typeof at === 'number' && typeof d === 'number') {
+        const q = placed.find((p) => p.clip.src === it.source && at >= p.start - 1e-6 && at < p.start + p.dur);
+        if (!q || at + d > q.start + q.dur + 1e-6) bad = 'treatment crosses a retained source boundary; preserve synchronization';
+      }
+      if (bad) skipped.push({ id: it.id, why: bad });
+      else if (it.source && opts.timeline && ['reframe', 'audio', 'color'].includes(String(o.op)) && !o.clip) {
+        for (const q of placed.filter((p) => p.clip.src === it.source)) ops.push({ ...o, clip: q.clip.id });
+      } else ops.push(o);
     }
   }
   return { ops, skipped };

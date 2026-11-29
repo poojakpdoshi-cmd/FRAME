@@ -41,6 +41,7 @@ test('production: objective defects are corrected and verified; the best revisio
     assert.equal(verdict('clipped-word'), 'accepted', JSON.stringify(out.attempts));
     assert.equal(verdict('unauthorized-look'), 'accepted', JSON.stringify(out.attempts));
     assert.ok(out.attempts.some((a: any) => a.preview), 'the affected range was previewed');
+    assert.ok(out.attempts.filter((a: any) => a.verdict === 'accepted').every((a: any) => a.verification?.before && a.verification?.after && a.verification.beforeFindings?.length && Array.isArray(a.verification.afterFindings)), 'accepted corrections have measurements from both encoded alternatives');
     const p = await api.openProject(dir, false);
     assert.equal((await p.manifest()).head, out.rev, 'the best verified revision is current');
     const tl = await p.timeline();

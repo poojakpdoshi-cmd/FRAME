@@ -59,7 +59,7 @@ export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { te
   return worst;
 }
 
-export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }> } = {}): Promise<EditorialFinding[]> {
+export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }> } = {}): Promise<EditorialFinding[]> {
   const out: EditorialFinding[] = [];
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const scenes = tl.scenes ?? [];
@@ -78,8 +78,9 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       const texts = layers.filter((l) => l.kind === 'text' && l.text);
       // Three frames inside the settled span; the median per layer resists moving backgrounds and fades.
       const lo0 = Math.min(d * 0.6, Math.max(...texts.map(settle), d * 0.35));
-      const times = [lo0, (lo0 + d * 0.75) / 2, d * 0.75].map((x) => t0 + x);
-      const frames = texts.length ? (await Promise.all(times.map((t) => grayFrame(o.ffmpeg ?? 'ffmpeg', o.renderedPath!, t, FW, FH)))).filter((x): x is Uint8Array => !!x) : [];
+      const times = [lo0, (lo0 + d * 0.75) / 2, d * 0.75].map((x) => t0 + x).filter((t) => !o.renderedRange || (t >= o.renderedRange[0] && t < o.renderedRange[1]));
+      const frames = texts.length ? (await Promise.all(times.map((t) => grayFrame(o.ffmpeg ?? 'ffmpeg', o.renderedPath!, t - (o.renderedRange?.[0] ?? 0), FW, FH)))).filter((x): x is Uint8Array => !!x) : [];
+      if (texts.length && times.length && frames.length !== times.length) throw new Error(`encoded scene ${e.id} contrast inspection could not decode every requested frame`);
       for (const l of frames.length ? texts : []) {
         const st = (e.spec.styles ?? []).find((x) => x.id === (l as { style?: string }).style);
         const ms = frames.map((px) => textContrast(px, FW, FH, l as L & { text: string; align?: string }, (st?.size ?? 48) * (FW / OW))).filter((x) => !!x).sort((a, b) => a!.ratio - b!.ratio);

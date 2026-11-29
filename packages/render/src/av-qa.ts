@@ -44,11 +44,12 @@ export function frozenRuns(frames: Uint8Array[], minSec = 1.2, eps = 0.25): [num
   return out;
 }
 
-export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; ffmpeg?: string } = {}): Promise<EditorialFinding[]> {
+export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string } = {}): Promise<EditorialFinding[]> {
   const out: EditorialFinding[] = [];
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const placed = layout(tl);
   const dur = placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0);
+  const origin = o.renderedRange?.[0] ?? 0, end = o.renderedRange?.[1] ?? dur;
 
   // ---- transitions: repetition and density (from the edit itself)
   const kinds = placed.slice(1).map((p) => p.clip.trans?.type ?? (p.clip.jcut ? 'j-cut' : 'cut'));
@@ -67,12 +68,14 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
   if (!o.renderedPath) return out;
   const ff = o.ffmpeg ?? 'ffmpeg';
   // ---- decoded picture: unintended freezes and abrupt cuts
-  const frames = await grayStream(ff, o.renderedPath, dur + 1);
+  const frames = await grayStream(ff, o.renderedPath, end - origin + 1);
+  if (!frames.length) throw new Error('encoded video inspection could not decode frames; verification is incomplete');
   if (frames.length) {
-    for (const [a, b] of frozenRuns(frames)) {
+    for (const [a0, b0] of frozenRuns(frames)) {
+      const a = a0 + origin, b = b0 + origin;
       const mid = (a + b) / 2, p = placed.find((q) => mid >= q.start && mid < q.start + q.dur);
       if (!p) continue;
-      const intended = (p.clip as { freeze?: unknown }).freeze !== undefined || p.clip.speed < 0.3;
+      const intended = (p.clip as { freeze?: unknown }).freeze !== undefined || p.clip.speed < 0.3 || tl.broll.some((x) => { const at = resolveRef(placed, x.ref); return at !== undefined && a >= at && b <= at + x.d; }) || (tl.scenes ?? []).some((x) => typeof x.spec.at === 'number' && a >= x.spec.at && b <= x.spec.at + x.spec.duration);
       const an = analyses.get(p.clip.src);
       const src = p.clip.in + (mid - p.start) * p.clip.speed;
       const srcMotion = an?.observed.motion[Math.floor(src / 0.5)];
@@ -80,7 +83,8 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
     }
     for (const p of placed.slice(1)) {
       if (p.clip.trans) continue;
-      const i = Math.round(p.start * FPS);
+      if (p.start < origin + 0.2 || p.start > end - 0.2) continue;
+      const i = Math.round((p.start - origin) * FPS);
       const before = frames[Math.max(0, i - 2)], after = frames[Math.min(frames.length - 1, i + 2)];
       if (!before || !after) continue;
       const d = Math.abs(mean(before) - mean(after));
@@ -89,15 +93,15 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
   }
   // ---- audio-video synchronization on the output: the rendered audio of up to 3 speech clips is cross-correlated with
   // the source audio of the same span (middles only; J/L-cuts shift edges on purpose). Over 2 frames is a defect.
-  const out0 = await pcm(ff, o.renderedPath, dur + 1).catch(() => undefined);
-  const speechClips = placed.filter((q) => q.dur >= 2.5 && analyses.get(q.clip.src)?.asset.file && words.some((w) => w.s >= q.start && w.e <= q.start + q.dur) && !(q.clip as { mute?: boolean }).mute).slice(0, 3);
+  const out0 = await pcm(ff, o.renderedPath, end - origin + 1).catch(() => undefined);
+  const speechClips = placed.filter((q) => q.start >= origin && q.start + q.dur <= end + 1e-3 && q.dur >= 2.5 && analyses.get(q.clip.src)?.asset.file && words.some((w) => w.s >= q.start && w.e <= q.start + q.dur) && !(q.clip as { mute?: boolean }).mute).slice(0, 3);
   const meas: string[] = [];
   for (const q of out0 ? speechClips : []) {
     const srcFile = analyses.get(q.clip.src)!.asset.file, mid0 = 0.5, len = Math.min(6, q.dur - 1);
-    const src = await pcm(ff, srcFile, q.clip.in + (mid0 + len) * q.clip.speed + 1).catch(() => undefined);
+    const src = await pcm(ff, srcFile, len, q.clip.in + mid0).catch(() => undefined);
     if (!src || q.clip.speed !== 1) continue;
-    const a = out0!.subarray(Math.round((q.start + mid0) * SYNC_RATE), Math.round((q.start + mid0 + len) * SYNC_RATE));
-    const b = src.subarray(Math.round((q.clip.in + mid0) * SYNC_RATE), Math.round((q.clip.in + mid0 + len) * SYNC_RATE));
+    const a = out0!.subarray(Math.round((q.start - origin + mid0) * SYNC_RATE), Math.round((q.start - origin + mid0 + len) * SYNC_RATE));
+    const b = src;
     const m = fineOffset(a, b, 0.12);
     if (m.corr < 0.3) continue; // not comparable (music, ducking or silence dominate)
     if (!m.unique) { meas.push(`${q.clip.id}: not measurable (periodic or steady audio has no unique alignment)`); continue; }
@@ -108,9 +112,9 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
 
   // ---- decoded audio: sentence-level loudness consistency
   if (words.length >= 12) {
-    const env = await audioEnvelope(ff, o.renderedPath, 0.1, dur + 1).catch(() => [] as number[]);
+    const env = await audioEnvelope(ff, o.renderedPath, 0.1, end - origin + 1).catch(() => [] as number[]);
     const sentences: { s: number; e: number }[] = [];
-    for (const w of words) { const l = sentences.at(-1); if (l && w.s - l.e < 0.6) l.e = w.e; else sentences.push({ s: w.s, e: w.e }); }
+    for (const w of words.filter((w) => w.s >= origin && w.e <= end)) { const s = w.s - origin, e = w.e - origin; const l = sentences.at(-1); if (l && s - l.e < 0.6) l.e = e; else sentences.push({ s, e }); }
     const lv = sentences.filter((s) => s.e - s.s > 1).map((s) => { const v = env.slice(Math.floor(s.s * 10), Math.ceil(s.e * 10)).filter((x) => x > -60).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)]! : undefined; }).filter((x): x is number => x !== undefined);
     if (lv.length >= 3) { const spread = Math.max(...lv) - Math.min(...lv); if (spread > 8) add({ code: 'loudness-inconsistent', class: 'advisory', msg: `speech loudness varies ${r2(spread)} dB between sentences in the output`, evidence: [`sentence medians ${lv.map(r2).join(', ')} dBFS`] }); }
   }

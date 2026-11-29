@@ -18,6 +18,8 @@ export const GENRES = ['informative', 'cinematic', 'sports', 'podcast', 'product
 export type Genre = (typeof GENRES)[number];
 
 export interface Constraints {
+  /** Timeline spans whose approved decisions automatic refinement must preserve. */
+  approvedRegions?: [number, number][];
   /** Target output length in seconds (the rough cut is shortened to fit; never padded). */
   target?: number;
   /** Minimum output length (s): when speech alone is shorter, motivated non-speech beats (moments) are kept. */

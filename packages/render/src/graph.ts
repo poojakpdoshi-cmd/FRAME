@@ -195,7 +195,9 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     if (clipCol) chain.push(clipCol);
     const globalCol = colorFilterChain(tl.color, undefined, enc.zscale);
     if (globalCol) chain.push(globalCol);
-    chain.push('format=yuv420p', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS');
+    // Some effects (notably masked blends) clear the link frame-rate in FFmpeg 7.
+    // Reassert CFR after compositing, before xfade validates its inputs.
+    chain.push('format=yuv420p', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS', `fps=${fps}`, 'settb=AVTB');
     const body = chain.join(',');
     g.push(`[${k}:v]${body}[v${j}]`);
     k++;

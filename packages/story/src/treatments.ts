@@ -87,7 +87,8 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
   for (const o of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
     // Fit inside the edit: a composition may not run past the end of the retained footage.
     const tlAt = ctx.ranges ? mapToTimeline(ctx.ranges, o.at[0]) : undefined;
-    const room = ctx.ranges && tlAt !== undefined ? ctx.ranges.reduce((sum, [x, y]) => sum + y - x, 0) - tlAt - 0.1 : Infinity;
+    const containing = ctx.ranges?.find(([a, b]) => o.at[0] >= a && o.at[0] < b);
+    const room = ctx.ranges && tlAt !== undefined ? Math.min(ctx.ranges.reduce((sum, [x, y]) => sum + y - x, 0) - tlAt, containing ? containing[1] - o.at[0] : 0) - 0.1 : Infinity;
     const dur = r2(Math.min(5, room, Math.max(2, o.at[1] - o.at[0] + 0.4)));
     if (dur < 1.5 && o.kind !== 'preserve' && o.kind !== 'emphasis') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: [`only ${r2(Math.max(0, room))} s of the edit remain after this point`], ops: [], alternatives: [] }); continue; }
     if (o.kind === 'preserve' || o.kind === 'emphasis') continue; // nothing is added (preserve) or it stays a creative revision

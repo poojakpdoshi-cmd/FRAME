@@ -30,6 +30,7 @@ export interface Segment {
 export type OpportunityKind = 'supporting-visual' | 'motion-graphic' | 'preserve' | 'captions' | 'emphasis' | 'restructure';
 export interface Opportunity {
   id: string; segment: string; at: [number, number]; kind: OpportunityKind; purpose: string;
+  source?: string;
   priority: 'essential' | 'recommended' | 'optional'; confidence: number; evidence: string[];
   /** What the audience needs to see; genuine = must be a real capture of the product (never generated). */
   need?: { describe: string; query: string; genuine: boolean; found?: { asset: string; score: number; kind: string; matched: string[] } };

@@ -29,6 +29,7 @@ export interface CaptureAuth {
 export interface Provider { name: 'library' | 'browser-capture' | 'agent' | 'user' | 'stock' | 'generation'; available: boolean; why: string }
 export interface Requirement {
   id: string; opportunity: string; at: [number, number]; priority: string; describe: string; product?: string; parts: string[];
+  source?: string;
   genuine: boolean; treatment: string; status: 'satisfied' | 'open' | 'acquired' | 'unavailable';
   asset?: string; providers: Provider[]; instructions: string; attempts: { at: string; via: string; result: string }[];
 }
@@ -55,7 +56,7 @@ export function requirementsFrom(opps: Opportunity[], prev: Acquisition | undefi
     ];
     const call = `video_plan {mode:"produce", action:"fulfill", id:"${ctx.production}", requirement:"${id}", path:"<capture.png|.mp4>"}`;
     out.push({
-      id, opportunity: o.id, at: o.at, priority: o.priority, describe: n.describe, ...(product && { product }), parts, genuine: n.genuine, treatment: o.treatment ?? 'supporting visual',
+      id, opportunity: o.id, ...(o.source && { source: o.source }), at: o.at, priority: o.priority, describe: n.describe, ...(product && { product }), parts, genuine: n.genuine, treatment: o.treatment ?? 'supporting visual',
       status: n.found ? (old?.status === 'acquired' ? 'acquired' : 'satisfied') : old?.status === 'unavailable' ? 'unavailable' : 'open', ...(n.found && { asset: n.found.asset }),
       providers, attempts: old?.attempts ?? [],
       instructions: n.found ? '' : `Capture ${n.describe.replace(/^a genuine /, 'a genuine ')} (the real interface, ${o.at[0]}–${o.at[1]} s of the source). Then ${call}${url ? ` — or let FRAME capture ${url} itself (authorized)` : ''}. Never a mockup, stock or generated image.`,

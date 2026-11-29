@@ -3,6 +3,7 @@
  * Every function takes a small input object, does the heavy work locally, persists
  * results to the project, and returns a compact, detail-shaped object.
  */
+import { creativeCritique } from '../../render/src/creative-qa.ts';
 import path from 'node:path';
 import { retryTransient } from '../../core/src/util.ts';
 import { randomUUID } from 'node:crypto';
@@ -822,7 +823,7 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; from?: number; to?: number; find?: string; max?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; targetLufs?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities'] }): Promise<Record<string, unknown>> {
+export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; from?: number; to?: number; find?: string; max?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities'] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     if (!inp.asset) throw new TmepError('E_INPUT', `inspect ${inp.what} needs asset`, 'e.g. {what:"brief", asset:"v1", task:"informative"}');
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -978,7 +979,8 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
       const assets = new Map((await p.assets()).map((a) => [a.id, a]));
       const renderedPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file') : undefined;
-      const report = await runInspector(tl, words, { renderedPath, targetLufs: inp.targetLufs, assets });
+      if (inp.renderedRange && (!renderedPath || inp.renderedRange.length !== 2 || !inp.renderedRange.every(Number.isFinite) || inp.renderedRange[0] < 0 || inp.renderedRange[1] <= inp.renderedRange[0] || inp.renderedRange[1] > duration(tl) + 1 / tl.settings.fps)) throw new TmepError('E_INPUT', 'renderedRange needs the actual increasing timeline span of the supplied file');
+      const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
       // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
       const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
       const extra = footageFindings(tl, analyses);
@@ -987,10 +989,10 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const lib = (tl.broll.length ? (await readLibrary(p)).entries : []);
       const assetTerms = new Map<string, string[]>();
       for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
-      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities: inp.opportunities, sources, assetTerms, renderedPath, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities: inp.opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
       const findings = [...report.findings, ...extra, ...ed.findings];
       const objective = report.defects + ed.summary.objective;
-      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary };
+      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size }) };
     }
     default:
       throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|footage|brief|library');

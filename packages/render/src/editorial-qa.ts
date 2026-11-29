@@ -18,6 +18,7 @@ import { cropCentre } from './footage-qa.ts';
 import { designFindings } from './design-qa.ts';
 import { avFindings } from './av-qa.ts';
 import { sceneRange } from '../../motion/src/scene.ts';
+import { creativeOpportunities } from './creative-qa.ts';
 
 export type EditorialClass = 'objective' | 'advisory' | 'preference';
 export interface EditorialFinding {
@@ -37,11 +38,12 @@ export interface EditorialOptions {
   /** Source transcripts (source time) by asset id, for cut-through-word checks. */
   sources?: Record<string, { w: string; s: number; e: number }[] | undefined>;
   renderedPath?: string;
+  renderedRange?: [number, number];
   ffmpeg?: string;
   /** Phase 12: asset dimensions (screenshot legibility in compositions). */
   assets?: Map<string, { w?: number; h?: number }>;
   /** Phase 11: creative opportunities (source time) to check the edit against. */
-  opportunities?: { id: string; at: [number, number]; kind: string; priority: string; purpose: string; need?: { describe: string; found?: { asset: string } } }[];
+  opportunities?: { id: string; source?: string; at: [number, number]; kind: string; priority: string; purpose: string; need?: { describe: string; found?: { asset: string } } }[];
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -105,7 +107,8 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
       }
     }
     if (off >= 1 && off / Math.max(1e-6, total) > 0.15) {
-      const keys = rf.keys.filter((k) => k.t >= p.clip.in - 0.5 && k.t <= p.clip.out + 0.5).map((k) => ({ t: k.t, cx: centreToOffset(k.cx, rf.crop!.w), cy: centreToOffset(k.cy, rf.crop!.h) }));
+      // Keep surrounding keys too: deleting them changes interpolation at a trimmed clip's edges.
+      const keys = rf.keys.map((k) => ({ t: k.t, cx: centreToOffset(k.cx, rf.crop!.w), cy: centreToOffset(k.cy, rf.crop!.h) }));
       add({ code: 'speaker-off-crop', class: 'objective', msg: `clip ${p.clip.id}: the active speaker is outside the ${tl.settings.ratio} crop for ${r2(off)} of ${r2(total)} s of speech`, evidence: [sp.basis, `speaker segments ${sp.segments.length}`], at: [r2(p.start), r2(p.start + p.dur)], ...(keys.length && { fixOps: [{ op: 'reframe', clip: p.clip.id, cx: keys[0]!.cx, cy: keys[0]!.cy, ...(keys.length > 1 && { follow: keys }) }] }), detail: { clip: p.clip.id } });
     }
   }
@@ -197,7 +200,7 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
 
   // ---- Phase 11: essential visual needs left unmet (advisory: the asset may simply not exist yet)
   for (const op of (o.opportunities ?? []).filter((x) => x.kind === 'supporting-visual' && x.priority === 'essential')) {
-    const win = placed.flatMap((p) => { const a0 = Math.max(op.at[0], p.clip.in), a1 = Math.min(op.at[1], p.clip.out); return a1 > a0 ? [[p.start + (a0 - p.clip.in) / p.clip.speed, p.start + (a1 - p.clip.in) / p.clip.speed] as const] : []; });
+    const win = placed.filter((p) => !op.source || p.clip.src === op.source).flatMap((p) => { const a0 = Math.max(op.at[0], p.clip.in), a1 = Math.min(op.at[1], p.clip.out); return a1 > a0 ? [[p.start + (a0 - p.clip.in) / p.clip.speed, p.start + (a1 - p.clip.in) / p.clip.speed] as const] : []; });
     const span = win.reduce((sum, [x, y]) => sum + y - x, 0);
     if (span < 0.5) continue; // segment not in the edit
     // Phase 12: a composition (scene) that shows an image or video counts as a supporting visual too.
@@ -225,9 +228,10 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
 
   // ---- audio balance from the rendered preview (objective, measured): music in pauses vs speech level
   if (o.renderedPath && tl.music && words.length >= 10) {
-    const env = await audioEnvelope(o.ffmpeg ?? 'ffmpeg', o.renderedPath, 0.1, dur + 1);
+    const origin = o.renderedRange?.[0] ?? 0, end = o.renderedRange?.[1] ?? dur;
+    const env = await audioEnvelope(o.ffmpeg ?? 'ffmpeg', o.renderedPath, 0.1, end - origin + 1);
     const inSpeech = (t: number) => words.some((w) => t >= w.s && t <= w.e);
-    const sp = env.filter((_, i) => inSpeech(i * 0.1 + 0.05)), gap = env.filter((_, i) => !words.some((w) => i * 0.1 + 0.05 >= w.s - 0.3 && i * 0.1 + 0.05 <= w.e + 0.3));
+    const sp = env.filter((_, i) => inSpeech(origin + i * 0.1 + 0.05)), gap = env.filter((_, i) => !words.some((w) => origin + i * 0.1 + 0.05 >= w.s - 0.3 && origin + i * 0.1 + 0.05 <= w.e + 0.3));
     if (sp.length > 20 && gap.length > 10) {
       const s = median(sp), g = median(gap);
       if (g > s - 6) add({ code: 'music-masks-speech', class: 'objective', msg: `music between phrases (${r2(g)} dBFS) is within 6 dB of speech (${r2(s)} dBFS): speech will be hard to follow`, evidence: [`median RMS over ${sp.length} speech / ${gap.length} pause windows of the preview`], fixOps: [{ op: 'music', src: tl.music.src, vol: r2(Math.max(0.05, (tl.music.vol ?? 0.3) * 0.5)), duck: true, fade: tl.music.fade }] });
@@ -235,9 +239,10 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   }
 
   // ---- Phase 12: composition design checks (decoded-frame contrast, legibility, obstruction, density, motion)
-  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, ffmpeg: o.ffmpeg, assets: o.assets })) out.push(f);
+  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg, assets: o.assets })) out.push(f);
   // ---- Phase 14: audiovisual checks on the rendered output (freezes, abrupt cuts, transition patterns, cues, loudness)
-  for (const f of await avFindings(tl, words, analyses, { renderedPath: o.renderedPath, ffmpeg: o.ffmpeg })) out.push(f);
+  for (const f of await avFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg })) out.push(f);
+  out.push(...creativeOpportunities(tl, words, o));
 
   const n = (k: EditorialClass) => out.filter((f) => f.class === k).length;
   return { findings: out, summary: { objective: n('objective'), advisory: n('advisory'), preference: n('preference'), note: 'No objective defects is not proof of creative quality: advisories and human review still apply.' } };
