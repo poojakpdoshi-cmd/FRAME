@@ -66,3 +66,12 @@ test('unrelated cutaways cannot satisfy a genuine visual requirement on another 
   const after = await editorialFindings(tl, [], new Map(), opts);
   assert.ok(!after.findings.some((f) => f.code === 'missing-supporting-visual'));
 });
+
+test('criticism catches a comparison flattened into a misleading stat label', async () => {
+  const tl = emptyTimeline('16:9', 30); tl.captions.style = 'none';
+  tl.clips.push(newClip(tl, 'v1', 0, 7));
+  tl.gfx.push({ id: 'g1', preset: 'stat', ref: { at: 2 }, d: 2.5, props: { value: '40', label: 'minutes 12' } });
+  const words = 'Time dropped from 40 minutes to 12 minutes.'.split(' ').map((w, i) => ({ w, s: i * 0.4, e: i * 0.4 + 0.3, src: 'v1', i, k: i }));
+  const q = await editorialFindings(tl, words, new Map());
+  assert.ok(q.findings.some((f) => f.code === 'collapsed-comparison-graphic'), JSON.stringify(q.findings));
+});

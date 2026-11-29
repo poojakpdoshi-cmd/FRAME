@@ -11,10 +11,11 @@
  */
 import {
   arr, bool, num, obj, oneOf, str, formatIssues, TmepError,
-  visualSceneSchema, type Infer, type Ratio, type VisualScene, RATIOS, type Ease,
+  visualSceneSchema, defaultCaptions, type Infer, type Ratio, type VisualScene, RATIOS, type Ease,
 } from '../../core/src/index.ts';
 import { canvasModule, wrapMeasuredText } from '../../motion/src/vector.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
+import { captionLayout } from '../../motion/src/captions.ts';
 
 export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split', 'media_pip'] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
@@ -195,8 +196,9 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   const corrections: PresetCorrection[] = [];
   const area: Box = { x: (safe.left + 1 - safe.right) / 2, y: (safe.top + 1 - safe.bottom) / 2, w: 1 - safe.left - safe.right - 0.02, h: 1 - safe.top - safe.bottom - 0.02 };
   const cap = defaults.captionPos ?? 'lower';
-  const captionBand: Box | undefined = cap === 'lower' ? (portrait ? { x: .5, y: .715, w: 1, h: .17 } : { x: .5, y: .84, w: 1, h: .14 })
-    : cap === 'upper' ? (portrait ? { x: .5, y: .27, w: 1, h: .12 } : { x: .5, y: .18, w: 1, h: .12 }) : undefined;
+  const capStyle = { ...defaultCaptions(), pos: cap };
+  const capLayout = captionLayout(capStyle, W, H);
+  const captionBand: Box | undefined = cap === 'middle' ? undefined : { x: capLayout.x / W, y: capLayout.y / H, w: 1, h: capLayout.size * (capStyle.style === 'kinetic' ? 3.2 : 2.8) / H };
   const avoid: Box[] = [...(captionBand ? [captionBand] : []), ...inp.avoid];
   const px = (f: number) => f * H * (portrait ? 1 : 1.45);
   const D = inp.duration;

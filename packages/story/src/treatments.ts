@@ -84,7 +84,12 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
   const relib = (ops: Record<string, unknown>[], id: string) => JSON.parse(JSON.stringify(ops).replaceAll(`"LIBREF_${id}"`, JSON.stringify(`library:${id}`))) as Record<string, unknown>[];
   const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
   const sentences = splitSentences(ctx.words.map((w, k) => ({ ...w, src: 'v1', i: k, k })) as never);
-  for (const o of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
+  for (const original of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
+    // A figure becomes useful when it is spoken, not at the start of its introductory sentence.
+    // This also preserves the clean interval after an earlier supporting visual.
+    const figure = original.kind === 'motion-graphic' && original.evidence.includes('figure')
+      ? ctx.words.find((w) => w.s >= original.at[0] && w.s < original.at[1] && /\d/.test(w.w)) : undefined;
+    const o: Opportunity = figure ? { ...original, at: [figure.s, original.at[1]] } : original;
     // Fit inside the edit: a composition may not run past the end of the retained footage.
     const tlAt = ctx.ranges ? mapToTimeline(ctx.ranges, o.at[0]) : undefined;
     const containing = ctx.ranges?.find(([a, b]) => o.at[0] >= a && o.at[0] < b);
@@ -146,7 +151,8 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
       if (nums.length >= 2 && nums[0]!.unit === nums[1]!.unit) {
         // A comparison of two spoken figures with the same unit: a bar chart makes the difference visible.
         const labels = /\bfrom\b.*\bto\b/i.test(text) ? ['before', 'after'] : nums.slice(0, 2).map((n, i) => n.label || `value ${i + 1}`);
-        const r = preset({ kind: 'dynamic_chart', at: o.at[0], duration: dur, title: text.replace(/[.!?]$/, '').slice(0, 60), chart: { chartType: 'bar', data: nums.slice(0, 2).map((n, i) => ({ label: labels[i]!.slice(0, 20), value: n.v })), unit: nums[0]!.unit === '%' ? '%' : '', ...(labels[1] === 'after' && { highlight: 'after' }) } });
+        const title = labels[1] === 'after' ? `Before and after${nums[0]!.unit ? ` (${nums[0]!.unit})` : ''}` : text.replace(/[.!?]$/, '').slice(0, 60);
+        const r = preset({ kind: 'dynamic_chart', at: o.at[0], duration: dur, title, chart: { chartType: 'bar', data: nums.slice(0, 2).map((n, i) => ({ label: labels[i]!.slice(0, 20), value: n.v })), unit: nums[0]!.unit === '%' ? '%' : '', ...(labels[1] === 'after' && { highlight: 'after' }) } });
         out.push({ opportunity: o.id, at: o.at, kind: 'comparison-chart', score: 0.7, reasons: [...(labels[1] === 'after' ? ['a change over time: the result carries the accent'] : []), `two spoken figures with one unit (${nums.slice(0, 2).map((n) => `${n.v} ${n.unit}`.trim()).join(' vs ')})`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'stat', score: 0.5, why: 'single number card loses the comparison' }] });
         used.push(o.at); continue;
       }

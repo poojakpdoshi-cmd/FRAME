@@ -184,6 +184,13 @@ export function buildPlan(i: PlanInputs): EditPlan {
     const inEdit = i.opportunities.filter((x) => mapToTimeline(ret.ranges, x.at[0]) !== undefined);
     const design = i.design ?? designSystem(a, inEdit, { genre: i.task });
     const ts = chooseTreatments(inEdit, a, design, { ratio: i.ratio, captionPos: captionBand(a), library: i.library, words: i.words, source: i.asset, ranges: ret.ranges });
+    // If the meaningful treatment was declined for density/time, retain the restrained baseline.
+    // A legacy stat must not bypass that decision (or flatten a comparison into a malformed label).
+    for (const t of ts.filter((t) => t.kind === 'none')) {
+      const o = inEdit.find((o) => o.id === t.opportunity);
+      if (o?.kind !== 'motion-graphic') continue;
+      for (let k = items.length - 1; k >= 0; k--) if (items[k]!.kind === 'graphic' && items[k]!.at && items[k]!.at![0] < o.at[1] && items[k]!.at![1] > o.at[0]) items.splice(k, 1);
+    }
     for (const t of ts.filter((x) => x.ops.length)) {
       const o = inEdit.find((x) => x.id === t.opportunity)!;
       const isAsset = t.kind === 'media-card' || t.kind === 'media-split' || t.kind === 'media-pip' || t.kind === 'full-frame';

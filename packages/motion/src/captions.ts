@@ -33,9 +33,10 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
   const square = !portrait && h > w * 0.9;
   const base = portrait ? w * 0.076 : square ? w * 0.068 : h * 0.062;
   const size = Math.round(base * c.size);
-  const halfH = size * 1.35;
+  // Use the same conservative two-line extent as scene validation and collision checks.
+  const halfH = size * (c.style === 'kinetic' ? 1.6 : 1.4);
   const safeTop = (opts.safeTop ?? (portrait ? 0.08 : 0.06)) * h;
-  const safeBottom = (opts.safeBottom ?? (portrait ? 0.21 : 0.10)) * h;
+  const safeBottom = (opts.safeBottom ?? (portrait ? 0.21 : 0.12)) * h;
 
   let y = c.pos === 'upper'
     ? h * (portrait ? 0.22 : 0.16)

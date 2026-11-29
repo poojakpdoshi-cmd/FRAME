@@ -156,19 +156,22 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     if (t === undefined || v === undefined) continue;
     const said = spoken(t - 4, t + g.d + 2).replace(/\s+/g, ''), val = norm(String(v)).replace(/\s+/g, '');
     if (val && !said.includes(val.replace(/%$/, ''))) add({ code: 'irrelevant-graphic', class: 'advisory', msg: `graphic ${g.id} shows "${v}" but that figure is not said within 4 s`, evidence: [`speech near ${r2(t)} s`], at: [r2(t), r2(t + g.d)] });
+    const comparison = /\bfrom\s+(\d+(?:[.,]\d+)?)\b.*?\bto\s+(\d+(?:[.,]\d+)?)\b/.exec(spoken(t - 4, t + g.d + 2));
+    if (comparison && val === comparison[1] && String(g.props?.label ?? '').includes(comparison[2]!)) add({ code: 'collapsed-comparison-graphic', class: 'advisory', msg: `graphic ${g.id} folds the second comparison value into a stat label; compare a labelled two-value chart or captions alone`, evidence: [`spoken comparison ${comparison[1]} → ${comparison[2]}`, `value "${v}", label "${g.props?.label}"`], at: [r2(t), r2(t + g.d)], detail: { scene: g.id } });
   }
 
   // ---- SFX without a visual cause (advisory): not within 0.3 s of a cut, graphic, zoom or b-roll start
-  const events = [...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
+  const sceneSpans = (tl.scenes ?? []).flatMap((e) => { try { return [sceneRange(tl, words, e.spec)]; } catch { return []; } });
+  const events = [...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map(([a]) => a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
   const loose = tl.sfx.filter((s) => { const t = at(s.ref); return t !== undefined && !events.some((e) => Math.abs(e - t) <= 0.3); });
   if (loose.length) add({ code: 'unmotivated-sfx', class: 'advisory', msg: `${loose.length} sound effect(s) do not coincide with any cut, graphic, zoom or b-roll`, evidence: loose.slice(0, 4).map((s) => `${s.kind} at ${r2(at(s.ref)!)} s`) });
 
   // ---- density, repetition and pacing (advisory, or preference when the user asked for it)
   const zooms = placed.reduce((n, p) => n + p.clip.zoom.length, 0), trans = placed.filter((p) => p.clip.trans).length;
   // A sound effect on a graphic's entrance is part of that graphic, not a separate effect.
-  const gfxStarts = tl.gfx.map((g) => at(g.ref)).filter((x): x is number => x !== undefined);
+  const gfxStarts = [...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map(([a]) => a)].filter((x): x is number => x !== undefined);
   const looseSfx = tl.sfx.filter((s) => { const t = at(s.ref); return t === undefined || !gfxStarts.some((g) => Math.abs(g - t) <= 0.3); }).length;
-  const fxCount = zooms + trans + tl.gfx.length + looseSfx + tl.broll.length, perMin = dur > 0 ? (fxCount / dur) * 60 : 0, lim = c.maxEffectsPerMinute ?? 12;
+  const fxCount = zooms + trans + tl.gfx.length + sceneSpans.length + looseSfx + tl.broll.length, perMin = dur > 0 ? (fxCount / dur) * 60 : 0, lim = c.maxEffectsPerMinute ?? 12;
   if (dur >= 15 && perMin > lim) add({ code: 'effects-density', class: c.maxEffectsPerMinute === undefined && (c.zooms === true || c.transitions === true || c.graphics === true) ? 'preference' : c.maxEffectsPerMinute !== undefined ? 'objective' : 'advisory', msg: `${fxCount} effects in ${r2(dur)} s (${r2(perMin)}/min; limit ${lim}/min)`, evidence: [`zooms ${zooms}, transitions ${trans}, graphics ${tl.gfx.length}, sfx ${looseSfx} (+${tl.sfx.length - looseSfx} on graphic entrances), b-roll ${tl.broll.length}`] });
   const types = placed.filter((p) => p.clip.trans).map((p) => p.clip.trans!.type);
   if (types.length >= 4 && new Set(types).size === 1 && types[0] !== 'cut') add({ code: 'repetitive-pattern', class: c.transitions === true ? 'preference' : 'advisory', msg: `every transition is "${types[0]}" (${types.length}×): a uniform effect reads as a template`, evidence: [`${types.length} transitions`] });
@@ -178,7 +181,7 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   const kfMoves = (p: (typeof placed)[number]) => (p.clip.fx ?? []).flatMap((e) => (e.type === 'kf' ? e.keys.filter((k, i) => i > 0 && k.s !== undefined && Math.abs(k.s - (e.keys[i - 1]!.s ?? 1)) > 0.04).slice(0, 1).map(() => p.start + e.keys[0]!.t) : []));
   const zt = placed.flatMap((p) => [...p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed), ...kfMoves(p)]).sort((x, y) => x - y), gaps = zt.slice(1).map((t, i) => t - zt[i]!);
   if (gaps.length >= 4) { const m = gaps.reduce((s, x) => s + x, 0) / gaps.length, sd = Math.sqrt(gaps.reduce((s, x) => s + (x - m) ** 2, 0) / gaps.length); if (sd < 0.15 * m) add({ code: 'repetitive-pattern', class: c.zooms === true ? 'preference' : 'advisory', msg: `zooms every ${r2(m)} s like clockwork (sd ${r2(sd)} s): motivate them by content`, evidence: [`${zt.length} zooms`] }); }
-  const changes = [0, ...placed.slice(1).map((p) => p.start), ...zt, ...tl.gfx.map((g) => at(g.ref) ?? 0), ...tl.broll.flatMap((b) => { const t = at(b.ref) ?? 0; return [t, t + b.d]; }), dur].sort((x, y) => x - y);
+  const changes = [0, ...placed.slice(1).map((p) => p.start), ...zt, ...tl.gfx.map((g) => at(g.ref) ?? 0), ...sceneSpans.flat(), ...tl.broll.flatMap((b) => { const t = at(b.ref) ?? 0; return [t, t + b.d]; }), dur].sort((x, y) => x - y);
   const still = changes.slice(1).map((t, i) => [changes[i]!, t] as const).filter(([x, y]) => y - x > (tl.settings.h > tl.settings.w ? 12 : 20));
   // Alternative: a restrained punch-in on the sentence start nearest the middle of each stretch (motivated by
   // the speech, not a fixed interval); zoom constraints are enforced by the correction engine.
