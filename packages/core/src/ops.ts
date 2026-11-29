@@ -853,7 +853,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       (a.fx ??= []).push({ type: 'kf', keys: [{ t: Math.max(0, durA - Math.max(0.2, d)), s: 1 }, { t: durA, s, e: 'in' }] });
       (b.fx ??= []).push({ type: 'kf', keys: [{ t: 0, s }, { t: Math.min(0.4, (b.out - b.in) / b.speed), s: 1, e: 'out' }] });
       if (d > 0 && tl.clips.indexOf(b) === tl.clips.indexOf(a) + 1) {
-        addTransition(tl, tl.clips.indexOf(b), 'dissolve', d, ctx.transcripts, (id) => ctx.assets[id]?.dur ?? Infinity);
+        addTransition(tl, tl.clips.indexOf(b), 'fade', d, ctx.transcripts, (id) => ctx.assets[id]?.dur ?? Infinity); // a cross-dissolve
       }
       return `matchcut ${a.id}->${b.id}`;
     }

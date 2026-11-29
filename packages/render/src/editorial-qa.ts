@@ -16,6 +16,7 @@ import { audioEnvelope } from '../../media/src/speaker.ts';
 import { captionLayout, paginate } from '../../motion/src/captions.ts';
 import { cropCentre } from './footage-qa.ts';
 import { designFindings } from './design-qa.ts';
+import { avFindings } from './av-qa.ts';
 import { sceneRange } from '../../motion/src/scene.ts';
 
 export type EditorialClass = 'objective' | 'advisory' | 'preference';
@@ -235,6 +236,8 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
 
   // ---- Phase 12: composition design checks (decoded-frame contrast, legibility, obstruction, density, motion)
   for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, ffmpeg: o.ffmpeg, assets: o.assets })) out.push(f);
+  // ---- Phase 14: audiovisual checks on the rendered output (freezes, abrupt cuts, transition patterns, cues, loudness)
+  for (const f of await avFindings(tl, words, analyses, { renderedPath: o.renderedPath, ffmpeg: o.ffmpeg })) out.push(f);
 
   const n = (k: EditorialClass) => out.filter((f) => f.class === k).length;
   return { findings: out, summary: { objective: n('objective'), advisory: n('advisory'), preference: n('preference'), note: 'No objective defects is not proof of creative quality: advisories and human review still apply.' } };

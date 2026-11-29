@@ -1,0 +1,26 @@
+{
+ "ms": 29106,
+ "clips": 6,
+ "transitions": [],
+ "sfx": [],
+ "temporal": {
+  "n": "section not in this version"
+ },
+ "ask": [
+  {
+   "kind": "creative",
+   "q": "hook: no strong opening line found (best 0.15); consider a title card or a reordered opening"
+  },
+  {
+   "kind": "creative",
+   "q": "graphic wording beyond spoken figures/lists (titles, names) needs the user"
+  },
+  {
+   "kind": "input",
+   "q": "music: none chosen (selection is a creative decision)"
+  }
+ ],
+ "findings": [
+  "colour-clipping"
+ ]
+}

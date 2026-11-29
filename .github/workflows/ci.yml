@@ -95,6 +95,14 @@ jobs:
           "$FRAME_HOME/bin/whisper/Release/whisper-cli.exe" --help > /dev/null
           node --input-type=module -e "import('./packages/speech/src/engines.ts').then(async (m) => { const p = await m.findWhisperCpp(); console.log('discovered', p); if (!p) process.exit(1) })"
 
+      - name: Browser capture engine (Linux; makes the capture tests mandatory)
+        if: runner.os == 'Linux'
+        run: |
+          # Phase 13/14: FRAME's authorized browser capture and its SSRF guard must be exercised in CI, not skipped.
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+          echo "FRAME_REQUIRE_BROWSER=1" >> "$GITHUB_ENV"
+
       - name: Unit + protocol tests
         run: npm test
 

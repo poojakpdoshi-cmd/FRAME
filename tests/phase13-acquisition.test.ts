@@ -30,6 +30,7 @@ test('acquisition: capture or fulfil → verify → admit with provenance → re
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/`;
   const browser = await browserCapability();
+  if (process.env.FRAME_REQUIRE_BROWSER === '1') assert.ok(browser.available, `browser capture is required here: ${browser.why}`);
   try {
     const ctx: api.Ctx = { project: dir, detail: 'minimal' };
     const talk = path.join(dir, 'talk.mp4');
