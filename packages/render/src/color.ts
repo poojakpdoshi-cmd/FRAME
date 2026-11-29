@@ -61,7 +61,8 @@ export function inputConversion(cs: string | undefined, zscale: boolean): { filt
   if (!cs) return undefined;
   const c = cs.toLowerCase();
   if (SDR_601.has(c)) {
-    const z = c === 'bt470bg' ? 'min=470bg:pin=470bg:tin=601' : 'min=170m:pin=170m:tin=601';
+    // zscale names BT.470BG primaries `bt470bg` (`470bg` is valid only for the matrix) — the short form failed to parse.
+    const z = c === 'bt470bg' ? 'min=470bg:pin=bt470bg:tin=601' : 'min=170m:pin=170m:tin=601';
     return { filter: zscale ? `zscale=${z}:m=709:p=709:t=709` : `colorspace=all=bt709:iall=${c === 'bt470bg' ? 'bt470bg' : 'smpte170m'}:fast=0` };
   }
   if (SDR_2020.has(c)) {
