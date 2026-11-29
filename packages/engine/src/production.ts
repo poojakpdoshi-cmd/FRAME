@@ -524,7 +524,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       if (conflict) { log.push({ finding: sig(f), verdict: 'refused', reason: conflict }); return false; }
       const t = Date.now();
       try {
-        const before = await preview(f, `before-${base}-${log.length}`);
+        const before = await preview(f, `before-${subjective ? 'creative' : 'objective'}-${base}-${log.length}`);
         const r = await api.edit(ctx, { ops, note: `production ${pr.id}: ${subjective ? 'creative' : 'objective'} correction ${f.code}` }) as { rev: number };
         const after = await preview(f, `candidate-${r.rev}`);
         const introduced = after.findings.filter((x) => x.severity !== 'info' && (!subjective ? objective(x) : true) && !before.findings.some((b) => sig(b) === sig(x))).map(sig);
@@ -538,7 +538,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           base = r.rev;
           // Retain measured findings outside the inspected span. Global layout findings are recomputed.
           const local = after.span;
-          const outside = local ? findings.filter((x) => x.at && (x.at[1] <= local[0] || x.at[0] >= local[1]) && !after.findings.some((y) => sig(y) === sig(x))) : [];
+          const outside = local ? findings.filter((x) => (x.at ? x.at[1] <= local[0] || x.at[0] >= local[1] : sig(x) !== sig(f)) && !after.findings.some((y) => sig(y) === sig(x))) : [];
           findings = prioritize([...after.findings, ...outside]);
         } else await api.edit(ctx, { checkout: base });
         return ok;
@@ -622,6 +622,7 @@ export function reviewGate(tr: { engine?: string; model?: string; language?: str
 
 function report(pr: Production): Record<string, unknown> {
   const s = pr.strategy;
+  const finalVerification = pr.stages.final.out?.verification as { ok: number; findings: Finding[] } | undefined;
   return {
     stages: Object.fromEntries(STAGES.map((st) => [st, pr.stages[st].status])),
     revisions: Object.fromEntries(EDIT_STAGES.filter((st) => pr.stages[st].rev !== undefined).map((st) => [st, pr.stages[st].rev])),
@@ -629,7 +630,7 @@ function report(pr: Production): Record<string, unknown> {
     ...(pr.stages.correct.out && { unresolved: pr.stages.correct.out.unresolved, refused: pr.stages.correct.out.refused }),
     ...(pr.stages.final.out?.file ? { output: pr.stages.final.out.file } : pr.stages.preview.out?.file ? { preview: pr.stages.preview.out.file } : {}),
     ...(s?.story && { structure: `${s.story.structure} (${s.story.seconds} s)` }),
-    ...(pr.stages.correct.out && { quality: { objectiveRemaining: pr.stages.correct.out.objectiveRemaining, corrections: (pr.stages.correct.out.applied as unknown[] | undefined)?.length ?? 0, creativeAccepted: ((pr.stages.correct.out.creative as { verdict: string }[] | undefined) ?? []).filter((c) => c.verdict === 'accepted').length, note: 'Inspector-verified only; not a judgement of creative quality' } }),
+    ...(pr.stages.correct.out && { quality: { objectiveRemaining: finalVerification ? finalVerification.findings.filter(objective).length : pr.stages.correct.out.objectiveRemaining, ...(finalVerification && { finalVerified: finalVerification.ok === 1 }), corrections: (pr.stages.correct.out.applied as unknown[] | undefined)?.length ?? 0, creativeAccepted: ((pr.stages.correct.out.creative as { verdict: string }[] | undefined) ?? []).filter((c) => c.verdict === 'accepted').length, note: 'Inspector-verified only; not a judgement of creative quality' } }),
     ...(s && { ask: askFor(s.open) }),
   };
 }
