@@ -61,6 +61,22 @@ export async function subresourceAllowed(raw: string, allowed: Set<string>, cach
   return ok;
 }
 
+/**
+ * An authorized HOSTNAME must resolve to public addresses (an attacker-controlled name re-pointed at an internal address
+ * — DNS rebinding — is refused). Authorized IP literals and loopback names are explicit choices and stay allowed.
+ * Residual: Playwright's own fetch resolves again after this check (a narrow time-of-check window).
+ */
+export async function authorizedNameIsPublic(host: string, cache: Map<string, boolean>, resolve: (h: string) => Promise<{ address: string }[]> = (h) => lookup(h, { all: true })): Promise<boolean> {
+  const h = host.replace(/^\[|\]$/g, '');
+  if (isIP(h) || LOOPBACK.has(h)) return true;
+  const k = `auth:${h}`;
+  if (cache.has(k)) return cache.get(k)!;
+  let ok: boolean;
+  try { const addrs = await resolve(h); ok = addrs.length > 0 && addrs.every((a) => !isPrivateAddress(a.address)); } catch { ok = false; }
+  cache.set(k, ok);
+  return ok;
+}
+
 /** Validate a capture URL against the authorization; returns the parsed URL or throws E_INPUT/E_PERMISSION. */
 export function checkCaptureUrl(raw: string, hosts: string[]): URL {
   let u: URL;
@@ -103,12 +119,13 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     // link-local (cloud metadata), CGNAT and unique-local addresses are refused after DNS resolution (SSRF).
     const dnsCache = new Map<string, boolean>();
     const blocked: string[] = [];
-    let redirectedOff = '', finalNav = '';
+    let redirectedOff = '', finalNav = '', rebound = '';
     await ctx.route('**/*', async (route: any) => {
       const req = route.request(), url = req.url();
       if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
         let h = ''; try { h = new URL(url).hostname.toLowerCase(); } catch { /* invalid */ }
         if (!allowed.has(h)) { blocked.push(url); return route.abort('blockedbyclient'); }
+        if (!(await authorizedNameIsPublic(h, dnsCache))) { blocked.push(url); rebound = h; return route.abort('blockedbyclient'); }
       } else if (!(await subresourceAllowed(url, allowed, dnsCache))) { blocked.push(url); return route.abort('blockedbyclient'); }
       // Redirects are followed HERE, hop by hop, each hop checked by the same policy (the browser would follow them
       // below the route handler, unchecked). The page receives the final, verified response.
@@ -130,7 +147,8 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     // WebSockets are not routed like HTTP: allow only authorized hosts.
     if (typeof ctx.routeWebSocket === 'function') await ctx.routeWebSocket(/.*/, (ws: any) => { let h = ''; try { h = new URL(ws.url()).hostname.toLowerCase(); } catch { /* invalid */ } if (!allowed.has(h)) { blocked.push(ws.url()); ws.close(); } else ws.connectToServer(); });
     page.on('download', (d: any) => d.cancel().catch(() => undefined));
-    await page.goto(u.href, { timeout, waitUntil: 'load' }).catch((e: Error) => { if (!redirectedOff) throw e; });
+    await page.goto(u.href, { timeout, waitUntil: 'load' }).catch((e: Error) => { if (!redirectedOff && !rebound) throw e; });
+    if (rebound) throw new TmepError('E_SECURITY', `authorized host ${rebound} resolves to a private address (DNS rebinding or an internal host)`, 'authorize the IP literal or a loopback name explicitly if an internal page is intended');
     if (redirectedOff) throw new TmepError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
     const finalUrl = finalNav || page.url();
     if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new TmepError('E_SECURITY', 'the page redirected to an unauthorized host');

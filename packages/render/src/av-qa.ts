@@ -15,6 +15,7 @@ import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/i
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
+import { pcm, fineOffset, SYNC_RATE } from '../../media/src/sync.ts';
 import type { EditorialFinding } from './editorial-qa.ts';
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -86,6 +87,24 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
       if (d > 80) add({ code: 'abrupt-cut', class: 'advisory', msg: `a plain cut at ${r2(p.start)} s jumps ${Math.round(d)} levels in brightness`, evidence: ['decoded frames either side of the cut'], at: [r2(Math.max(0, p.start - 0.5)), r2(p.start + 0.5)] });
     }
   }
+  // ---- audio-video synchronization on the output: the rendered audio of up to 3 speech clips is cross-correlated with
+  // the source audio of the same span (middles only; J/L-cuts shift edges on purpose). Over 2 frames is a defect.
+  const out0 = await pcm(ff, o.renderedPath, dur + 1).catch(() => undefined);
+  const speechClips = placed.filter((q) => q.dur >= 2.5 && analyses.get(q.clip.src)?.asset.file && words.some((w) => w.s >= q.start && w.e <= q.start + q.dur) && !(q.clip as { mute?: boolean }).mute).slice(0, 3);
+  const meas: string[] = [];
+  for (const q of out0 ? speechClips : []) {
+    const srcFile = analyses.get(q.clip.src)!.asset.file, mid0 = 0.5, len = Math.min(6, q.dur - 1);
+    const src = await pcm(ff, srcFile, q.clip.in + (mid0 + len) * q.clip.speed + 1).catch(() => undefined);
+    if (!src || q.clip.speed !== 1) continue;
+    const a = out0!.subarray(Math.round((q.start + mid0) * SYNC_RATE), Math.round((q.start + mid0 + len) * SYNC_RATE));
+    const b = src.subarray(Math.round((q.clip.in + mid0) * SYNC_RATE), Math.round((q.clip.in + mid0 + len) * SYNC_RATE));
+    const m = fineOffset(a, b, 0.12);
+    if (m.corr < 0.3) continue; // not comparable (music, ducking or silence dominate)
+    meas.push(`${q.clip.id}: ${Math.round(m.offset * 1000)} ms (r ${m.corr})`);
+    if (Math.abs(m.offset) > 2 / tl.settings.fps) add({ code: 'audio-out-of-sync', class: 'objective', msg: `clip ${q.clip.id}: the rendered audio is ${Math.round(m.offset * 1000)} ms off its source`, evidence: [`sample cross-correlation r ${m.corr}`], at: [r2(q.start), r2(q.start + q.dur)] });
+  }
+  if (meas.length) out.push({ code: 'av-sync-measured', class: 'advisory', severity: 'advisory', msg: `audio sync measured on the output: ${meas.join('; ')}`, evidence: ['informational: within tolerance unless audio-out-of-sync is reported'], detail: { measurements: meas } });
+
   // ---- decoded audio: sentence-level loudness consistency
   if (words.length >= 12) {
     const env = await audioEnvelope(ff, o.renderedPath, 0.1, dur + 1).catch(() => [] as number[]);
