@@ -11,7 +11,7 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { TmepError } from '../../core/src/index.ts';
+import { TmepError, hashOf } from '../../core/src/index.ts';
 import type { LibraryEntry } from '../../media/src/library.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { browserCapability, captureUrl } from '../../media/src/capture.ts';
@@ -91,7 +91,9 @@ export async function captureFor(r: Requirement, auth: CaptureAuth, dir: string)
   const key = (m?: Record<string, string>) => m?.[r.id] ?? (r.product && Object.entries(m ?? {}).find(([k]) => k.toLowerCase() === r.product!.toLowerCase())?.[1]) ?? m?.['*'];
   const url = key(auth.urls);
   if (!url) return { why: 'no authorized URL' };
-  const out = path.join(dir, `${r.id}-${Date.now().toString(36)}.png`);
+  // Requirement ids are logical ids (multi-source ids can contain ':'); filenames must also work
+  // on Windows. Hashing avoids both reserved characters and collisions after sanitization.
+  const out = path.join(dir, `${hashOf(r.id).slice(0, 20)}-${Date.now().toString(36)}.png`);
   try {
     const c = await captureUrl(url, out, { hosts: auth.hosts, ...(auth.viewport && { viewport: auth.viewport }), ...(key(auth.selector) && { selector: key(auth.selector) }), ...(key(auth.highlight) && { highlight: key(auth.highlight) }) });
     // The page must show what the requirement names: a product URL is not evidence of a specific screen.

@@ -521,7 +521,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       const conflict = conflicts(ops, pr.constraints) ?? (subjective && pr.profile ? 'approved profile: preserve creative decisions' : undefined)
         ?? (subjective && ops.some((o) => o.op === 'punch' || o.op === 'zoom') && !pr.strategy?.zooms.allowed ? 'strategy declines zooms' : undefined)
         ?? (pr.constraints.approvedRegions?.some(([a, b]) => !f.at || f.at[0] < b && f.at[1] > a) ? 'affected region has approved creative decisions' : undefined);
-      if (conflict) { log.push({ finding: sig(f), verdict: 'refused', reason: conflict }); return false; }
+      if (conflict) { log.push({ finding: legacySig(f), evidenceId: sig(f), verdict: 'refused', reason: conflict }); return false; }
       const t = Date.now();
       try {
         const before = await preview(f, `before-${subjective ? 'creative' : 'objective'}-${base}-${log.length}`);
@@ -530,7 +530,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const introduced = after.findings.filter((x) => x.severity !== 'info' && (!subjective ? objective(x) : true) && !before.findings.some((b) => sig(b) === sig(x))).map(sig);
         const gone = !after.findings.some((x) => sig(x) === sig(f));
         const ok = gone && !introduced.length && before.findings.some((x) => sig(x) === sig(f));
-        log.push({ finding: sig(f), purpose: f.msg, evidence: f.evidence ?? f.detail ?? [], affected: after.span ?? f.at ?? 'whole production', expected: `resolve ${f.code} without new ${subjective ? 'findings' : 'objective defects'}`, ops,
+        log.push({ finding: legacySig(f), evidenceId: sig(f), purpose: f.msg, evidence: f.evidence ?? f.detail ?? [], affected: after.span ?? f.at ?? 'whole production', expected: `resolve ${f.code} without new ${subjective ? 'findings' : 'objective defects'}`, ops,
           preview: after.file, alternatives: [{ name: 'retain current edit', file: before.file }, { name: 'apply proposed correction', file: after.file }],
           verdict: ok ? 'accepted' : 'rejected', reason: ok ? 'target resolved in encoded preview; no new defects in the inspected span or global layout' : !gone ? 'target persists in encoded preview' : introduced.length ? `introduces ${introduced.join(', ')}` : 'target not reproduced in the comparison baseline',
           verification: { before: before.file, after: after.file, span: after.span ?? null, beforeFindings: before.findings.map(sig), afterFindings: after.findings.map(sig) }, ms: Date.now() - t, ...(subjective && { subjective: true }) });
@@ -544,7 +544,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         return ok;
       } catch (e) {
         await api.edit(ctx, { checkout: base });
-        log.push({ finding: sig(f), ops, verdict: 'rejected', reason: `render/verification failed: ${(e as Error).message}` });
+        log.push({ finding: legacySig(f), evidenceId: sig(f), ops, verdict: 'rejected', reason: `render/verification failed: ${(e as Error).message}` });
         return false;
       }
     };
@@ -566,6 +566,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
 
 interface Finding { code: string; severity: string; msg: string; fix?: string; class?: string; at?: [number, number]; fixOps?: Record<string, unknown>[]; detail?: Record<string, unknown>; evidence?: string[] }
 const objective = (f: Finding) => f.class === 'objective' || (f.class === undefined && f.severity === 'defect');
+const legacySig = (f: Finding) => [f.code, f.detail?.clip, f.detail?.edge].filter((x) => x !== undefined).join(':');
 const sig = (f: Finding) => [f.code, f.detail?.clip, f.detail?.edge, f.detail?.scene, f.detail?.layer, ...(!f.detail?.clip && !f.detail?.scene ? f.at ?? [] : [])].filter((x) => x !== undefined).join(':');
 /** Fix ops for a finding: the Inspector's own (objective only), or the Phase 6 placement fixes. */
 function fixFor(f: Finding): Record<string, unknown>[] {

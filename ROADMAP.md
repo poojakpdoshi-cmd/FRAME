@@ -2,6 +2,10 @@
 
 See [docs/audit/ROADMAP.md](./docs/audit/ROADMAP.md) for the full Phase 0 evidence-backed specification.
 
+## Phase 16 — Creative integration and verified refinement (acceptance incomplete, draft PR #43)
+
+Shared per-source planning, evidence-backed critique, encoded correction comparisons, selective segment inspection and square speaker timing fixes are implemented. The local semantic candidate underperformed and is not enabled. Real creator footage/human review and the other cumulative release blockers remain open. See [docs/phase-16/PROGRESS.md](./docs/phase-16/PROGRESS.md) for scope and evidence; passing automated tests is not a production-readiness declaration.
+
 ## Phase 0 — Forensic Audit (Complete)
 - Full 166-file repository audit, baseline verification, security/concurrency reproduction, and 10 audit deliverables on `audit/phase-0-forensic` (`79258ae`).
 

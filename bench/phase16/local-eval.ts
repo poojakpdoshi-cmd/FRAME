@@ -6,7 +6,7 @@ const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? p
 if (!arg('--media') || !arg('--out')) throw new Error('usage: node bench/phase16/local-eval.ts --media <folder> --out <new project folder> [--repo <checkout>]');
 const media = path.resolve(arg('--media')), out = path.resolve(arg('--out')), repo = path.resolve(arg('--repo') || '.');
 if (process.platform === 'win32' && [media, out, repo].some((p) => !/^C:\\/i.test(p))) throw new Error('On Windows, all evaluation paths must be on C:.');
-if (fs.existsSync(path.join(out, '.tmep'))) throw new Error('Use a new output project folder to preserve earlier evidence.');
+if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error('Use an empty output project folder to preserve earlier evidence.');
 const files = fs.readdirSync(media, { withFileTypes: true }).filter((e) => e.isFile() && /\.(mp4|mov|mkv|webm)$/i.test(e.name)).map((e) => path.join(media, e.name)).sort();
 if (!files.length || files.length > 64) throw new Error('Expected 1..64 video files in the media folder.');
 fs.mkdirSync(out, { recursive: true });
@@ -20,7 +20,8 @@ async function call(name: string, args: Record<string, unknown>) {
   return j;
 }
 const start = Date.now();
-const imported = await call('video_import', { paths: files });
+const imported = { assets: [] as any[] };
+for (let i = 0; i < files.length; i += 50) imported.assets.push(...(await call('video_import', { paths: files.slice(i, i + 50) })).assets);
 for (const a of imported.assets) {
   const sidecar = path.join(media, `${path.parse(a.name).name}.words.json`);
   await call('video_transcribe', { asset: a.id, ...(fs.existsSync(sidecar) ? { file: sidecar } : { engine: 'auto' }) });

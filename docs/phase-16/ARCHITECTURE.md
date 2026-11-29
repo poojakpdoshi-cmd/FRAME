@@ -8,6 +8,8 @@ The branch is stacked directly on `feat/phase-15-longform` at `a783f20f7499794ef
 
 Single-source production shares the same compiler and clip-scoping path. This also fixes dialogue compression silently targeting the audio master rather than the source clips. The old `frame.production/1` and `frame.plan/1` schemas remain readable; new fields are optional. No paid service, model dependency, protocol rename or repository identity change is introduced.
 
+Comparison graphics start on the first spoken number, with a compact unit-bearing title. A legacy stat cannot bypass a declined richer treatment. Render review exposed the misleading fallback and added a criticism regression for collapsed two-value stat labels. Caption placement and preset avoidance now use the same conservative two-line bounds as scene validation; landscape captions stay inside the default 12% bottom safe area. Scene entrances count as sound-cue causes and as editorial events.
+
 ## Criticism and exploration
 
 The existing technical/editorial/design/AV Inspector remains authoritative for measured defects. `creative-qa.ts` adds source-scoped missed-graphic opportunities and interventions over preserved regions. `frame.critique/1` inventories 17 dimensions with findings, affected spans, evidence and explicit limitations. An empty dimension never means an aesthetic pass. Existing treatment candidates (card, split, PiP, full frame, chart, diagram) retain reasons and alternative scores; geometric scores are not human preference measurements.

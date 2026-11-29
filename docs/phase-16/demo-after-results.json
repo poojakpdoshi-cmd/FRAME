@@ -6,28 +6,28 @@
     "body": "flite",
     "timings": "per-word generated and probed; not ASR evidence"
   },
-  "productionMs": 63841,
+  "productionMs": 151193,
   "toolCalls": 4,
   "providerTokens": null,
   "stages": {
-    "ingest": 9,
+    "ingest": 66,
     "intelligence": 0,
-    "brief": 4,
-    "strategy": 5376,
-    "roughcut": 720,
-    "assets": 160,
-    "motion": 13,
-    "fine": 64,
-    "finish": 29,
-    "preview": 10602,
-    "inspect": 4825,
-    "correct": 5162,
-    "final": 33833
+    "brief": 12,
+    "strategy": 12197,
+    "roughcut": 2412,
+    "assets": 486,
+    "motion": 122,
+    "fine": 123,
+    "finish": 50,
+    "preview": 30109,
+    "inspect": 7507,
+    "correct": 12869,
+    "final": 79638
   },
   "timeline": {
     "seconds": 18.69,
-    "gfx": 1,
-    "scenes": 0,
+    "gfx": 0,
+    "scenes": 1,
     "broll": 1,
     "captions": "kinetic"
   },
@@ -37,19 +37,6 @@
         "code": "colour-clipping",
         "severity": "advisory",
         "msg": "full-range luma extremes detected (YMIN=0, YMAX=255)"
-      },
-      {
-        "code": "competing-text",
-        "class": "advisory",
-        "msg": "graphic g4 (stat) shares the screen with captions for 2.5 s: two text elements compete for attention",
-        "evidence": [
-          "g4 14.38–16.88 s"
-        ],
-        "at": [
-          14.38,
-          16.88
-        ],
-        "severity": "advisory"
       },
       {
         "code": "av-sync-measured",
@@ -90,18 +77,18 @@
     },
     {
       "source": "v2",
-      "kind": "graphic",
-      "reason": "a spoken figure"
-    },
-    {
-      "source": "v2",
       "kind": "graphic-zone",
       "reason": "regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)"
     },
     {
       "source": "v2",
       "kind": "asset",
-      "reason": "essential: show FRAME (dashboard, button) while it is being described → full-frame (score 1)"
+      "reason": "essential: show FRAME (dashboard, button) while it is being described \u2192 full-frame (score 1)"
+    },
+    {
+      "source": "v2",
+      "kind": "graphic",
+      "reason": "recommended: make the spoken figure readable \u2192 comparison-chart (score 0.7)"
     }
   ],
   "requirements": [
