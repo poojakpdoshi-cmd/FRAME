@@ -59,7 +59,7 @@ understanding (Phase 11) → visual requirement (acquire.ts) → discovery (libr
 
   The browser part is skipped automatically where Playwright isn't installed (CI); the agent path runs everywhere.
 - **Evidence:** `evidence/browser-capture-setup-page.png`, `acquired-render-sheet.jpg`, `library-provenance.json`, `requirements.json`.
-- **Suite results:** RESULTS (see PR).
+- **Suite results:** `tsc` clean · unit 315/315 · e2e 93/93 · CI: see PR #40.
 
 ## Phase 12 vs Phase 13, identical inputs
 `bench/phase13/compare.ts` was run against both trees. Inputs: synthetic footage, scripted speech naming two FRAME screens, and a loopback page showing FRAME's setup screen, with capture authorized for 127.0.0.1. Contact sheet: `evidence/compare-p12-top-p13-bottom.jpg`; output: `compare-p12.json` / `compare-p13.json`.
