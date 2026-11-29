@@ -47,7 +47,7 @@ const UI = /\b(app|apps|interface|ui|screen|dashboard|button|menu|tab|panel|wind
 const ACTION = /\b(click|clicking|tap|type|typing|drag|drop|select|open|upload|generate|generates|generating|export|paste|press|scroll|create|creates|build|builds|edit|enter|choose|pick|hit|switch|toggle)\b/i;
 const DEICTIC = /\b(here|look|see|watch|this (button|screen|page|panel|tab|one|app|tool)|right here|as you can see|let me show|i'll show|showing|shows)\b/i;
 const EXPLAIN = /\b(because|how|works|means|so that|which is|that's why|why|the reason|in other words)\b/i;
-const CTA = /\b(follow|subscribe|comment|link in|share|save this|try it|let me know|check out|dm me)\b/i;
+const CTA = /\b(follow (me|us|for|along)|subscribe|comment below|link in|share this|save this|try it|let me know|check out|dm me)\b/i;
 const STOPCAPS = new Set(['I', 'The', 'A', 'An', 'And', 'But', 'So', 'This', 'That', 'It', 'You', 'We', 'They', 'He', 'She', 'If', 'Then', 'Now', 'Here', 'There', 'What', 'Why', 'How', 'When', 'Look', 'Okay', 'OK', 'Yes', 'No', 'Hey', 'Hi', 'Today', 'Tomorrow', 'Yesterday', 'Also', 'Just', 'Every', 'All', 'My', 'Our', 'Your']);
 
 /** Product / proper names: capitalized runs not at a sentence start (plus names the user gave). */
