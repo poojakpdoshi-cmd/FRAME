@@ -18,7 +18,7 @@ import { mapToTimeline } from './plan.ts';
 
 export interface Design { profile: keyof typeof STYLE_PROFILES & string; accent?: string; reason: string; maxPerTenSeconds: number }
 export interface Treatment {
-  opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'none';
+  opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'media-pip' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'none';
   score: number; reasons: string[]; ops: Record<string, unknown>[]; alternatives: { kind: string; score: number; why: string }[];
 }
 
@@ -95,10 +95,11 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
     if (o.kind === 'supporting-visual' && o.need?.found) {
       const e = ctx.library.find((x) => x.id === o.need!.found!.asset);
       const aspect = e?.w && e?.h ? e.w / e.h : 16 / 9;
+      const isVideo = e?.kind === 'video';
       const cands: Treatment[] = [];
       // Candidate A: floating card (keeps the presenter on screen).
       try {
-        const r = preset({ kind: 'media_card', asset: `LIBREF_${o.need.found.asset}`, aspect, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
+        const r = preset({ kind: 'media_card', asset: `LIBREF_${o.need.found.asset}`, aspect, mediaVideo: isVideo, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
         const media = r.spec.layers.find((l) => l.id === 'media')!;
         const W = ctx.ratio === '9:16' ? 1080 : ctx.ratio === '1:1' ? 1080 : 1920;
         const shownPx = media.w * W, sourcePx = e?.w ?? 1280;
@@ -114,11 +115,21 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
       if (ctx.source && a.inferred.presenter && a.inferred.presenter.confidence >= 0.4) {
         if (!cont) cands.push({ opportunity: o.id, at: o.at, kind: 'media-split', score: 0, reasons: ['split skipped: the span crosses a cut, so the presenter card would drift out of sync'], ops: [], alternatives: [] });
         else try {
-          const r = preset({ kind: 'media_split', asset: `LIBREF_${o.need.found.asset}`, aspect, asset2: ctx.source, in2: o.at[0], aspect2: ctx.ratio === '9:16' ? 1 : a.asset.w / a.asset.h > 1.2 ? 4 / 3 : 3 / 4, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
+          const r = preset({ kind: 'media_split', asset: `LIBREF_${o.need.found.asset}`, aspect, mediaVideo: isVideo, asset2: ctx.source, in2: o.at[0], aspect2: ctx.ratio === '9:16' ? 1 : a.asset.w / a.asset.h > 1.2 ? 4 / 3 : 3 / 4, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
           const m = r.spec.layers.find((l) => l.id === 'primary')!;
           const W = ctx.ratio === '16:9' ? 1920 : 1080, shownPx = m.w * W, readable = Math.min(1, shownPx / Math.min(e?.w ?? 1280, 1000));
           cands.push({ opportunity: o.id, at: o.at, kind: 'media-split', score: r2(0.6 * readable + 0.4 * 0.8), reasons: [`screenshot shown ${Math.round(shownPx)} px wide (${Math.round(readable * 100)} % of its legible size)`, 'presenter stays visible, unaltered, in their own card'], ops: relib(r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), o.need.found.asset), alternatives: [] });
         } catch (err) { cands.push({ opportunity: o.id, at: o.at, kind: 'media-split', score: 0, reasons: [`split does not fit: ${(err as Error).message}`], ops: [], alternatives: [] }); }
+      }
+      // Candidate D (Phase 13): picture-in-picture — the screen at the largest readable size, the presenter's own
+      // footage in a rounded speaker card. Same conditions as the split (presenter on screen, continuous span).
+      if (ctx.source && a.inferred.presenter && a.inferred.presenter.confidence >= 0.4 && cont) {
+        try {
+          const r = preset({ kind: 'media_pip', asset: `LIBREF_${o.need.found.asset}`, aspect, mediaVideo: isVideo, asset2: ctx.source, in2: o.at[0], aspect2: 1, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
+          const m = r.spec.layers.find((l) => l.id === 'screen')!;
+          const W = ctx.ratio === '16:9' ? 1920 : 1080, shownPx = m.w * W, readable = Math.min(1, shownPx / Math.min(e?.w ?? 1280, 1000));
+          cands.push({ opportunity: o.id, at: o.at, kind: 'media-pip', score: r2(0.6 * readable + 0.4 * 0.7), reasons: [`screen shown ${Math.round(shownPx)} px wide (${Math.round(readable * 100)} % of its legible size)`, 'presenter stays visible, unaltered, in a rounded speaker card'], ops: relib(r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), o.need.found.asset), alternatives: [] });
+        } catch (err) { cands.push({ opportunity: o.id, at: o.at, kind: 'media-pip', score: 0, reasons: [`pip does not fit: ${(err as Error).message}`], ops: [], alternatives: [] }); }
       }
       // Candidate B: full-frame contained cutaway (always readable; hides the presenter).
       cands.push({ opportunity: o.id, at: o.at, kind: 'full-frame', score: r2(0.6 + 0.4 * (avoid.length ? 0.35 : 1)), reasons: ['full frame, contained over a blurred fill: maximal legibility', ...(avoid.length ? ['hides the presenter for the cutaway'] : [])], ops: [{ op: 'broll', src: `library:${o.need.found.asset}`, at: `tl:${o.at[0]}`, d: dur, fit: 'blur' }], alternatives: [] });

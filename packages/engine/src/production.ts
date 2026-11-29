@@ -14,6 +14,10 @@
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { TmepError, hashOf, readJsonOr, writeJson } from '../../core/src/index.ts';
+import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, type Acquisition, type Requirement } from './acquire.ts';
+import { describeAsset } from '../../media/src/library.ts';
+import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
+import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
 import { route, routeSummary, type Route } from './router.ts';
@@ -34,7 +38,9 @@ const MAX_CREATIVE = 3;
 
 export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; drop?: string[] }
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve';
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'fulfill';
+  /** Phase 13 fulfill: the requirement id and the acquired file (path) or an authorized URL to capture. */
+  requirement?: string; path?: string; url?: string;
   id?: string;
   /** Source asset (imported video with speech or footage). */
   asset?: string;
@@ -68,6 +74,8 @@ export interface Production {
   routes?: Route[];
   /** Phase 9: an approved profile this production reused. */
   profile?: { name: string; reused: string[]; stale: string[] };
+  /** Phase 13: visual requirements and their acquisition state. */
+  acquisition?: Acquisition;
 }
 
 /** Productions running in this process (the file lock covers other processes). */
@@ -88,11 +96,13 @@ function strategySection(st: Stage, s?: Strategy): unknown {
   }
 }
 
-function stageHash(pr: Production, st: Stage, upstream: string): string {
+function stageHash(pr: Production, st: Stage, upstream: string, lib = ''): string {
   const c = pr.constraints, o = pr.overrides[st];
   const rel: Partial<Record<Stage, unknown>> = {
-    ingest: [pr.asset], intelligence: [pr.asset], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference],
-    roughcut: [c.target, c.keep, c.avoid], assets: [], motion: [c.graphics], fine: [c.zooms, c.captions], finish: [c.music, c.allowLook],
+    ingest: [pr.asset], intelligence: [pr.asset], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib],
+    // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
+    // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
+    roughcut: [c.target, c.keep, c.avoid, lib], assets: [lib], motion: [c.graphics], fine: [c.zooms, c.captions], finish: [c.music, c.allowLook],
     preview: [], inspect: [], correct: [], final: [],
   };
   return hashOf({ st, upstream, rel: rel[st] ?? null, o: o ?? null });
@@ -181,6 +191,29 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     pr = prev;
     if (action === 'status' || action === 'report') return view(pr, ctx.detail, inp.section);
     if (action === 'approve') return approve(p.root, pr, inp.name);
+    if (action === 'fulfill') {
+      // Phase 13: an agent (or the user) supplies a capture for an open requirement, or names an authorized URL for
+      // FRAME to capture. The file is verified, admitted with provenance, and the production resumes: only the
+      // library-dependent stages (strategy, plan, assets and what follows) recompute.
+      const r = assertRequirement(pr.acquisition, inp.requirement);
+      let res: { ok: true; id: string } | { ok: false; why: string[] };
+      if (inp.url) {
+        const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
+        if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized for this production', 'revise with constraints.capture {hosts:[...]}');
+        const c = await captureFor(r, { ...auth, urls: { [r.id]: inp.url } }, path.join(p.root, '.tmep', 'acquired'));
+        res = c.file ? await admitTo(p, ctx, pr, r, c.file, 'browser', 'captured', c.meta) : { ok: false, why: [c.why ?? 'capture failed'] };
+      } else {
+        if (!inp.path) throw new TmepError('E_INPUT', 'fulfill needs path (a capture file) or url (an authorized page)');
+        const env = parseAllowedRoots();
+        const f = await api.resolveSafePath(inp.path, ctx.project, ctx.mediaRoots ?? (env.length ? [ctx.project, ...env] : undefined), 'fulfill path');
+        res = await admitTo(p, ctx, pr, r, f, 'agent', 'declared', { source: path.basename(f) });
+      }
+      r.attempts.push({ at: now(), via: inp.url ? 'browser-capture' : 'agent', result: res.ok ? `acquired ${res.id}` : res.why.join('; ') });
+      if (!res.ok) { await writeJson(file(p.root, pr.id), pr, false); return { ok: 0, id: pr.id, requirement: r.id, rejected: res.why }; }
+      r.status = 'acquired'; r.asset = res.id;
+      pr.history.push({ at: now(), event: `fulfilled ${r.id} with ${res.id}` });
+      if (!inp.until) inp = { ...inp, until: ([...STAGES].reverse().find((st) => pr.stages[st].status === 'done') ?? 'correct') as Stage };
+    }
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
     if (action === 'revise') {
@@ -194,6 +227,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   let words: { w: string; s: number; e: number }[] = [];
   let approx = false, unverified: string | undefined, analysisCached = false;
   const budget = inp.memoryMB ? { memoryBudgetMB: inp.memoryMB } : {};
+  const libSig = async () => hashOf((await api.readLibrary(p)).entries.map((e) => [e.id, e.sha256, e.genuine ?? false, e.licence.status]));
+  let libSigV = '';
   // One runner per production: a lock file with the owner pid; a dead owner's lock is reclaimed.
   const lock = file(p.root, pr.id).replace(/\.json$/, '.lock');
   if (RUNNING.has(lock)) throw new TmepError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
@@ -220,6 +255,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   await save();
 
   let upstream = '', lastRev = 0, intelHash = '';
+  libSigV = await libSig();
   const recomputed: Stage[] = [];
   for (const [k, st] of STAGES.entries()) {
     if (k > stop) break;
@@ -227,7 +263,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     // Editing stages chain on each other plus their own strategy section; the strategy stage itself is
     // not in their chain, so only the stages whose section changed (and later ones) recompute.
     const up = st === 'roughcut' ? hashOf([intelHash, strategySection(st, pr.strategy)]) : EDIT_STAGES.includes(st) && st !== 'correct' ? hashOf([upstream, strategySection(st, pr.strategy)]) : upstream;
-    const h = stageHash(pr, st, up);
+    const h = stageHash(pr, st, up, libSigV);
     const cur = pr.stages[st];
     const needData = ['intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'correct'].includes(st);
     if (needData && !analysis && k >= 1) {
@@ -290,7 +326,27 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const assetTerms = lib.filter((e) => e.licence?.status !== 'unknown').flatMap((e) => [...e.tags, ...(e.modelTags ?? []), ...(e.title ? e.title.split(/\s+/) : [])]);
         const music = (await p.assets()).filter((x) => x.kind === 'audio' && x.id !== pr.asset).map((x) => ({ id: x.id, tags: [x.name] }));
         // Phase 11: segment-level understanding and opportunities, before the strategy is set.
-        const understanding = understand(words, a, lib, { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre });
+        let understanding = understand(words, a, lib, { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre });
+        // Phase 13: visual requirements; authorized browser capture fills open genuine needs automatically.
+        const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
+        const browser = auth ? await capability() : { available: false, why: 'no capture authorization (constraints.capture.hosts)' };
+        let reqs = requirementsFrom(understanding.opportunities, pr.acquisition, { production: pr.id, browser, ...(auth && { capture: auth }) });
+        let captured = 0;
+        for (const r of reqs.filter((x) => x.status === 'open' && x.providers.some((v) => v.name === 'browser-capture' && v.available))) {
+          const c = await captureFor(r, auth!, path.join(p.root, '.tmep', 'acquired'));
+          const res: { ok: true; id: string } | { ok: false; why: string[] } = c.file ? await admit(r, c.file, 'browser', 'captured', c.meta) : { ok: false, why: [c.why ?? 'capture failed'] };
+          r.attempts.push({ at: now(), via: 'browser-capture', result: res.ok ? `acquired ${res.id}` : res.why.join('; ') });
+          if (res.ok) captured++;
+        }
+        if (captured) {
+          const lib2 = (await api.readLibrary(p)).entries;
+          understanding = understand(words, a, lib2, { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre });
+          const prevAcq: Acquisition = { requirements: reqs, updated: now() };
+          reqs = requirementsFrom(understanding.opportunities, prevAcq, { production: pr.id, browser, ...(auth && { capture: auth }) });
+          for (const r of reqs) if (r.status === 'satisfied' && prevAcq.requirements.find((x) => x.id === r.id)?.attempts.some((t) => t.result.startsWith('acquired'))) r.status = 'acquired';
+          libSigV = await libSig();
+        }
+        pr.acquisition = { requirements: reqs, updated: now() };
         pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
         return { decisions: pr.strategy.decisions.length, open: pr.strategy.open };
       }
@@ -345,6 +401,11 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         return { file: path.relative(p.root, out), seconds: r.s };
       }
     }
+  }
+
+  /** Phase 13: verify an acquired file and admit it to the library with provenance; never a non-genuine stand-in. */
+  async function admit(r: Requirement, f: string, method: 'browser' | 'agent' | 'user', authenticity: 'captured' | 'declared', extra?: Record<string, unknown>): Promise<{ ok: true; id: string } | { ok: false; why: string[] }> {
+    return admitTo(p, ctx, pr, r, f, method, authenticity, extra);
   }
 
   async function qa(file?: string | null): Promise<Finding[]> {
@@ -501,6 +562,23 @@ export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input';
   return open.map((q) => ({ kind: /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour/i.test(q) ? 'creative' as const : 'input' as const, q: q.length > 160 ? `${q.slice(0, 157)}…` : q }));
 }
 
+async function admitTo(p: Awaited<ReturnType<typeof api.openProject>>, ctx: api.Ctx, pr: Production, r: Requirement, f: string, method: 'browser' | 'agent' | 'user', authenticity: 'captured' | 'declared', extra?: Record<string, unknown>): Promise<{ ok: true; id: string } | { ok: false; why: string[] }> {
+  const lib = (await api.readLibrary(p)).entries;
+  const probe = await describeAsset(f, {}, 'probe').catch(() => undefined);
+  if (!probe) return { ok: false, why: ['the file cannot be read as media'] };
+  const why = await verifyAcquired((await ffmpegInfo()).ffmpeg, f, lib, probe);
+  if (why.length) return { ok: false, why };
+  const tags = [...new Set([r.product, ...r.parts].filter((t): t is string => !!t).map((t) => t.toLowerCase()))];
+  const res = await api.library({ ...ctx, ...(ctx.mediaRoots && { mediaRoots: [...ctx.mediaRoots, p.root] }) }, { action: 'add', paths: [f], meta: {
+    kind: probe.kind, title: `${r.product ?? ''} ${r.parts.join(' ')}`.trim().slice(0, 80), tags, provenance: 'screen-capture', genuine: true,
+    // Rights: a capture of the user's own product, or one they authorized; recorded as declared, not verified.
+    licence: { id: 'screen-capture', source: String(extra?.source ?? method) },
+    acquisition: { method, ...(extra?.source !== undefined && { source: String(extra.source).slice(0, 300) }), requirement: r.id, production: pr.id, authenticity, ...(extra?.annotated === true && { annotated: true }), ...(extra?.title ? { title: String(extra.title).slice(0, 120) } : {}), at: now() },
+  } as never }) as { added?: { id: string }[] };
+  const id = res.added?.[0]?.id;
+  return id ? { ok: true, id } : { ok: false, why: ['library refused the file'] };
+}
+
 function view(pr: Production, detail?: string, sec?: string): Record<string, unknown> {
   if (sec) return { ok: 1, id: pr.id, ...section(pr, sec) };
   const rep = pr.report ?? report(pr);
@@ -581,10 +659,11 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'decisions') return { decisions: s?.decisions ?? [], ...(s?.story && { story: { ...s.story, ranges: undefined } }) };
   if (name === 'quality') return { quality: rep.quality ?? null, unresolved: pr.stages.correct.out?.unresolved ?? [], creative: pr.stages.correct.out?.creative ?? [], attempts: pr.stages.correct.out?.attempts ?? [] };
   if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
+  if (name === 'requirements') return { requirements: (pr.acquisition?.requirements ?? []).map((r) => ({ id: r.id, at: r.at, priority: r.priority, status: r.status, describe: r.describe, genuine: r.genuine, ...(r.asset && { asset: r.asset }), providers: r.providers.filter((v) => v.available).map((v) => v.name), ...(r.instructions && { instructions: r.instructions }), ...(r.attempts.length && { attempts: r.attempts.slice(-3) }) })) };
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | opportunities | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | opportunities | requirements | stage:<name>');
 }
 
 export { mapToTimeline };

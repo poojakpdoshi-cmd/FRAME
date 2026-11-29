@@ -164,7 +164,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     say(`content: ${u.summary.segments} segments (${Object.entries(u.summary.purposes).map(([k, v]) => `${k} ${v}`).join(', ')})${u.products.length ? `; product ${u.products.join(', ')}` : ''}`, 'segment-level purposes from speech and what is visible (heuristic, evidence in section "opportunities")', 'footage');
     const found = u.opportunities.filter((o) => o.need?.found), missing = u.opportunities.filter((o) => o.need && !o.need.found && o.priority !== 'optional');
     if (found.length) say(`supporting visuals: ${found.length} genuine asset(s) placed where the interface is described`, found.map((o) => `${o.need!.found!.asset} at ${o.at[0]} s`).join('; '), 'footage');
-    for (const o of missing.slice(0, 3)) open.push(`asset needed ${o.at[0]}–${o.at[1]} s (${o.priority}): ${o.need!.describe} — add it to the library (genuine:true) and revise`);
+    for (const o of missing.slice(0, 3)) open.push(`asset needed ${o.at[0]}–${o.at[1]} s (${o.priority}): ${o.need!.describe} — capture it, then fulfill (section "requirements" has the exact call; an authorized browser capture runs automatically)`);
     const keep = u.opportunities.filter((o) => o.kind === 'preserve').length;
     if (keep) say(`preserve ${keep} segment(s) uncovered`, 'the footage already shows the information, or a speech-free visual moment carries itself', 'footage');
   }

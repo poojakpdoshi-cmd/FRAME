@@ -1,0 +1,43 @@
+[
+ {
+  "id": "L1",
+  "provenance": "screen-capture",
+  "genuine": true,
+  "licence": {
+   "id": "screen-capture",
+   "source": "http://127.0.0.1:45907/",
+   "status": "declared",
+   "verified": true
+  },
+  "acquisition": {
+   "method": "browser",
+   "source": "http://127.0.0.1:45907/",
+   "requirement": "r-o1",
+   "production": "p",
+   "authenticity": "captured",
+   "title": "FRAME setup",
+   "at": "2026-11-29T13:51:22.484Z"
+  },
+  "sha256": "6788d45ba09d8c94c11b79f3ca8a25e49bc61d15b94cc0ca2539412ad3b9c9f4"
+ },
+ {
+  "id": "L2",
+  "provenance": "screen-capture",
+  "genuine": true,
+  "licence": {
+   "id": "screen-capture",
+   "source": "dashboard.png",
+   "status": "declared",
+   "verified": true
+  },
+  "acquisition": {
+   "method": "agent",
+   "source": "dashboard.png",
+   "requirement": "r-o3",
+   "production": "p",
+   "authenticity": "declared",
+   "at": "2026-11-29T13:51:23.653Z"
+  },
+  "sha256": "afd0555fcc591506b8a5957becc4064e3e9bbbb914825c9d63d45475c16a9ae3"
+ }
+]

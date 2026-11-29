@@ -80,7 +80,7 @@ export interface Ctx {
   outRoots?: string[];
 }
 
-async function resolveSafePath(raw: string, base: string, roots: string[] | undefined, label: string): Promise<string> {
+export async function resolveSafePath(raw: string, base: string, roots: string[] | undefined, label: string): Promise<string> {
   if (roots && roots.length) return resolveContainedPath(raw, roots, label);
   if (isUncOrDevicePath(raw)) throw new TmepError('E_SECURITY', `${label} cannot use UNC or device paths: ${raw}`);
   return path.resolve(base, raw);

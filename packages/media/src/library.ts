@@ -45,10 +45,14 @@ export interface LibraryEntry {
   provenance: 'user' | 'stock' | 'generated' | 'screen-capture';
   /** A real recording of the product or interface it shows (required for product demonstrations). */
   genuine?: boolean;
+  /** Phase 13: how the asset was acquired, from where, for which requirement, and how authentic that makes it.
+   *  `captured` = FRAME captured it itself from the stated source; `declared` = a person or agent supplied it and
+   *  declared it genuine (FRAME cannot independently confirm what it shows). */
+  acquisition?: { method: 'user' | 'agent' | 'browser' | 'library'; source?: string; requirement?: string; production?: string; authenticity: 'captured' | 'declared'; annotated?: boolean; title?: string; at: string };
   added: string;
 }
 export interface Library { schema: typeof LIBRARY_SCHEMA; entries: LibraryEntry[] }
-export type EntryMeta = Partial<Pick<LibraryEntry, 'kind' | 'title' | 'description' | 'tags' | 'provenance' | 'genuine'>> & { licence?: Partial<Licence> };
+export type EntryMeta = Partial<Pick<LibraryEntry, 'kind' | 'title' | 'description' | 'tags' | 'provenance' | 'genuine' | 'acquisition'>> & { licence?: Partial<Licence> };
 
 const STOP = new Set('a an and are as at be but by for from has have in is it its of on or that the this to was were will with you your we our i me my they them their there here what when where which who how not no yes do does did can could should would just so if then than into out up down over about also very more most some any all each'.split(' '));
 /** Light suffix stripping so "launched", "launches" and "launch" meet. */
@@ -132,7 +136,7 @@ export async function describeAsset(file: string, meta: EntryMeta, id: string): 
     id, file, bytes: buf.length, sha256, tags: [...new Set((meta.tags ?? []).map((t) => t.toLowerCase()))],
     ...(meta.title && { title: meta.title }), ...(meta.description && { description: meta.description }),
     licence: makeLicence(meta.licence),
-    provenance: meta.provenance ?? 'user', ...(meta.genuine !== undefined && { genuine: meta.genuine }), added: new Date().toISOString(),
+    provenance: meta.provenance ?? 'user', ...(meta.genuine !== undefined && { genuine: meta.genuine }), ...(meta.acquisition && { acquisition: meta.acquisition }), added: new Date().toISOString(),
   };
   if (ext === '.svg') {
     const s = svgInfo(buf.toString('utf8'));

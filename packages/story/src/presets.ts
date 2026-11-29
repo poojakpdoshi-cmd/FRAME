@@ -10,13 +10,13 @@
  * Output is ordinary Visual Scene ops, validated by the same scene checker as hand-written specs.
  */
 import {
-  arr, num, obj, oneOf, str, formatIssues, TmepError,
+  arr, bool, num, obj, oneOf, str, formatIssues, TmepError,
   visualSceneSchema, type Infer, type Ratio, type VisualScene, RATIOS, type Ease,
 } from '../../core/src/index.ts';
 import { canvasModule, wrapMeasuredText } from '../../motion/src/vector.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
 
-export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split'] as const;
+export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split', 'media_pip'] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
 
 // ---- style profiles ----
@@ -89,6 +89,11 @@ export const presetSchema = obj({
   asset2: id.optional(),
   in2: num({ min: 0, max: 86400 }).default(0),
   aspect2: num({ min: 0.2, max: 5 }).optional(),
+  /** Phase 13: the primary medium is a video (screen recording) rather than a still; its source time. */
+  mediaVideo: bool().default(false),
+  in1: num({ min: 0, max: 86400 }).default(0),
+  /** media_pip: the speaker card's corner. */
+  corner: oneOf(['tl', 'tr', 'bl', 'br'] as const).optional(),
   clicks: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), t: num({ min: 0 }), label: str({ min: 1, max: 40 }).optional() }), { min: 1, max: 12 }).optional(),
   nodes: arr(str({ min: 1, max: 48 }), { min: 2, max: 8 }).optional(),
   edges: arr(arr(num({ int: true, min: 0, max: 7 }), { min: 2, max: 2 }), { max: 16 }).optional(),
@@ -453,7 +458,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       style('chip', 'bold', chip.size, pal.accentText);
       layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: b.x - w / 2 + cw / 2, y: top + padY + chipH / 2, w: cw, h: chipH, bg: pal.accent, radius: chipH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(1), 'line') });
     }
-    layers.push({ id: 'media', kind: 'image', overlap: true, asset, x: b.x, y: top + padY + (chipH ? chipH + padY : 0) + h / 2, w, h, fit: 'contain', radius: P.radius, keys: [{ t: 0, o: 0, s: 0.96 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'media', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset, x: b.x, y: top + padY + (chipH ? chipH + padY : 0) + h / 2, w, h, fit: 'contain', radius: P.radius, keys: [{ t: 0, o: 0, s: 0.96 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
   }
 
   if (inp.kind === 'media_split') {
@@ -482,13 +487,43 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       b1 = { x: left + w1 / 2, y: top0 + availH / 2, w: w1, h: h1 }; b2 = { x: left + w1 + gap + w2 / 2, y: top0 + availH / 2, w: w2, h: h2 };
     }
     const sh = P.shadow ? { shadow: { color: '#00000077', blur: 36, x: 0, y: 16 } } : {};
-    layers.push({ id: 'primary', kind: 'image', overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.95 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'primary', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.95 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
     layers.push({ id: 'secondary', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: b2.x, y: b2.y, w: b2.w, h: b2.h, fit: 'cover', radius: P.radius + 6, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: P.enter * 1.4, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
     if (inp.title) {
       const chip = fitText(inp.title, 'bold', b1.w * 0.6 * W, 60, px(P.scale.label), 16, 1);
       const cw = Math.min(b1.w * 0.7, balancedWidth(inp.title, 'bold', chip.size, b1.w * W) / W + 0.04), chH = Math.max(0.03, (chip.size * 1.3 + 26) / H);
       style('chip', 'bold', chip.size, pal.accentText);
       layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: b1.x - b1.w / 2 + cw / 2 + 0.01, y: b1.y - b1.h / 2 + chH / 2 + 0.01, w: cw, h: chH, bg: pal.accent, radius: chH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(2), 'line') });
+    }
+  }
+
+  if (inp.kind === 'media_pip') {
+    // Phase 13: picture-in-picture — the genuine screen (still or recording) fills a designed frame at the largest
+    // readable size; the presenter's own footage (unaltered, in sync) sits in a rounded speaker card in a corner that
+    // keeps clear of the caption band. Reusable for any primary/secondary pair.
+    const a1 = inp.asset ?? bad('media_pip needs asset (the screen)');
+    const a2 = inp.asset2 ?? bad('media_pip needs asset2 (the speaker footage)');
+    const asp1 = inp.aspect ?? 16 / 9, asp2 = inp.aspect2 ?? 1;
+    const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.012 : area.y + area.h / 2;
+    const top0 = area.y - area.h / 2, availH = capTop - top0;
+    layers.push({ id: 'bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, fill: pal.panel.slice(0, 7), gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel.slice(0, 7) }, { offset: 1, color: pal.panelEnd.slice(0, 7) }] }, keys: [{ t: 0, o: 0 }, { t: P.enter, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    // Speaker card: ~28 % of the frame width (portrait) / 22 % (landscape).
+    const cw = portrait ? 0.34 : 0.22, ch = (cw * W) / asp2 / H;
+    let w1 = area.w, h1 = (w1 * W) / asp1 / H;
+    const room = portrait ? availH - ch - 0.02 : availH;
+    if (h1 > room) { h1 = room; w1 = (h1 * H * asp1) / W; }
+    const b1 = { x: area.x, y: top0 + h1 / 2, w: w1, h: h1 };
+    const corner = inp.corner ?? (portrait ? 'br' : 'br');
+    const cx = corner.endsWith('l') ? area.x - area.w / 2 + cw / 2 : area.x + area.w / 2 - cw / 2;
+    const cy = portrait ? top0 + h1 + 0.02 + ch / 2 : corner.startsWith('t') ? top0 + ch / 2 : top0 + availH - ch / 2;
+    const sh = P.shadow ? { shadow: { color: '#00000088', blur: 30, x: 0, y: 12 } } : {};
+    layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: P.enter * 1.2, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'speaker', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: cx, y: cy, w: cw, h: ch, fit: 'cover', radius: Math.round(cw * W * 0.12), ...sh, keys: [{ t: 0, o: 0, s: 0.9 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    if (inp.title) {
+      const chip = fitText(inp.title, 'bold', b1.w * 0.6 * W, 60, px(P.scale.label), 16, 1);
+      const tw = Math.min(b1.w * 0.7, balancedWidth(inp.title, 'bold', chip.size, b1.w * W) / W + 0.04), chH = Math.max(0.03, (chip.size * 1.3 + 26) / H);
+      style('chip', 'bold', chip.size, pal.accentText);
+      layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: b1.x - b1.w / 2 + tw / 2 + 0.01, y: b1.y - b1.h / 2 + chH / 2 + 0.01, w: tw, h: chH, bg: pal.accent, radius: chH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(2), 'line') });
     }
   }
 
