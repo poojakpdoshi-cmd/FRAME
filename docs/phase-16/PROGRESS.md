@@ -4,7 +4,7 @@ Dedicated branch: `feat/phase-16-creative-intelligence`, stacked on Phase 15. No
 
 Implemented: shared per-source creative planning/acquisition; source-aware graphics, genuine supporting visuals and procedural treatment selection; clip-scoped audio/colour/framing; square speaker-key timing fixes; evidence inventory across 17 critique dimensions; missing/unnecessary intervention findings; encoded baseline/candidate verification, bounded rollback and approved-region preservation; unit-span inspection with correct offsets; bounded source PCM retrieval; FFmpeg 7 CFR repair; offline model comparison and local creator-evaluation procedure.
 
-Validation and demonstrations are being recorded in `VALIDATION.md` and `WORKLOAD.md`. None of these constitutes production readiness. No real creator-footage or independent human review was possible here. The semantic candidate failed its target and is not enabled in production.
+Validation and complete rendered demonstrations are recorded in `VALIDATION.md` and `WORKLOAD.md`; raw measured records are alongside them. None of these constitutes production readiness. No real creator-footage or independent human review was possible here. The semantic candidate failed its target and is not enabled in production.
 
 ## Cumulative unresolved requirements / release blockers
 
