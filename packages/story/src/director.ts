@@ -30,6 +30,8 @@ export interface Constraints {
   music?: string;
   /** 'source' keeps the spoken order; 'any' (default for talk genres) lets a stronger hook open the edit. */
   order?: 'source' | 'any';
+  /** Phase 9: a structure the user approved (e.g. from a profile); used when it is a valid candidate. */
+  structure?: 'chronological' | 'hook-first' | 'highlights';
   /** Source ranges that must stay / must go (seconds). */
   keep?: [number, number][];
   avoid?: [number, number][];

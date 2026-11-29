@@ -36,16 +36,17 @@ const dirSize = (d?: string): number => { if (!d || !fs.existsSync(d)) return 0;
 
 const t0 = Date.now();
 const child = spawn(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'] });
-let peak = 0; const byName = new Map<string, number>();
+let peak = 0, atPeak: string[] = []; const byName = new Map<string, number>();
 const iv = setInterval(() => {
   const t = tree(child.pid!);
-  peak = Math.max(peak, t.reduce((s, p) => s + p.rss, 0));
+  const tot = t.reduce((s, p) => s + p.rss, 0);
+  if (tot > peak) { peak = tot; atPeak = t.filter((p) => p.rss > 50 * 1048576).map((p) => { let c = ''; try { c = fs.readFileSync(`/proc/${p.pid}/cmdline`, 'utf8').replace(/\0/g, ' ').slice(0, 160); } catch { /* gone */ } return `${Math.round(p.rss / 1048576)}MB ${c}`; }); }
   const sum = new Map<string, number>(); for (const p of t) sum.set(p.name, (sum.get(p.name) ?? 0) + p.rss);
   for (const [k, v] of sum) byName.set(k, Math.max(byName.get(k) ?? 0, v));
 }, 200);
 child.on('close', (code) => {
   clearInterval(iv);
   const mb = (x: number) => Math.round(x / 1048576);
-  console.error(JSON.stringify({ exit: code, wallMs: Date.now() - t0, peakTreeMB: mb(peak), peakByExecutableMB: Object.fromEntries([...byName].map(([k, v]) => [k, mb(v)])), modelDirMB: mb(dirSize(models)) }));
+  console.error(JSON.stringify({ exit: code, wallMs: Date.now() - t0, peakTreeMB: mb(peak), peakByExecutableMB: Object.fromEntries([...byName].map(([k, v]) => [k, mb(v)])), modelDirMB: mb(dirSize(models)), ...(process.env.PROCTREE_PEAK && { atPeak }) }));
   process.exit(code ?? 1);
 });
