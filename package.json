@@ -1,6 +1,6 @@
 {
   "name": "tmep",
-  "version": "0.1.0",
+  "version": "0.10.0-beta.1",
   "description": "FRAME (Footage Reasoning and Agent-driven Media Editing): local-first AI-agent video production infrastructure powered by the Token-Minimal Editing Protocol (TMEP).",
   "license": "MIT",
   "type": "module",
@@ -32,6 +32,33 @@
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2"
   },
-  "dependencies": {"@napi-rs/canvas": "0.1.100"},
-  "keywords": ["video-editing", "mcp", "ffmpeg", "whisper", "ai-agents", "motion-graphics", "captions", "token-efficiency"]
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.100"
+  },
+  "keywords": [
+    "video-editing",
+    "mcp",
+    "ffmpeg",
+    "whisper",
+    "ai-agents",
+    "motion-graphics",
+    "captions",
+    "token-efficiency"
+  ],
+  "files": [
+    "bin/",
+    "packages/",
+    "!packages/*/test/",
+    "skills/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "AGENTS.md",
+    "docs/INSTALL.md",
+    "docs/CAPABILITIES.md",
+    "docs/TROUBLESHOOTING.md",
+    "docs/INTEGRATIONS.md",
+    "docs/LICENSES.md"
+  ]
 }

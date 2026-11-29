@@ -74,6 +74,7 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   produce [start|resume|revise|status|report] --asset v1 --genre g [--id id] [--target s] [--ratio r] [--captions b] [--reference v2] [--until stage]
   editplan [build|show|refresh|override|compile] --asset v1 [--task t] [--accept ids] [--drop ids] [--dryRun] [--rebase] [--semantic]
   library [list|add <files>|search <words>|dups|recommend --asset v1|licence <id>] [--kind k --tags a,b --licence ID --attribution s --genuine]
+  setup [--only ids|groups] [--confirm]   readiness + install plan (sizes, licences); downloads only with --confirm, into FRAME's home
   models | models install [names] [--yes]   semantic model status / download plan (downloads only with --yes)
   mcp                                start the MCP server on stdio`;
 
@@ -254,6 +255,13 @@ export async function main(argv: string[]): Promise<number> {
         if (args.require) { const pf = await api.preflight(); print(pf, true); return pf.ok ? 0 : 2; }
         print(await api.doctor({ models: !!args.models }), true);
         return 0;
+      }
+      case 'setup': {
+        // Phase 10: readiness + provisioning. Without --confirm this only plans (nothing is downloaded).
+        const { plan, install } = await import('../../engine/src/setup.ts');
+        const only = typeof args.only === 'string' ? (args.only as string).split(',') : [];
+        if (args.confirm || only.length) { const r = await install(only.length ? only : [], { confirm: !!args.confirm }); print(r, true); return r.plan.ready.core ? 0 : 2; }
+        const p = await plan(); print(p, true); return p.ready.core ? 0 : 2;
       }
       case 'models':
         // tmep models            -> status;  tmep models install [names] [--yes] -> plan, or download with --yes

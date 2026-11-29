@@ -78,6 +78,23 @@ jobs:
       - name: Preflight through the product (tmep doctor --require)
         run: node bin/tmep.js doctor --require
 
+      - name: Fresh-machine readiness plan (tmep setup, no downloads)
+        shell: bash
+        env:
+          FRAME_HOME: ${{ runner.temp }}/frame-home
+        run: node bin/tmep.js setup > setup-plan.json && node -e "const p=require('./setup-plan.json'); console.log(JSON.stringify(p.ready), p.degraded.length, 'optional capabilities degraded'); if (!p.ready.core) process.exit(1)"
+
+      - name: Fresh speech install on Windows (pinned whisper.cpp, discovered without PATH changes)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          FRAME_HOME: ${{ runner.temp }}/frame-home
+        run: |
+          node bin/tmep.js setup --only whisper.cpp --confirm > setup-win.json
+          node -e "const r=require('./setup-win.json'); if (!r.installed.includes('whisper.cpp')) { console.log(JSON.stringify(r).slice(0,2000)); process.exit(1) }"
+          "$FRAME_HOME/bin/whisper/Release/whisper-cli.exe" --help > /dev/null
+          node --input-type=module -e "import('./packages/speech/src/engines.ts').then(async (m) => { const p = await m.findWhisperCpp(); console.log('discovered', p); if (!p) process.exit(1) })"
+
       - name: Unit + protocol tests
         run: npm test
 

@@ -143,6 +143,11 @@ export class McpServer {
     if (reqId !== undefined) this.inFlight.set(reqId, flight);
     try {
       if (name === 'video_doctor') {
+        if (args.setup) {
+          const { plan, install } = await import('../../engine/src/setup.ts');
+          const r = args.install ? await install(args.install as string[], { confirm: args.confirm as boolean, signal: flight.ctrl.signal }) : await plan();
+          return { content: [{ type: 'text', text: JSON.stringify(r) }] };
+        }
         const result = await api.doctor({ models: args.models as boolean, install: args.install as string[], confirm: args.confirm as boolean });
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       }

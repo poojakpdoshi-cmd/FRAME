@@ -218,7 +218,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
     else if ((await findWhisperCpp()) && (await resolveGgmlModel(inp.model))) engine = 'whisper.cpp';
     else if (await hasFasterWhisper()) engine = 'faster-whisper';
     else if (await hasSherpa({ model: inp.model })) engine = 'sherpa-onnx';
-    else throw new TmepError('E_ENGINE_MISSING', 'no local speech engine installed', 'install whisper.cpp (+ ggml model) or faster-whisper, or pass file:"subs.srt|.vtt|.json" to import a transcript; see `tmep doctor`');
+    else throw new TmepError('E_ENGINE_MISSING', 'no local speech engine installed', 'run `tmep setup` to see options and sizes (Windows: `tmep setup --only speech-windows --confirm` installs whisper.cpp + a model without Python), or import subtitles: transcribe with file:"subs.srt|.vtt|.json"');
   }
   const envRoots = parseAllowedRoots();
   const allowed = ctx.mediaRoots ?? (envRoots.length ? [ctx.project, ...envRoots] : undefined);

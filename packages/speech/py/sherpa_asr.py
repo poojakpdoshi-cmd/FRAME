@@ -10,7 +10,10 @@ so word times are spread over their chunk and the result is marked "segment".
 import json
 import os
 import re
-import resource
+try:
+    import resource  # Unix only; peak memory is reported where available
+except ImportError:
+    resource = None
 import time
 import sys
 import wave
@@ -112,7 +115,7 @@ def transcribe(wav):
     # Word ends: never past the next word's start.
     for i in range(len(words) - 1):
         words[i]['e'] = min(max(words[i]['e'], words[i]['s'] + 0.05), words[i + 1]['s'])
-    return ({'language': lang if lang != 'auto' else 'und', 'words': words, 'engine': kind, 'timing': 'segment' if kind in ('whisper', 'moonshine') else 'token', 'chunks': len(chunks), 'seconds': round(len(x) / sr, 2), 'ms': int((time.time() - t_file) * 1000),  'maxRssMB': round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)})
+    return ({'language': lang if lang != 'auto' else 'und', 'words': words, 'engine': kind, 'timing': 'segment' if kind in ('whisper', 'moonshine') else 'token', 'chunks': len(chunks), 'seconds': round(len(x) / sr, 2), 'ms': int((time.time() - t_file) * 1000),  'maxRssMB': round((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 if resource else -1), 1)})
 
 
 if wav.endswith('.list'):

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.0-beta.1 — Production readiness (Phases 6–10, November 2026)
+
+- **Phase 6:** persistent production pipeline (`video_plan {mode:"produce"}`), Director strategies, bounded corrections.
+- **Phase 7:** Windows FFmpeg CI fix and preflight; Parakeet / multilingual Whisper support; active-speaker
+  framing; editorial Inspector classes; verified corrections; true frame timestamps in the semantic worker.
+- **Phase 8:** story structure (bounded candidates, hooks, retakes); scene, speaker and transcript abstention;
+  creative revisions; compact production view.
+- **Phase 9:** memory-budgeted render units (peak −43 %, identical frames); workload router; approved profiles;
+  progressive sections; opt-in usage recorder.
+- **Phase 10:** `tmep setup` provisioning (detect first, plan, confirm, resumable, verified, staged
+  extraction, FRAME home); fixes found by a real fresh install (Windows-incompatible worker import; missing numpy
+  check); production state backup and recovery; disk preflight; documentation for release (install,
+  capabilities, troubleshooting, security, licences, agent skill).
+- **Compatibility:** `tmep/1`, `.tmep/`, `tmep` commands and `TMEP_*` variables unchanged; the speech model folder
+  `~/.cache/tmep/models` is still searched.
+
 ## Unreleased - Storyboard creator-quality fixes (pre-hackathon, November 15, 2026)
 
 - Planner labels keep whole phrases: they drop articles or end before a clause word instead of cutting mid-phrase with “…”, start with a capital and never end on a function word. A question or colon heading titles the following process instead of the title repeating step one, and explanations split at a clause boundary.

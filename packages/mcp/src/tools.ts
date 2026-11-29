@@ -72,8 +72,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'video_doctor',
-    description: 'Check FFmpeg, encoders, local speech engines; models=true adds semantic model status. install=[names] returns the download plan (sizes, licences); with confirm=true it downloads.',
-    schema: obj({ models: bool().optional(), install: arr(str()).optional(), confirm: bool().optional() }),
+    description: 'Check FFmpeg, encoders, local speech engines; models=true adds semantic model status. install=[names] returns the download plan (sizes, licences); with confirm=true it downloads. setup=true: full readiness plan (core/speech/vision/OCR/fonts, what each missing piece disables, sizes, licences); setup=true + install=[ids|groups] + confirm=true installs into FRAME home.',
+    schema: obj({ models: bool().optional(), install: arr(str()).optional(), confirm: bool().optional(), setup: bool().optional() }),
     annotations: { readOnlyHint: true },
   },
 ];
