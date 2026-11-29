@@ -1,0 +1,64 @@
+{
+ "ms": 65721,
+ "scenes": [
+  {
+   "at": 0.15,
+   "d": 3.65,
+   "layers": [
+    "rrect:cpanel",
+    "text:ctitle",
+    "chart:chart"
+   ]
+  },
+  {
+   "at": 20.79,
+   "d": 3.960000000000002,
+   "layers": [
+    "path:e0",
+    "path:e1",
+    "rrect:n0",
+    "text:t0",
+    "rrect:n1",
+    "text:t1",
+    "rrect:n2",
+    "text:t2"
+   ]
+  }
+ ],
+ "broll": [
+  {
+   "src": "i1",
+   "d": 4.31,
+   "fit": "blur"
+  }
+ ],
+ "gfx": [],
+ "captions": "kinetic",
+ "ask": [
+  {
+   "kind": "creative",
+   "q": "structure: \"hook-first\" (0.86) and \"chronological\" (0.85) are within 0.05 — a matter of taste; chose hook-first"
+  },
+  {
+   "kind": "input",
+   "q": "asset needed 9.5–12.75 s (recommended): a genuine screenshot or screen recording of FRAME showing click, button, dashboard — add it to the library (genuine:t…"
+  },
+  {
+   "kind": "creative",
+   "q": "graphic wording beyond spoken figures/lists (titles, names) needs the user"
+  },
+  {
+   "kind": "input",
+   "q": "music: none chosen (selection is a creative decision)"
+  }
+ ],
+ "decisions": [
+  "captions burned, lower — speech present; viewers often watch without sound",
+  "content: 9 segments (statement 1, demonstrate 2, claim 1, explain 1, cta 1, ambient 2, list 1); product FRAME — segment-level purposes from speech and what is visible (heuristic, evidence in section \"opportunities\")",
+  "supporting visuals: 1 genuine asset(s) placed where the interface is described — L1 at 4.5 s"
+ ],
+ "library": [
+  "L1:FRAME setup screen",
+  "L2:dashboard install button"
+ ]
+}

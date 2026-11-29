@@ -304,7 +304,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             || layer.kind === 'chart'
             || Boolean(layer.shadow || layer.clip)
             || (layer.kind === 'text' && Boolean(layer.wrap || layer.bg || layer.gradient || layer.align !== 'center'))
-            || ((layer.kind === 'rect' || layer.kind === 'ellipse' || layer.kind === 'polygon') && Boolean(layer.gradient || layer.strokeWidth > 0))
+            || ((layer.kind === 'rect' || layer.kind === 'ellipse' || layer.kind === 'polygon') && Boolean(layer.gradient || layer.strokeWidth > 0 || (layer.fill && layer.fill.length === 9)))
             || (layer.kind === 'image' && layer.radius > 0);
 
           if (layer.kind === 'image' && usesCanvas) {
@@ -406,7 +406,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             if (layer.kind === 'text' && !out.fonts.some((f) => f.name === font.name)) out.fonts.push(font);
             const fontSize = Math.round(style?.size ?? 48);
             const styleName = doc.style({ name: 'Scene', font: font.name, size: fontSize, align: 5, outlineW: 0, shadow: 0 });
-            const color = tagColor(style?.color ?? '#FFFFFF');
+            // A shape's own fill wins over its style colour (it was ignored on this path, so a plain rect rendered white).
+            const color = tagColor((layer.kind !== 'text' && 'fill' in layer && layer.fill ? layer.fill.slice(0, 7) : undefined) ?? style?.color ?? '#FFFFFF');
             let text: string;
             if (layer.kind === 'text') {
               if (!textFits(layer.text, font, fontSize, width, height)) report('clipping', [layer.id], at, `${name}: text clips its box`);

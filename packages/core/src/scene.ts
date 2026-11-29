@@ -130,7 +130,7 @@ const content = {
     obj({ ...layer, kind: oneOf(['rrect'] as const), radius: num({ min: 0, max: 500 }).default(24), ...shapeProps }),
     obj({ ...layer, kind: oneOf(['polygon'] as const),
       points: arr(obj({ x: fraction, y: fraction }), { min: 3, max: 24 }), ...shapeProps }),
-    obj({ ...layer, kind: oneOf(['image', 'video'] as const), asset: id, in: seconds.default(0),
+    obj({ ...layer, kind: oneOf(['image', 'video'] as const), asset: id, in: num({ min: 0, max: 86400 }).default(0),
       fit: oneOf(['contain', 'cover'] as const).default('contain'),
       radius: num({ min: 0, max: 500 }).default(0) }),
     obj({

@@ -15,6 +15,8 @@ import { centreToOffset } from '../../media/src/semantic.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
 import { captionLayout, paginate } from '../../motion/src/captions.ts';
 import { cropCentre } from './footage-qa.ts';
+import { designFindings } from './design-qa.ts';
+import { sceneRange } from '../../motion/src/scene.ts';
 
 export type EditorialClass = 'objective' | 'advisory' | 'preference';
 export interface EditorialFinding {
@@ -35,6 +37,8 @@ export interface EditorialOptions {
   sources?: Record<string, { w: string; s: number; e: number }[] | undefined>;
   renderedPath?: string;
   ffmpeg?: string;
+  /** Phase 12: asset dimensions (screenshot legibility in compositions). */
+  assets?: Map<string, { w?: number; h?: number }>;
   /** Phase 11: creative opportunities (source time) to check the edit against. */
   opportunities?: { id: string; at: [number, number]; kind: string; priority: string; purpose: string; need?: { describe: string; found?: { asset: string } } }[];
 }
@@ -195,7 +199,9 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const win = placed.flatMap((p) => { const a0 = Math.max(op.at[0], p.clip.in), a1 = Math.min(op.at[1], p.clip.out); return a1 > a0 ? [[p.start + (a0 - p.clip.in) / p.clip.speed, p.start + (a1 - p.clip.in) / p.clip.speed] as const] : []; });
     const span = win.reduce((sum, [x, y]) => sum + y - x, 0);
     if (span < 0.5) continue; // segment not in the edit
-    const covered = win.reduce((sum, [x, y]) => sum + tl.broll.reduce((c, b) => { const t = at(b.ref); return t === undefined ? c : c + Math.max(0, Math.min(y, t + b.d) - Math.max(x, t)); }, 0), 0);
+    // Phase 12: a composition (scene) that shows an image or video counts as a supporting visual too.
+    const shown = [...tl.broll.map((b) => [at(b.ref), b.d] as const), ...(tl.scenes ?? []).filter((e) => e.spec.layers.some((l) => l.kind === 'image' || (l.kind === 'video' && !tl.clips.some((c) => c.src === (l as { asset?: string }).asset)))).map((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [a, b - a] as const; } catch { return [undefined, 0] as const; } })];
+    const covered = win.reduce((sum, [x, y]) => sum + shown.reduce((c, [t, d]) => (t === undefined ? c : c + Math.max(0, Math.min(y, t + d) - Math.max(x, t))), 0), 0);
     if (covered / span < 0.4) add({ code: 'missing-supporting-visual', class: 'advisory', msg: `${r2(win[0]![0])}–${r2(win.at(-1)![1])} s: ${op.purpose}, but nothing shows it (${op.need?.found ? 'the matched asset was not placed' : `needs ${op.need?.describe ?? 'a supporting visual'}`})`, evidence: [`opportunity ${op.id} (essential)`, `covered ${Math.round((covered / span) * 100)} %`], at: [r2(win[0]![0]), r2(win.at(-1)![1])] });
   }
 
@@ -226,6 +232,9 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
       if (g > s - 6) add({ code: 'music-masks-speech', class: 'objective', msg: `music between phrases (${r2(g)} dBFS) is within 6 dB of speech (${r2(s)} dBFS): speech will be hard to follow`, evidence: [`median RMS over ${sp.length} speech / ${gap.length} pause windows of the preview`], fixOps: [{ op: 'music', src: tl.music.src, vol: r2(Math.max(0.05, (tl.music.vol ?? 0.3) * 0.5)), duck: true, fade: tl.music.fade }] });
     }
   }
+
+  // ---- Phase 12: composition design checks (decoded-frame contrast, legibility, obstruction, density, motion)
+  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, ffmpeg: o.ffmpeg, assets: o.assets })) out.push(f);
 
   const n = (k: EditorialClass) => out.filter((f) => f.class === k).length;
   return { findings: out, summary: { objective: n('objective'), advisory: n('advisory'), preference: n('preference'), note: 'No objective defects is not proof of creative quality: advisories and human review still apply.' } };
