@@ -181,7 +181,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
     const ts = chooseTreatments(inEdit, a, design, { ratio: i.ratio, captionPos: captionBand(a), library: i.library, words: i.words, source: i.asset, ranges: ret.ranges });
     for (const t of ts.filter((x) => x.ops.length)) {
       const o = inEdit.find((x) => x.id === t.opportunity)!;
-      const isAsset = t.kind === 'media-card' || t.kind === 'media-split' || t.kind === 'full-frame';
+      const isAsset = t.kind === 'media-card' || t.kind === 'media-split' || t.kind === 'media-pip' || t.kind === 'full-frame';
       if (!isAsset) for (let k = items.length - 1; k >= 0; k--) { const it = items[k]!; if (it.kind === 'graphic' && it.at && it.at[0] < t.at[1] && it.at[1] > t.at[0]) items.splice(k, 1); } // replaced by the richer treatment
       add({ kind: isAsset ? 'asset' : 'graphic', at: o.at, priority: o.priority, ops: t.ops, reason: `${o.priority}: ${o.purpose} → ${t.kind} (score ${t.score})`, evidence: [...o.evidence.slice(0, 2), ...t.reasons, ...t.alternatives.map((x) => `alternative ${x.kind} ${x.score}: ${x.why}`)], confidence: r2(Math.min(0.9, o.confidence * (0.5 + t.score / 2))), deps: isAsset ? ['library', 'transcript', 'footage'] : ['transcript', 'footage', 'format'] });
     }

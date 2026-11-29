@@ -30,19 +30,20 @@ test('a found genuine capture gets candidates; the best keeps the presenter visi
   const a = analysis();
   const u = understand(words, a, capture, { product: 'Figma' });
   const [t] = chooseTreatments(u.opportunities, a, designSystem(a, u.opportunities), ctx(words));
-  assert.ok(t && ['media-split', 'media-card'].includes(t.kind), t?.kind);
+  assert.ok(t && ['media-split', 'media-card', 'media-pip'].includes(t.kind), t?.kind);
   assert.ok(t!.alternatives.length >= 2 && t!.alternatives.some((x) => x.kind === 'full-frame'));
   const spec = t!.ops[0]!.spec as { layers: { id: string; kind: string; asset?: string; in?: number }[]; at: string };
   assert.equal(spec.at, 'tl:2');
   assert.ok(spec.layers.some((l) => l.kind === 'image' && l.asset === 'library:cap1'));
+  if (t!.kind === 'media-pip') assert.ok(spec.layers.some((l) => l.kind === 'video' && l.asset === 'v1' && l.in === 2), 'speaker card shows the presenter footage, in sync');
   if (t!.kind === 'media-split') assert.ok(spec.layers.some((l) => l.kind === 'video' && l.asset === 'v1' && l.in === 2), 'presenter footage in sync, unaltered');
   // Across a cut the split would drift: it is not chosen.
   const [t2] = chooseTreatments(u.opportunities, a, designSystem(a, u.opportunities), ctx(words, { ranges: [[0, 3], [3.5, 40]] }));
-  assert.notEqual(t2!.kind, 'media-split');
+  assert.ok(!['media-split', 'media-pip'].includes(t2!.kind), t2!.kind);
   // No presenter: no split; full frame competes with the card.
   const b = analysis({ presenter: false });
   const [t3] = chooseTreatments(understand(words, b, capture, { product: 'Figma' }).opportunities, b, designSystem(b, []), ctx(words));
-  assert.ok(t3 && t3.kind !== 'media-split');
+  assert.ok(t3 && !['media-split', 'media-pip'].includes(t3.kind));
 });
 
 test('a missing capture stays a request: no treatment is fabricated', () => {

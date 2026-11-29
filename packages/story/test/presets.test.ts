@@ -27,6 +27,7 @@ const intents: Record<string, Record<string, unknown>> = {
   callout: { target: { x: 0.3, y: 0.35 }, label: 'Tap to record' },
   ui_demo: { asset: 'i1', clicks: [{ x: 0.2, y: 0.3, t: 1, label: 'Import' }, { x: 0.7, y: 0.6, t: 2.4, label: 'Render' }] },
   media_card: { asset: 'i1', aspect: 16 / 10, title: 'Setup screen' },
+  media_pip: { asset: 'i1', aspect: 16 / 10, asset2: 'v1', in2: 1, title: 'Setup screen' },
   media_split: { asset: 'i1', aspect: 16 / 10, asset2: 'v1', in2: 1, title: 'Setup screen' },
   animated_diagram: { nodes: ['Footage', 'Understand', 'Compile', 'Render', 'Inspect'] },
   dynamic_chart: { title: 'Tokens per edit', chart: { chartType: 'bar', data: [{ label: 'Scripts', value: 18187 }, { label: 'FRAME', value: 217 }] } },
