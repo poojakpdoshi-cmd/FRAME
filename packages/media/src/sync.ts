@@ -79,11 +79,18 @@ export function syncOffset(a: Float32Array, b: Float32Array, o: { maxLag?: numbe
 }
 
 /** Sample-level offset of `b` against `a` within ±maxLag s (normalized cross-correlation); for verifying placements. */
-export function fineOffset(a: Float32Array, b: Float32Array, maxLag = 0.1): { offset: number; corr: number } {
+export function fineOffset(a: Float32Array, b: Float32Array, maxLag = 0.1): { offset: number; corr: number; unique: boolean } {
   const L = Math.round(maxLag * SYNC_RATE), n = Math.min(a.length, b.length) - 2 * L;
-  if (n < SYNC_RATE) return { offset: 0, corr: 0 };
+  if (n < SYNC_RATE) return { offset: 0, corr: 0, unique: false };
   let ea = 0, eb = 0; for (let i = L; i < L + n; i++) { ea += a[i]! * a[i]!; eb += b[i]! * b[i]!; }
-  let best = 0, bc = -Infinity;
-  for (let lag = -L; lag <= L; lag++) { let s = 0; for (let i = L; i < L + n; i++) s += a[i]! * b[i - lag]!; if (s > bc) { bc = s; best = lag; } }
-  return { offset: Math.round((best / SYNC_RATE) * 10000) / 10000, corr: Math.round((bc / Math.sqrt(Math.max(1e-12, ea * eb))) * 1000) / 1000 };
+  const norm = Math.sqrt(Math.max(1e-12, ea * eb));
+  const cs: number[] = [];
+  for (let lag = -L; lag <= L; lag++) { let s = 0; for (let i = L; i < L + n; i++) s += a[i]! * b[i - lag]!; cs.push(s / norm); }
+  let best = cs.indexOf(Math.max(...cs));
+  // Ties (within 0.01) prefer zero lag: a periodic or steady signal cannot show a displacement it cannot resolve.
+  if (cs[L]! >= cs[best]! - 0.01) best = L;
+  // A measurement needs a unique peak: periodic audio (a tone, a hum) correlates equally at many lags.
+  const guard = Math.round(0.003 * SYNC_RATE);
+  const second = cs.reduce((m, c, i) => (Math.abs(i - best) > guard ? Math.max(m, c) : m), -Infinity);
+  return { offset: Math.round(((best - L) / SYNC_RATE) * 10000) / 10000, corr: Math.round(cs[best]! * 1000) / 1000, unique: cs[best]! - second >= 0.1 };
 }

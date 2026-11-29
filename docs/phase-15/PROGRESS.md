@@ -29,7 +29,7 @@ sources in any order (video, audio, images)
 | Capability | Evidence |
 |---|---|
 | Audio sync | known offsets recovered **exactly** (1.370 s, −0.420 s; tolerance 1 ms) at different gains and with room noise (`packages/media/test/sync.test.ts`). In the multi-source project: main ↔ angle 2.300 s (truth 2.3). All 9 other pairs abstain, including two recordings with the same rhythm but different sound (waveform r 0.016–0.026). |
-| A/V sync on the rendered output | audio cross-correlated against source per speech clip: **0 ms** offset on all 3 clips measured (r 0.97–1.00). Over 2 frames would be an objective defect. |
+| A/V sync on the rendered output | audio cross-correlated against source per speech clip: **0 ms** offset on all 3 clips measured (r 0.97–1.00). Over 2 frames would be an objective defect. A unique correlation peak is required: periodic audio (a pure tone, a hum) is reported as *not measurable*. A first version reported false 110–120 ms "offsets" on a 300 Hz test tone; the full e2e suite caught it. |
 | Duplicates | byte-identical files merge at import and are considered once (stated in uncertainty). |
 | Take selection | flubbed take ("um … um … and", trailing off) rejected for the clean retake, with reasons. "Point 1 …" and "Point 2 …" are never treated as the same line. |
 | Narrative order | given order outro, main, ambient, intro, angle → produced order **intro → main → ambient → outro**. The main and ambient positions are flagged *uncertain* (no cue, no recording time). |
@@ -41,13 +41,21 @@ sources in any order (video, audio, images)
 | Project | Source footage | Output | Production | Peak tree memory | Disk |
 |---|---|---|---|---|---|
 | ~5 min main + 4 sources | ≈ 410 s, 5 sources | 195 s | **272 s** (strategy 3.9 s; preview 28 s; inspect 35 s; correct 34 s; final render 157 s) | 990 MB | 240 MB |
-| ~15 min main + 4 sources | ≈ 1 750 s | RESULT_15 | RESULT_15 | RESULT_15 | RESULT_15 |
+| ~15 min main + 4 sources | ≈ 1 730 s, 5 sources | 558 s (9.3 min) | **772 s** (strategy 10 s; preview 75 s; inspect 96 s; correct 96 s; final render 452 s, 157 units) | 1 042 MB | 486 MB |
 
 Selective revision on the 5-minute project:
 | Revision | Stages recomputed | Final render | Units reused |
 |---|---|---|---|
 | restore all chapters after a drop | strategy → final (no analysis) | 4.4 s | 53 / 53 |
 | drop the 10 s ambient chapter | strategy → final | 9.1 s | 50 / 52 (preview 50 / 52) |
+
+Selective revision on the 15-minute project (these runs overlapped the e2e suite, so total times are inflated):
+| Revision | Final render | Units reused | Whole revision |
+|---|---|---|---|
+| restore all chapters after a drop | 12.7 s (first render: 452 s) | 157 / 157 | 280 s |
+| drop the 10 s ambient chapter | 17.4 s | 154 / 156 (preview 154 / 156) | 329 s |
+
+Scaling from 5 to 15 minutes: production 272 → 772 s (≈ linear in output length), peak memory 990 → 1 042 MB (bounded by the existing memory-aware unit scheduler), analysis and strategy 3.9 → 10 s. Compact retrieval stays the same size (sections 3.9 KB, status 484 B).
 
 The remaining cost of a revision is inspection and verified correction of the **whole** output (35 + 34 s at 5 minutes). Range-limited inspection after a chapter change is not implemented (register).
 

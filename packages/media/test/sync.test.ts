@@ -28,3 +28,15 @@ test('audio sync: recovers known offsets to within a millisecond, gain-independe
     assert.ok(rd.abstain && rd.offset === undefined, `unrelated audio must abstain: ${JSON.stringify(rd)}`);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('output sync check: a unique peak is required — a pure tone is "not measurable", a real shift is found', async () => {
+  const { fineOffset, SYNC_RATE } = await import('../src/sync.ts');
+  const n = 3 * SYNC_RATE, tone = new Float32Array(n), burst = new Float32Array(n);
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  for (let i = 0; i < n; i++) { tone[i] = Math.sin((2 * Math.PI * 300 * i) / SYNC_RATE); burst[i] = rnd() * (Math.sin(i / 900) > 0.3 ? 1 : 0.05); }
+  const t = fineOffset(tone, tone, 0.12);
+  assert.equal(t.unique, false); assert.equal(t.offset, 0, 'ties prefer zero lag');
+  const shifted = new Float32Array(n); for (let i = 0; i < n; i++) shifted[i] = burst[Math.max(0, i - 400)]!; // 50 ms later
+  const r = fineOffset(shifted, burst, 0.12);
+  assert.ok(r.unique && Math.abs(r.offset - 0.05) < 0.001, JSON.stringify(r));
+});

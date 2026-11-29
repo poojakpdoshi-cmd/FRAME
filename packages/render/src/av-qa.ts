@@ -100,6 +100,7 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
     const b = src.subarray(Math.round((q.clip.in + mid0) * SYNC_RATE), Math.round((q.clip.in + mid0 + len) * SYNC_RATE));
     const m = fineOffset(a, b, 0.12);
     if (m.corr < 0.3) continue; // not comparable (music, ducking or silence dominate)
+    if (!m.unique) { meas.push(`${q.clip.id}: not measurable (periodic or steady audio has no unique alignment)`); continue; }
     meas.push(`${q.clip.id}: ${Math.round(m.offset * 1000)} ms (r ${m.corr})`);
     if (Math.abs(m.offset) > 2 / tl.settings.fps) add({ code: 'audio-out-of-sync', class: 'objective', msg: `clip ${q.clip.id}: the rendered audio is ${Math.round(m.offset * 1000)} ms off its source`, evidence: [`sample cross-correlation r ${m.corr}`], at: [r2(q.start), r2(q.start + q.dur)] });
   }
