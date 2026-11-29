@@ -1,0 +1,172 @@
+/**
+ * FRAME Phase 11 — open-ended content understanding and creative opportunity discovery.
+ *
+ * Genre is a signal, not the architecture. Footage is split into segments (sentences grouped up to ~10 s, and
+ * speech-free stretches by shot), and each segment gets composable attributes with evidence: communication
+ * purpose, referents (products, interface elements, actions, figures, lists), what is already visible (scene type,
+ * on-screen text, presenter, motion) and information density. From those, opportunities are derived — what the
+ * audience would benefit from in that segment — each with timestamps, purpose, evidence, confidence, priority
+ * (essential / recommended / optional), the asset it needs and alternatives. Preserving the original footage is
+ * an opportunity in its own right.
+ *
+ * Rules here are transparent heuristics over measured signals, not semantic understanding; low-confidence
+ * interpretations are not acted on, and what cannot be resolved locally (a missing genuine asset, a taste call)
+ * is returned as a compact question.
+ */
+import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { search, type LibraryEntry } from '../../media/src/library.ts';
+import { sentences } from '../../speech/src/analyze.ts';
+
+type W = { w: string; s: number; e: number };
+export type Purpose = 'demonstrate' | 'explain' | 'claim' | 'list' | 'hook' | 'cta' | 'narrative' | 'statement' | 'ambient';
+export interface Referent { kind: 'product' | 'ui' | 'action' | 'figure' | 'step'; text: string; t: number }
+export interface Segment {
+  id: string; t0: number; t1: number; text: string;
+  purpose: { label: Purpose; confidence: number; evidence: string[] };
+  referents: Referent[];
+  visible: { scene?: string; screenText: number; presenter: boolean; motion: number; showsScreen: boolean };
+  density: { wps: number; figures: number };
+}
+export type OpportunityKind = 'supporting-visual' | 'motion-graphic' | 'preserve' | 'captions' | 'emphasis' | 'restructure';
+export interface Opportunity {
+  id: string; segment: string; at: [number, number]; kind: OpportunityKind; purpose: string;
+  priority: 'essential' | 'recommended' | 'optional'; confidence: number; evidence: string[];
+  /** What the audience needs to see; genuine = must be a real capture of the product (never generated). */
+  need?: { describe: string; query: string; genuine: boolean; found?: { asset: string; score: number; kind: string; matched: string[] } };
+  treatment: string; alternatives: string[];
+}
+export interface Understanding {
+  segments: Segment[]; opportunities: Opportunity[];
+  captions: { needed: boolean; reason: string };
+  products: string[];
+  summary: { segments: number; purposes: Partial<Record<Purpose, number>>; essential: number; unresolvedAssets: number };
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const UI = /\b(app|apps|interface|ui|screen|dashboard|button|menu|tab|panel|window|editor|canvas|prompt|website|webpage|page|feature|features|settings|template|layout|design|mockup|prototype|tool|toolbar|sidebar|component|components)\b/i;
+const ACTION = /\b(click|clicking|tap|type|typing|drag|drop|select|open|upload|generate|generates|generating|export|paste|press|scroll|create|creates|build|builds|edit|enter|choose|pick|hit|switch|toggle)\b/i;
+const DEICTIC = /\b(here|look|see|watch|this (button|screen|page|panel|tab|one|app|tool)|right here|as you can see|let me show|i'll show|showing|shows)\b/i;
+const EXPLAIN = /\b(because|how|works|means|so that|which is|that's why|why|the reason|in other words)\b/i;
+const CTA = /\b(follow|subscribe|comment|link in|share|save this|try it|let me know|check out|dm me)\b/i;
+const STOPCAPS = new Set(['I', 'The', 'A', 'An', 'And', 'But', 'So', 'This', 'That', 'It', 'You', 'We', 'They', 'He', 'She', 'If', 'Then', 'Now', 'Here', 'There', 'What', 'Why', 'How', 'When', 'Look', 'Okay', 'OK', 'Yes', 'No', 'Hey', 'Hi', 'Today', 'Tomorrow', 'Yesterday', 'Also', 'Just', 'Every', 'All', 'My', 'Our', 'Your']);
+
+/** Product / proper names: capitalized runs not at a sentence start (plus names the user gave). */
+export function productNames(words: W[], hint?: string): string[] {
+  const found = new Map<string, number>();
+  for (let k = 0; k < words.length; k++) {
+    const startOfSentence = k === 0 || /[.!?]$/.test(words[k - 1]!.w);
+    const tok = words[k]!.w.replace(/[^\p{L}\p{N}'-]/gu, '');
+    const clean = (x: string) => x.replace(/[^\p{L}\p{N}'-]/gu, '');
+    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
+    let run = tok, j = k + 1;
+    while (j < words.length && /^\p{Lu}/u.test(words[j]!.w) && !STOPCAPS.has(clean(words[j]!.w)) && !/[.!?,]$/.test(words[j - 1]!.w)) { run += ` ${words[j]!.w.replace(/[^\p{L}\p{N}'-]/gu, '')}`; j++; }
+    found.set(run, (found.get(run) ?? 0) + 1); k = j - 1;
+  }
+  const out = [...found].filter(([n, c]) => c >= 2 || n.includes(' ')).map(([n]) => n);
+  return [...new Set([...(hint ? [hint] : []), ...out])].slice(0, 5);
+}
+
+export function segmentContent(words: W[], a: FootageAnalysis, opts: { products?: string[] } = {}): Segment[] {
+  const products = opts.products ?? productNames(words);
+  const ss = sentences(words as never, 0.75);
+  // Group short sentences up to ~10 s so a segment is a unit of communication, not a fragment.
+  const groups: { t0: number; t1: number; text: string; w: W[] }[] = [];
+  for (const s of ss) {
+    const ws = words.slice(s.w0, s.w1 + 1), l = groups.at(-1);
+    if (l && s.s - l.t1 < 0.8 && s.e - l.t0 <= 10 && l.t1 - l.t0 < 3) { l.t1 = s.e; l.text += ` ${s.text}`; l.w.push(...ws); }
+    else groups.push({ t0: s.s, t1: s.e, text: s.text, w: [...ws] });
+  }
+  // Speech-free stretches ≥ 2 s become ambient segments (by shot).
+  const ambient: typeof groups = [];
+  let cursor = 0;
+  for (const g of [...groups, { t0: a.asset.analyzedSeconds, t1: a.asset.analyzedSeconds, text: '', w: [] }]) {
+    if (g.t0 - cursor >= 2) for (const sh of a.observed.shots.filter((x) => x.t1 > cursor && x.t0 < g.t0)) {
+      const t0 = Math.max(cursor, sh.t0), t1 = Math.min(g.t0, sh.t1);
+      if (t1 - t0 >= 1.5) ambient.push({ t0, t1, text: '', w: [] });
+    }
+    cursor = Math.max(cursor, g.t1);
+  }
+  const all = [...groups, ...ambient].sort((x, y) => x.t0 - y.t0);
+  const sceneAt = (t0: number, t1: number) => {
+    const ov = (a.inferred.sceneTypes ?? []).map((st) => { const sh = a.observed.shots.find((x) => x.id === st.shot); return sh ? { st, d: Math.min(t1, sh.t1) - Math.max(t0, sh.t0) } : undefined; }).filter((x): x is { st: NonNullable<FootageAnalysis['inferred']['sceneTypes']>[number]; d: number } => !!x && x.d > 0);
+    return ov.sort((p, q) => q.d - p.d)[0]?.st;
+  };
+  const motionAt = (t0: number, t1: number) => { const m = a.observed.motion.slice(Math.floor(t0 * 2), Math.max(Math.floor(t0 * 2) + 1, Math.ceil(t1 * 2))); return m.length ? m.reduce((s, v) => s + v, 0) / m.length : 0; };
+  return all.map((g, k) => {
+    const text = g.text, ev: string[] = [], refs: Referent[] = [];
+    for (const w of g.w) {
+      const c = w.w.replace(/[^\p{L}\p{N}%'-]/gu, '');
+      if (UI.test(c)) refs.push({ kind: 'ui', text: c.toLowerCase(), t: w.s });
+      else if (ACTION.test(c)) refs.push({ kind: 'action', text: c.toLowerCase(), t: w.s });
+      else if (/\d/.test(c)) refs.push({ kind: 'figure', text: c, t: w.s });
+    }
+    for (const p of products) { const i = text.toLowerCase().indexOf(p.toLowerCase()); if (i >= 0) refs.push({ kind: 'product', text: p, t: g.t0 }); }
+    const st = sceneAt(g.t0, g.t1);
+    const screenWords = (a.observed.text ?? []).filter((x) => x.t >= g.t0 - 0.5 && x.t <= g.t1 + 0.5).reduce((s, x) => Math.max(s, x.text.split(/\s+/).length), 0);
+    const visible = { scene: st?.label, screenText: screenWords, presenter: !!(a.inferred.presenter && a.inferred.presenter.confidence >= 0.5) || st?.label === 'talking-head', motion: r2(motionAt(g.t0, g.t1)), showsScreen: st?.label === 'screen' || screenWords >= 6 };
+    // Purpose: first matching rule with its evidence; confidence grows with independent cues.
+    let label: Purpose = 'statement', conf = 0.4;
+    const has = (kind: Referent['kind']) => refs.some((r) => r.kind === kind);
+    if (!text) { label = 'ambient'; conf = 0.8; ev.push('no speech'); }
+    else if (CTA.test(text)) { label = 'cta'; conf = 0.75; ev.push('call-to-action wording'); }
+    else if ((has('ui') || has('product')) && (has('action') || DEICTIC.test(text))) { label = 'demonstrate'; conf = 0.55 + (DEICTIC.test(text) ? 0.15 : 0) + (has('action') ? 0.1 : 0) + (has('product') ? 0.1 : 0); ev.push(`interface/product terms (${refs.filter((r) => r.kind === 'ui' || r.kind === 'product').map((r) => r.text).slice(0, 3).join(', ')})`, ...(has('action') ? ['action verb'] : []), ...(DEICTIC.test(text) ? ['points at something ("here", "look", "see")'] : [])); }
+    else if (has('figure')) { label = 'claim'; conf = 0.6; ev.push('figure'); }
+    else if (/\b(first|second|third|next|then|finally|step)\b/i.test(text) && text.split(',').length >= 2) { label = 'list'; conf = 0.55; ev.push('enumeration'); }
+    else if (k === 0 && /\?/.test(text)) { label = 'hook'; conf = 0.6; ev.push('opening question'); }
+    else if (EXPLAIN.test(text)) { label = 'explain'; conf = 0.5; ev.push('explanatory connective'); }
+    else if (has('product')) { label = 'statement'; conf = 0.5; ev.push('mentions a product'); }
+    const dur = Math.max(0.1, g.t1 - g.t0);
+    return { id: `g${k + 1}`, t0: r2(g.t0), t1: r2(g.t1), text: text.slice(0, 200), purpose: { label, confidence: r2(Math.min(0.95, conf)), evidence: ev }, referents: refs.slice(0, 8), visible, density: { wps: r2(g.w.length / dur), figures: refs.filter((r) => r.kind === 'figure').length } };
+  });
+}
+
+/** Library entries that may stand for a real product interface: a genuine capture with a recorded licence. */
+const genuineCapture = (e: LibraryEntry) => e.genuine === true && e.licence.status !== 'unknown';
+
+export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, library: LibraryEntry[], opts: { products?: string[]; captions?: boolean; genre?: string } = {}): Understanding {
+  const products = opts.products ?? [];
+  const ops: Opportunity[] = [];
+  const add = (o: Omit<Opportunity, 'id'>) => ops.push({ ...o, id: `o${ops.length + 1}` });
+  for (const s of segs) {
+    const at: [number, number] = [s.t0, s.t1];
+    const prod = s.referents.find((r) => r.kind === 'product')?.text ?? products[0];
+    const ui = [...new Set(s.referents.filter((r) => r.kind === 'ui' || r.kind === 'action').map((r) => r.text))].slice(0, 4);
+    // 1. The audience needs to SEE something that the footage does not show.
+    if ((s.purpose.label === 'demonstrate' || (s.referents.some((r) => r.kind === 'product') && s.referents.some((r) => r.kind === 'ui'))) && !s.visible.showsScreen && s.purpose.confidence >= 0.5) {
+      const essential = s.purpose.label === 'demonstrate' && /\b(here|look|see|watch|show)/i.test(s.text);
+      const query = [prod, ...ui].filter(Boolean).join(' ');
+      const hits = search(library, `${query} ${s.text}`, { max: 5 }).filter((h) => h.usable && h.score >= 0.3);
+      const hit = hits.map((h) => ({ h, e: library.find((x) => x.id === h.id)! })).find(({ e }) => genuineCapture(e));
+      add({ segment: s.id, at, kind: 'supporting-visual', purpose: `show ${prod ?? 'the product'}${ui.length ? ` (${ui.join(', ')})` : ''} while it is being described`, priority: essential ? 'essential' : 'recommended', confidence: s.purpose.confidence,
+        evidence: [...s.purpose.evidence, `footage shows ${s.visible.scene ?? 'no screen content'}${s.visible.presenter ? ' with the presenter' : ''}, not the interface`],
+        need: { describe: `a genuine screenshot or screen recording of ${prod ?? 'the product'}${ui.length ? ` showing ${ui.join(', ')}` : ''}`, query, genuine: true, ...(hit && { found: { asset: hit.e.id, score: hit.h.score, kind: hit.e.kind, matched: hit.h.matched } }) },
+        treatment: hit ? (hit.e.kind === 'image' || hit.e.kind === 'svg' ? 'cutaway: full-frame screenshot, contained (readable), presenter audio continues' : 'cutaway: screen recording over the presenter audio') : 'request the genuine asset; do not substitute stock or generated images',
+        alternatives: ['picture-in-picture with the presenter', 'split screen presenter + interface', 'keep the presenter if the interface is not essential'] });
+    }
+    // 2. Figures and enumerations benefit from a graphic (built by the existing stat/list presets).
+    if ((s.purpose.label === 'claim' || s.purpose.label === 'list') && s.purpose.confidence >= 0.55 && !s.visible.showsScreen)
+      add({ segment: s.id, at, kind: 'motion-graphic', purpose: s.purpose.label === 'claim' ? 'make the spoken figure readable' : 'show the enumerated items', priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, treatment: s.purpose.label === 'claim' ? 'stat graphic' : 'icon/list graphic', alternatives: ['caption emphasis only', 'no graphic'] });
+    // 3. What is already on screen, or speech-free visual moments, should stay uncovered and unmoved.
+    if (s.visible.showsScreen) add({ segment: s.id, at, kind: 'preserve', purpose: 'the footage already shows the information: do not cover it with graphics or zooms', priority: 'essential', confidence: 0.75, evidence: [`scene ${s.visible.scene ?? '?'}, ${s.visible.screenText} OCR words`], treatment: 'no overlays; captions only outside the text area', alternatives: ['zoom into the relevant region'] });
+    else if (s.purpose.label === 'ambient' && (s.visible.motion >= 6 || ['scenery', 'performance', 'sports'].includes(s.visible.scene ?? ''))) add({ segment: s.id, at, kind: 'preserve', purpose: 'a speech-free visual moment carries itself: keep it uninterrupted', priority: 'recommended', confidence: 0.6, evidence: [`no speech, motion ${s.visible.motion}, scene ${s.visible.scene ?? '?'}`], treatment: 'no graphics, captions or punch-ins', alternatives: ['music cue', 'trim if pacing demands'] });
+    // 4. A long talking stretch with nothing else to show: an optional emphasis, never forced.
+    if (s.text && s.t1 - s.t0 >= 8 && !ops.some((o) => o.segment === s.id && o.kind !== 'preserve')) add({ segment: s.id, at, kind: 'emphasis', purpose: 'vary a long static stretch', priority: 'optional', confidence: 0.45, evidence: [`${r2(s.t1 - s.t0)} s of speech without other visual support`], treatment: 'one restrained punch-in on a sentence start', alternatives: ['leave as is'] });
+  }
+  // Captions: sound-off viewing needs them when there is speech, unless the footage already carries them.
+  const speech = segs.filter((s) => s.text);
+  const words = speech.flatMap((s) => s.text.toLowerCase().split(/\W+/).filter((x) => x.length > 3));
+  const ocr = (a.observed.text ?? []).filter((x) => (x.y ?? 0.8) > 0.55).flatMap((x) => x.text.toLowerCase().split(/\W+/).filter((y) => y.length > 3));
+  const overlap = words.length ? words.filter((w) => ocr.includes(w)).length / words.length : 0;
+  const captions = opts.captions !== undefined ? { needed: opts.captions, reason: 'explicit user instruction' }
+    : !speech.length ? { needed: false, reason: 'no speech in the footage' }
+    : overlap >= 0.5 ? { needed: false, reason: `the footage already carries captions (${Math.round(overlap * 100)} % of spoken words appear as lower-frame text)` }
+    : { needed: true, reason: 'speech present; viewers often watch without sound' };
+  const purposes: Partial<Record<Purpose, number>> = {};
+  for (const s of segs) purposes[s.purpose.label] = (purposes[s.purpose.label] ?? 0) + 1;
+  return { segments: segs, opportunities: ops, captions, products, summary: { segments: segs.length, purposes, essential: ops.filter((o) => o.priority === 'essential').length, unresolvedAssets: ops.filter((o) => o.need && !o.need.found).length } };
+}
+
+export function understand(words: W[], a: FootageAnalysis, library: LibraryEntry[], opts: { product?: string; captions?: boolean; genre?: string } = {}): Understanding {
+  const products = productNames(words, opts.product);
+  return discoverOpportunities(segmentContent(words, a, { products }), a, library, { products, captions: opts.captions, genre: opts.genre });
+}

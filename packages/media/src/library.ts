@@ -227,7 +227,7 @@ export function recommend(entries: LibraryEntry[], segments: { t0: number; t1: n
       if (h.score < min) break;
       const e = entries.find((x) => x.id === h.id)!;
       if (!h.usable) { skipped.push({ at, asset: h.id, reason: `no licence recorded (${e.licence.id}): record one before use` }); continue; }
-      if (isDemo && (e.kind === 'screen-recording' || e.kind === 'video') && e.genuine !== true) { skipped.push({ at, asset: h.id, reason: 'not marked as a genuine recording of the product; a demonstration needs one' }); continue; }
+      if (isDemo && !['chart', 'diagram', 'svg', 'composition'].includes(e.kind) && e.genuine !== true) { skipped.push({ at, asset: h.id, reason: 'not marked as a genuine recording of the product; a demonstration needs one' }); continue; }
       if (used.has(h.id) && hits.some((o) => o.id !== h.id && o.score >= min && o.usable)) continue; // prefer variety
       chosen = h; break;
     }

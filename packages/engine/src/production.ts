@@ -20,6 +20,7 @@ import { route, routeSummary, type Route } from './router.ts';
 import { editingBrief } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
 import { direct, GENRES, type Constraints, type Genre, type Strategy } from '../../story/src/director.ts';
+import { understand } from '../../story/src/understanding.ts';
 import { colourStats, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { scoreSentence, sentences, keywords } from '../../speech/src/analyze.ts';
@@ -144,7 +145,9 @@ export function extendWithBeats(ranges: [number, number][], c: Constraints, mome
 export function itemsFor(stage: Stage, plan: EditPlan, s: Strategy, minutes: number): PlanItem[] {
   const live = plan.items.filter((i) => i.status !== 'dropped');
   const pick = (k: PlanItem['kind'][]) => live.filter((i) => k.includes(i.kind));
-  if (stage === 'assets') return s.assets.allowed ? pick(['asset']) : [];
+  // Phase 11: an essential supporting visual (a genuine capture of what is being described) is content-driven and
+  // survives a genre policy without assets; decorative ones follow the policy.
+  if (stage === 'assets') return s.assets.allowed ? pick(['asset']) : pick(['asset']).filter((i) => i.priority === 'essential');
   if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
   if (stage === 'fine') {
     const zoomCap = Math.floor(s.zooms.perMinute * Math.max(0.5, minutes));
@@ -286,20 +289,25 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         // into the project (their own authorization); never fetched.
         const assetTerms = lib.filter((e) => e.licence?.status !== 'unknown').flatMap((e) => [...e.tags, ...(e.modelTags ?? []), ...(e.title ? e.title.split(/\s+/) : [])]);
         const music = (await p.assets()).filter((x) => x.kind === 'audio' && x.id !== pr.asset).map((x) => ({ id: x.id, tags: [x.name] }));
-        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music });
+        // Phase 11: segment-level understanding and opportunities, before the strategy is set.
+        const understanding = understand(words, a, lib, { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre });
+        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
         return { decisions: pr.strategy.decisions.length, open: pr.strategy.open };
       }
       case 'roughcut': {
         const s = pr.strategy!;
         if ((await p.manifest()).head === 0 || !(await p.timeline().catch(() => undefined))) await api.edit(ctx, { ratio: s.ratio as never, ops: [] }).catch(() => undefined);
         const lib = (await api.readLibrary(p)).entries;
-        pr.plan = buildPlan({ asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
         const story = s.story?.ranges.length ? s.story : undefined;
         const fit = story ? (story.structure === 'hook-first' ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
         retain.ops[0]!.ranges = fit.ranges;
-        const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...retain.ops], 'rough cut');
+        // A production starts from its own rough cut: overlays left by an earlier production in this project are removed.
+        const prevTl = await p.timeline().catch(() => undefined);
+        const clear = prevTl ? [...prevTl.broll, ...prevTl.gfx, ...prevTl.sfx, ...(prevTl.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id })) : [];
+        const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...retain.ops, ...clear], 'rough cut');
         return { ...res, ranges: fit.ranges.length, seconds: Math.round(fit.ranges.reduce((x, [u, v]) => x + v - u, 0) * 10) / 10, droppedSentences: fit.dropped + (story?.dropped ?? 0), ...((fit as { beats?: unknown[] }).beats?.length && { beats: (fit as { beats?: unknown[] }).beats }), ...(story && { structure: story.structure }) };
       }
       case 'assets': case 'motion': case 'fine': case 'finish': {
@@ -340,7 +348,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
 
   async function qa(file?: string | null): Promise<Finding[]> {
     const prev = file === null ? undefined : file ?? (pr.stages.preview.out?.file as string | undefined);
-    const r = await api.inspect(ctx, { what: 'qa', ...(prev && { file: path.join(p.root, prev) }), constraints: pr.constraints, transcript: { approx, ...(unverified && { unverified }) } }) as { findings: Finding[] };
+    const r = await api.inspect(ctx, { what: 'qa', ...(prev && { file: path.join(p.root, prev) }), constraints: pr.constraints, transcript: { approx, ...(unverified && { unverified }) }, ...(pr.strategy?.understanding && { opportunities: pr.strategy.understanding.opportunities }) }) as { findings: Finding[] };
     return r.findings;
   }
 
@@ -571,10 +579,11 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'ask') return { ask: rep.ask ?? [] };
   if (name === 'decisions') return { decisions: s?.decisions ?? [], ...(s?.story && { story: { ...s.story, ranges: undefined } }) };
   if (name === 'quality') return { quality: rep.quality ?? null, unresolved: pr.stages.correct.out?.unresolved ?? [], creative: pr.stages.correct.out?.creative ?? [], attempts: pr.stages.correct.out?.attempts ?? [] };
+  if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | opportunities | stage:<name>');
 }
 
 export { mapToTimeline };

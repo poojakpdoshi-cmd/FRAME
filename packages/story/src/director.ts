@@ -9,6 +9,7 @@
  */
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { storyDecision } from './creative.ts';
+import type { Understanding, Opportunity } from './understanding.ts';
 import type { StyleProfile } from '../../media/src/style.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
@@ -30,6 +31,8 @@ export interface Constraints {
   music?: string;
   /** 'source' keeps the spoken order; 'any' (default for talk genres) lets a stronger hook open the edit. */
   order?: 'source' | 'any';
+  /** Phase 11: the product being discussed (helps match genuine screenshots and recordings). */
+  product?: string;
   /** Phase 9: a structure the user approved (e.g. from a profile); used when it is a valid candidate. */
   structure?: 'chronological' | 'hook-first' | 'highlights';
   /** Source ranges that must stay / must go (seconds). */
@@ -55,6 +58,8 @@ export interface Strategy {
   transitions: { allowed: boolean; kinds: string[] };
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
   sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
+  /** Phase 11: segment-level understanding and creative opportunities (compact). */
+  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; opportunities: Opportunity[] };
   /** Phase 8: chosen story structure (candidates compared; close calls left open). */
   story?: { structure: string; ranges: [number, number][]; seconds: number; dropped?: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
   /** Phase 7: how a multi-person frame is reframed. */
@@ -87,7 +92,7 @@ export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
   return upper < lower ? 'upper' : 'lower';
 }
 
-export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[] }[] } = {}): Strategy {
+export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[] }[]; understanding?: Understanding } = {}): Strategy {
   const g = intent.genre, P = POLICY[g], c = intent.constraints ?? {};
   const decisions: Strategy['decisions'] = [];
   const open: string[] = [];
@@ -97,8 +102,10 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   // Captions: only from trustworthy timing, and in the band that covers the fewest heads (faces, pose
   // heads, tops of person boxes) — bodies may sit under captions, faces may not.
   const position = captionBand(a);
-  let burn = c.captions ?? P.captions;
-  let capReason = c.captions !== undefined ? 'explicit user instruction' : `${g} policy`;
+  const u = opts.understanding;
+  // Phase 11: captions follow the content (speech present, not already captioned) — genre only when no evidence.
+  let burn = c.captions ?? (u ? u.captions.needed : P.captions);
+  let capReason = c.captions !== undefined ? 'explicit user instruction' : u ? u.captions.reason : `${g} policy`;
   if (!words.length) { burn = false; capReason = 'no transcript'; }
   else if (opts.transcriptUnverified && c.captions === undefined) { burn = false; capReason = `transcript from ${opts.transcriptUnverified}, whose measured accuracy is too low to burn unreviewed captions`; open.push(`captions: review the ${opts.transcriptUnverified} transcript (or import subtitles), then set captions:true`); }
   else if (opts.transcriptApprox && c.captions === undefined) { burn = false; capReason = 'transcript timing is approximate (segment-level): captions would drift — import subtitles or confirm captions explicitly'; open.push('captions: transcript timing is approximate; confirm or provide subtitles'); }
@@ -149,6 +156,15 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   let autoMusic: string | undefined;
   if (c.music === 'auto') { autoMusic = tracks[0]?.id; if (autoMusic) say(`music: ${autoMusic}`, 'music:auto requested; first authorized track in the library', 'user'); else open.push('music: auto requested but the library has no track with a verified licence'); }
   else if (!c.music && tracks.length && g !== 'cinematic') open.push(`music: ${tracks.length} authorized track(s) available (${tracks.slice(0, 3).map((t) => t.id).join(', ')}); not applied without a choice`);
+  // Phase 11: what each segment needs; missing genuine assets become questions, never substitutes.
+  if (u) {
+    say(`content: ${u.summary.segments} segments (${Object.entries(u.summary.purposes).map(([k, v]) => `${k} ${v}`).join(', ')})${u.products.length ? `; product ${u.products.join(', ')}` : ''}`, 'segment-level purposes from speech and what is visible (heuristic, evidence in section "opportunities")', 'footage');
+    const found = u.opportunities.filter((o) => o.need?.found), missing = u.opportunities.filter((o) => o.need && !o.need.found && o.priority !== 'optional');
+    if (found.length) say(`supporting visuals: ${found.length} genuine asset(s) placed where the interface is described`, found.map((o) => `${o.need!.found!.asset} at ${o.at[0]} s`).join('; '), 'footage');
+    for (const o of missing.slice(0, 3)) open.push(`asset needed ${o.at[0]}–${o.at[1]} s (${o.priority}): ${o.need!.describe} — add it to the library (genuine:true) and revise`);
+    const keep = u.opportunities.filter((o) => o.kind === 'preserve').length;
+    if (keep) say(`preserve ${keep} segment(s) uncovered`, 'the footage already shows the information, or a speech-free visual moment carries itself', 'footage');
+  }
   if (c.min) say(`minimum length ${c.min} s`, 'explicit user instruction: if speech is shorter, motivated beats (moments with motion or audio evidence) are kept, never silence', 'user');
   if (!c.allowBackgroundChange) say('no background change', 'never without an explicit instruction', 'policy');
   if (P.graphics.length && graphicsAllowed) open.push('graphic wording beyond spoken figures/lists (titles, names) needs the user');
@@ -163,6 +179,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     transitions: { allowed: transitionsAllowed, kinds: transitionsAllowed ? (P.transitions.length ? P.transitions : ['fade']) : [] },
     sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
+    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, opportunities: u.opportunities.slice(0, 60) } }),
     colour: { corrective: true, ...(look && { look }) },
     audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? c.music }) },
     ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),
