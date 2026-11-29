@@ -10,6 +10,7 @@
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { storyDecision } from './creative.ts';
 import type { Understanding, Opportunity } from './understanding.ts';
+import { designSystem, type Design } from './treatments.ts';
 import type { StyleProfile } from '../../media/src/style.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
@@ -58,6 +59,8 @@ export interface Strategy {
   transitions: { allowed: boolean; kinds: string[] };
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
   sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
+  /** Phase 12: one design system (style profile, accent, density budget) for every graphic of the production. */
+  design?: Design;
   /** Phase 11: segment-level understanding and creative opportunities (compact). */
   understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; opportunities: Opportunity[] };
   /** Phase 8: chosen story structure (candidates compared; close calls left open). */
@@ -165,6 +168,8 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     const keep = u.opportunities.filter((o) => o.kind === 'preserve').length;
     if (keep) say(`preserve ${keep} segment(s) uncovered`, 'the footage already shows the information, or a speech-free visual moment carries itself', 'footage');
   }
+  const design = designSystem(a, u?.opportunities ?? [], { genre: g });
+  say(`design: ${design.profile}${design.accent ? `, accent ${design.accent}` : ''}`, design.reason, 'footage');
   if (c.min) say(`minimum length ${c.min} s`, 'explicit user instruction: if speech is shorter, motivated beats (moments with motion or audio evidence) are kept, never silence', 'user');
   if (!c.allowBackgroundChange) say('no background change', 'never without an explicit instruction', 'policy');
   if (P.graphics.length && graphicsAllowed) open.push('graphic wording beyond spoken figures/lists (titles, names) needs the user');
@@ -179,6 +184,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     transitions: { allowed: transitionsAllowed, kinds: transitionsAllowed ? (P.transitions.length ? P.transitions : ['fade']) : [] },
     sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
+    design,
     ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, opportunities: u.opportunities.slice(0, 60) } }),
     colour: { corrective: true, ...(look && { look }) },
     audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? c.music }) },

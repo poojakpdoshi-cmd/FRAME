@@ -136,7 +136,11 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
       const essential = s.purpose.label === 'demonstrate' && /\b(here|look|see|watch|show)/i.test(s.text);
       const query = [prod, ...ui].filter(Boolean).join(' ');
       const hits = search(library, `${query} ${s.text}`, { max: 5 }).filter((h) => h.usable && h.score >= 0.3);
-      const hit = hits.map((h) => ({ h, e: library.find((x) => x.id === h.id)! })).find(({ e }) => genuineCapture(e));
+      // A capture must show what is described: when interface parts are named ("the install button", "the dashboard"),
+      // matching the product name alone is not enough — a setup screen does not show a dashboard's button.
+      const parts = s.referents.filter((r) => r.kind === 'ui').map((r) => r.text.toLowerCase());
+      const shows = (m: string[]) => !parts.length || m.some((t) => parts.some((q) => t === q || t.startsWith(q.slice(0, 5))));
+      const hit = hits.map((h) => ({ h, e: library.find((x) => x.id === h.id)! })).find(({ e, h }) => genuineCapture(e) && shows(h.matched));
       add({ segment: s.id, at, kind: 'supporting-visual', purpose: `show ${prod ?? 'the product'}${ui.length ? ` (${ui.join(', ')})` : ''} while it is being described`, priority: essential ? 'essential' : 'recommended', confidence: s.purpose.confidence,
         evidence: [...s.purpose.evidence, `footage shows ${s.visible.scene ?? 'no screen content'}${s.visible.presenter ? ' with the presenter' : ''}, not the interface`],
         need: { describe: `a genuine screenshot or screen recording of ${prod ?? 'the product'}${ui.length ? ` showing ${ui.join(', ')}` : ''}`, query, genuine: true, ...(hit && { found: { asset: hit.e.id, score: hit.h.score, kind: hit.e.kind, matched: hit.h.matched } }) },

@@ -987,7 +987,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const lib = (tl.broll.length ? (await readLibrary(p)).entries : []);
       const assetTerms = new Map<string, string[]>();
       for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
-      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities: inp.opportunities, sources, assetTerms, renderedPath, ffmpeg: (await ffmpegInfo()).ffmpeg });
+      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities: inp.opportunities, sources, assetTerms, renderedPath, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
       const findings = [...report.findings, ...extra, ...ed.findings];
       const objective = report.defects + ed.summary.objective;
       return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary };

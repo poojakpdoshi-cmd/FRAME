@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import type { Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
+import { chooseTreatments, designSystem } from './treatments.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { captionBand } from './director.ts';
 import { detectList, detectStat, splitSentences } from './rules.ts';
@@ -39,7 +40,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
+export interface PlanInputs { /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -173,10 +174,16 @@ export function buildPlan(i: PlanInputs): EditPlan {
   // Assets from the library for what is said; requests where nothing fits.
   let requests: AssetRequest[] = [];
   if (i.opportunities) {
-    // Phase 11: only where the audience needs to see something, and only genuine assets for product interfaces.
-    for (const o of i.opportunities.filter((x) => x.kind === 'supporting-visual' && x.need?.found && mapToTimeline(ret.ranges, x.at[0]) !== undefined)) {
-      const f = o.need!.found!;
-      add({ kind: 'asset', at: o.at, priority: o.priority, ops: [{ op: 'broll', src: `library:${f.asset}`, at: `tl:${o.at[0]}`, d: r2(Math.min(4, Math.max(1.5, o.at[1] - o.at[0]))), fit: 'blur' }], reason: `${o.priority}: ${o.purpose}`, evidence: [...o.evidence, `genuine asset ${f.asset} (${f.kind}) matched: ${f.matched.join(', ')}`], confidence: r2(Math.min(0.9, o.confidence)), deps: ['library', 'transcript', 'footage'] });
+    // Phase 11/12: only where the audience needs to see something (genuine assets for product interfaces), with a
+    // treatment chosen among candidates (floating card vs full frame; comparison chart; steps diagram).
+    const inEdit = i.opportunities.filter((x) => mapToTimeline(ret.ranges, x.at[0]) !== undefined);
+    const design = i.design ?? designSystem(a, inEdit, { genre: i.task });
+    const ts = chooseTreatments(inEdit, a, design, { ratio: i.ratio, captionPos: captionBand(a), library: i.library, words: i.words, source: i.asset, ranges: ret.ranges });
+    for (const t of ts.filter((x) => x.ops.length)) {
+      const o = inEdit.find((x) => x.id === t.opportunity)!;
+      const isAsset = t.kind === 'media-card' || t.kind === 'media-split' || t.kind === 'full-frame';
+      if (!isAsset) for (let k = items.length - 1; k >= 0; k--) { const it = items[k]!; if (it.kind === 'graphic' && it.at && it.at[0] < t.at[1] && it.at[1] > t.at[0]) items.splice(k, 1); } // replaced by the richer treatment
+      add({ kind: isAsset ? 'asset' : 'graphic', at: o.at, priority: o.priority, ops: t.ops, reason: `${o.priority}: ${o.purpose} → ${t.kind} (score ${t.score})`, evidence: [...o.evidence.slice(0, 2), ...t.reasons, ...t.alternatives.map((x) => `alternative ${x.kind} ${x.score}: ${x.why}`)], confidence: r2(Math.min(0.9, o.confidence * (0.5 + t.score / 2))), deps: isAsset ? ['library', 'transcript', 'footage'] : ['transcript', 'footage', 'format'] });
     }
     requests = i.opportunities.filter((x) => x.need && !x.need.found && x.priority !== 'optional').map((x) => ({ at: x.at, text: x.purpose, kind: 'screen-recording' as const, seconds: r2(x.at[1] - x.at[0]), need: x.need!.describe, reason: x.evidence.join('; ').slice(0, 200), mustBeGenuine: x.need!.genuine, ...(i.ratio && { aspect: i.ratio }) }));
     // Preserve: no decorative punch-ins or graphics where the footage should stay uncovered.
@@ -230,12 +237,22 @@ export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => stri
   const ops: Record<string, unknown>[] = [], skipped: { id: string; why: string }[] = [];
   for (const it of [...live].sort((x, y) => PLAN_KINDS.indexOf(x.kind) - PLAN_KINDS.indexOf(y.kind) || (x.at?.[0] ?? 0) - (y.at?.[0] ?? 0))) {
     for (const op of it.ops) {
-      const o: Record<string, unknown> = {};
       let bad = '';
-      for (const [k, v] of Object.entries(op)) {
-        if (typeof v === 'string' && v.startsWith('tl:')) { const t = mapToTimeline(ranges, Number(v.slice(3))); if (t === undefined) bad = `${k} ${v.slice(3)} s falls in removed footage`; else o[k] = t; }
-        else if (typeof v === 'string' && v.startsWith('library:')) o[k] = resolveLibrary(v.slice(8));
-        else o[k] = v;
+      // Phase 12: references are resolved at any depth (scene specs carry `at` and asset ids inside).
+      const res = (v: unknown, k: string): unknown => {
+        if (typeof v === 'string' && v.startsWith('tl:')) { const t = mapToTimeline(ranges, Number(v.slice(3))); if (t === undefined) bad = `${k} ${v.slice(3)} s falls in removed footage`; return t; }
+        if (typeof v === 'string' && v.startsWith('library:')) return resolveLibrary(v.slice(8));
+        if (Array.isArray(v)) return v.map((x) => res(x, k));
+        if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([kk, vv]) => [kk, res(vv, kk)]));
+        return v;
+      };
+      const o = res(op, 'op') as Record<string, unknown>;
+      // A composition must end inside the edit (treatments size it to fit; anything still overrunning is skipped).
+      const end = ranges.reduce((sum, [x, y]) => sum + (Number.isFinite(y) ? y - x : Infinity), 0);
+      const sp = o.op === 'scene' ? (o.spec as { at?: unknown; duration?: number }) : undefined;
+      if (!bad && sp && typeof sp.at === 'number' && sp.duration && sp.at + sp.duration > end - 0.05) {
+        const left = Math.floor((end - 0.05 - sp.at) * 100) / 100;
+        void left; bad = `composition at ${sp.at} s would run past the end of the edit (${Math.round(end * 100) / 100} s)`;
       }
       if (bad) skipped.push({ id: it.id, why: bad }); else ops.push(o);
     }

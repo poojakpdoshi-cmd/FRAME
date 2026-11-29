@@ -52,8 +52,15 @@ test('production: supporting visuals where needed, genuine only, requests when m
     assert.equal(u.captions.needed, true);
     const tl = await (await api.openProject(dir, false)).timeline();
     const lib = (await api.library(ctx, { action: 'list' }) as any).entries ?? [];
-    assert.equal(tl.broll.length, 1, `exactly one placed visual: ${JSON.stringify(tl.broll)}`);
-    assert.equal(tl.broll[0]!.fit, 'blur', 'screenshots stay readable in 9:16 (contained over a blurred fill)');
+    // Phase 12: the genuine capture is placed exactly once — as a designed composition (card / split) or a contained
+    // full-frame cutaway, whichever scores best; never cropped, never the stock image.
+    const imgs = (tl.scenes ?? []).flatMap((e) => e.spec.layers.filter((l: any) => l.kind === 'image').map((l: any) => ({ at: e.spec.at, asset: l.asset, fit: l.fit })));
+    const shotId = lib.find((e: any) => e.provenance === 'screen-capture')?.id, stockId = lib.find((e: any) => e.provenance === 'stock')?.id;
+    assert.equal(tl.broll.length + imgs.length, 1, `exactly one placed visual: ${JSON.stringify({ broll: tl.broll, imgs })}`);
+    if (tl.broll.length) assert.equal(tl.broll[0]!.fit, 'blur', 'screenshots stay readable in 9:16 (contained over a blurred fill)');
+    else assert.equal(imgs[0]!.fit, 'contain', 'screenshots are contained, never cropped');
+    assert.ok(!JSON.stringify(tl).includes(`"${stockId}"`) || !stockId, 'the stock image never appears');
+    void shotId;
     assert.notEqual(tl.captions.style, 'none');
     const m = await produce(ctx, { action: 'status', id: 'p' }) as any;
     assert.ok(m.ask.some((a: any) => a.kind === 'input' && /asset needed .*genuine screenshot/.test(a.q)), JSON.stringify(m.ask));
@@ -64,7 +71,7 @@ test('production: supporting visuals where needed, genuine only, requests when m
     // Same content under a genre whose policy has no assets: the essential, genuine visual still goes in.
     const c = await produce({ ...ctx, detail: 'debug' }, { action: 'start', id: 'c', asset: 'v1', genre: 'podcast', constraints: { ratio: '9:16' }, until: 'assets' }) as any;
     const tl2 = await (await api.openProject(dir, false)).timeline();
-    assert.equal(tl2.broll.length, 1, `essential visual kept under the podcast policy (${JSON.stringify(c.stages.assets.out)})`);
+    assert.equal(tl2.broll.length + (tl2.scenes ?? []).filter((e) => e.spec.layers.some((l: any) => l.kind === 'image')).length, 1, `essential visual kept under the podcast policy (${JSON.stringify(c.stages.assets.out)})`);
 
     // Speech-free footage: no captions, preserve the visual moment.
     const q = await produce({ ...ctx, detail: 'debug' }, { action: 'start', id: 'q', asset: 'v2', genre: 'informative', constraints: { ratio: '9:16' }, until: 'strategy' }) as any;

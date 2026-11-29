@@ -148,7 +148,7 @@ export function itemsFor(stage: Stage, plan: EditPlan, s: Strategy, minutes: num
   // Phase 11: an essential supporting visual (a genuine capture of what is being described) is content-driven and
   // survives a genre policy without assets; decorative ones follow the policy.
   if (stage === 'assets') return s.assets.allowed ? pick(['asset']) : pick(['asset']).filter((i) => i.priority === 'essential');
-  if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
+  if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => i.ops[0]?.op === 'scene' || s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
   if (stage === 'fine') {
     const zoomCap = Math.floor(s.zooms.perMinute * Math.max(0.5, minutes));
     const moments = s.zooms.allowed ? pick(['moment']).sort((a, b) => b.confidence - a.confidence).slice(0, zoomCap) : [];
@@ -298,7 +298,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const s = pr.strategy!;
         if ((await p.manifest()).head === 0 || !(await p.timeline().catch(() => undefined))) await api.edit(ctx, { ratio: s.ratio as never, ops: [] }).catch(() => undefined);
         const lib = (await api.readLibrary(p)).entries;
-        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities }), ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
         const story = s.story?.ranges.length ? s.story : undefined;
@@ -316,7 +316,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         let items = itemsFor(st, plan, s, minutes).filter((i) => !(ov?.drop ?? []).includes(i.id));
         const lib = (await api.readLibrary(p)).entries;
         const imported = new Map<string, string>();
-        for (const it of items) for (const op of it.ops) for (const v of Object.values(op)) if (typeof v === 'string' && v.startsWith('library:') && !imported.has(v.slice(8))) {
+        const refs = (v: unknown): string[] => (typeof v === 'string' ? (v.startsWith('library:') ? [v.slice(8)] : []) : Array.isArray(v) ? v.flatMap(refs) : v && typeof v === 'object' ? Object.values(v).flatMap(refs) : []);
+        for (const it of items) for (const ref of it.ops.flatMap(refs)) if (!imported.has(ref)) { const v = `library:${ref}`;
           const e = lib.find((x) => x.id === v.slice(8));
           if (e) imported.set(e.id, ((await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] }).assets[0]!.id);
         }

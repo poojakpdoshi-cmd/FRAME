@@ -16,7 +16,7 @@ import {
 import { canvasModule, wrapMeasuredText } from '../../motion/src/vector.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
 
-export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title'] as const;
+export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split'] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
 
 // ---- style profiles ----
@@ -83,6 +83,12 @@ export const presetSchema = obj({
   target: point.optional(),
   label: str({ min: 1, max: 80 }).optional(),
   asset: id.optional(),
+  /** media_card: width / height of the asset, so the card keeps it uncropped and readable. */
+  aspect: num({ min: 0.2, max: 5 }).optional(),
+  /** media_split: the second medium (e.g. the presenter's own footage), its source time and aspect. */
+  asset2: id.optional(),
+  in2: num({ min: 0, max: 86400 }).default(0),
+  aspect2: num({ min: 0.2, max: 5 }).optional(),
   clicks: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), t: num({ min: 0 }), label: str({ min: 1, max: 40 }).optional() }), { min: 1, max: 12 }).optional(),
   nodes: arr(str({ min: 1, max: 48 }), { min: 2, max: 8 }).optional(),
   edges: arr(arr(num({ int: true, min: 0, max: 7 }), { min: 2, max: 2 }), { max: 16 }).optional(),
@@ -398,11 +404,16 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     }
     case 'dynamic_chart': {
       const chart = inp.chart ?? bad('dynamic_chart needs chart');
-      const w = Math.min(area.w, portrait ? 0.84 : 0.66);
+      // Phase 12: the chart sits on its own panel — type and bars never rely on whatever the footage shows behind them.
+      const padX = 0.03, padY = (0.03 * W) / H;
+      const w = Math.min(area.w - padX * 2 - 0.002, portrait ? 0.8 : 0.6);
       const title = inp.title ? fitText(inp.title, P.head, w * W, px(P.scale.sub * 1.4) * 2.5, px(P.scale.sub * 1.4), 18, 2) : undefined;
       const tH = title ? (title.lines * title.size * 1.22) / H + 0.01 : 0;
-      const ch = portrait ? 0.3 : 0.5;
-      const b = place(w, tH + ch + 0.02, { x: area.x, y: portrait ? 0.4 : area.y }, 'chart block');
+      const ch = portrait ? 0.26 : 0.44;
+      const pb = place(w + padX * 2, tH + ch + 0.02 + padY * 2, { x: area.x, y: portrait ? 0.4 : area.y }, 'chart block');
+      layers.push({ id: 'cpanel', kind: 'rrect', x: pb.x, y: pb.y, w: pb.w, h: pb.h, radius: P.radius + 6, overlap: true, fill: pal.panel.slice(0, 7),
+        gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, strokeWidth: 2, strokeColor: `${pal.line.slice(0, 7)}55`, keys: fade() });
+      const b = { x: pb.x, y: pb.y, w, h: pb.h - padY * 2 };
       const top = b.y - b.h / 2;
       if (title) {
         style('ctitle', P.head, title.size, pal.text);
@@ -419,6 +430,65 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
         x: b.x, y: top + tH + 0.02 + ch / 2, w, h: ch, overlap: true,
         draw: [{ t: beat(2), from: 0, to: 0 }, { t: beat(2) + Math.max(0.8, P.enter * 2), from: 0, to: 1, e: P.ease }], keys: fade() });
       break;
+    }
+  }
+
+  if (inp.kind === 'media_card') {
+    // Phase 12: a genuine screenshot or recording floated in a rounded card on a soft panel, with an optional label
+    // chip — built from primitives (panel, media, text), placed clear of the presenter and the captions, sized so the
+    // media is shown uncropped and as large as the free area allows.
+    const asset = inp.asset ?? bad('media_card needs an image or video asset');
+    const aspect = inp.aspect ?? 16 / 9;
+    const padX = 0.022, padY = (0.022 * W) / H, chipH = inp.title ? Math.max(0.03, (px(P.scale.label) * 1.3 + 26) / H) : 0;
+    let w = Math.min(area.w - padX * 2 - 0.002, portrait ? 0.88 : 0.62), h = (w * W) / aspect / H;
+    const maxH = Math.min(area.h * (portrait ? 0.46 : 0.7), area.h - padY * 3 - chipH - 0.002);
+    if (h > maxH) { h = maxH; w = (h * H * aspect) / W; }
+    const b = place(w + padX * 2, h + padY * 2 + (chipH ? chipH + padY : 0), { x: area.x, y: portrait ? 0.34 : area.y }, 'media card');
+    const top = b.y - b.h / 2;
+    const enterKeys = [{ t: 0, o: 0, s: 0.94 }, { t: P.enter * 1.2, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: 0.98, e: P.exit }];
+    layers.push({ id: 'panel', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: P.radius + 10, fill: pal.panel, gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, strokeColor: `${pal.line.slice(0, 7)}55`, strokeWidth: 2, ...(P.shadow && { shadow: { color: '#00000066', blur: 40, x: 0, y: 18 } }), keys: enterKeys });
+    if (inp.title) {
+      const chip = fitText(inp.title, 'bold', (w * 0.7) * W, chipH * H, px(P.scale.label), 16, 1);
+      const cw = Math.min(w, balancedWidth(inp.title, 'bold', chip.size, w * W) / W + 0.04);
+      style('chip', 'bold', chip.size, pal.accentText);
+      layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: b.x - w / 2 + cw / 2, y: top + padY + chipH / 2, w: cw, h: chipH, bg: pal.accent, radius: chipH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(1), 'line') });
+    }
+    layers.push({ id: 'media', kind: 'image', overlap: true, asset, x: b.x, y: top + padY + (chipH ? chipH + padY : 0) + h / 2, w, h, fit: 'contain', radius: P.radius, keys: [{ t: 0, o: 0, s: 0.96 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+  }
+
+  if (inp.kind === 'media_split') {
+    // Phase 12: a composition transformation — the frame becomes a designed panel holding two media: the primary
+    // (e.g. a genuine screenshot) large and readable, the secondary (e.g. the presenter's own footage, unaltered) in a
+    // rounded card. Stacked in portrait, side by side in landscape; the caption band stays clear.
+    const a1 = inp.asset ?? bad('media_split needs asset (primary medium)');
+    const a2 = inp.asset2 ?? bad('media_split needs asset2 (secondary medium)');
+    const asp1 = inp.aspect ?? 16 / 9, asp2 = inp.aspect2 ?? (portrait ? 1 : 3 / 4);
+    const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.01 : area.y + area.h / 2;
+    const top0 = area.y - area.h / 2, gap = portrait ? 0.022 : 0.03;
+    layers.push({ id: 'bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, fill: pal.panel.slice(0, 7), gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel.slice(0, 7) }, { offset: 1, color: pal.panelEnd.slice(0, 7) }] }, keys: [{ t: 0, o: 0 }, { t: P.enter, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    let b1: Box, b2: Box;
+    if (portrait) {
+      const avail = capTop - top0 - gap;
+      let w1 = Math.min(area.w, 0.9), h1 = (w1 * W) / asp1 / H, w2 = Math.min(area.w * 0.62, 0.62), h2 = (w2 * W) / asp2 / H;
+      const k = Math.min(1, avail / (h1 + gap + h2));
+      w1 *= k; h1 *= k; w2 *= k; h2 *= k;
+      b1 = { x: 0.5, y: top0 + h1 / 2, w: w1, h: h1 }; b2 = { x: 0.5, y: top0 + h1 + gap + h2 / 2, w: w2, h: h2 };
+    } else {
+      const availW = area.w - gap, availH = Math.min(area.h, capTop - top0);
+      let w1 = availW * 0.62, h1 = (w1 * W) / asp1 / H, w2 = availW * 0.38, h2 = (w2 * W) / asp2 / H;
+      const k = Math.min(1, availH / Math.max(h1, h2));
+      w1 *= k; h1 *= k; w2 *= k; h2 *= k;
+      const left = area.x - (w1 + gap + w2) / 2;
+      b1 = { x: left + w1 / 2, y: top0 + availH / 2, w: w1, h: h1 }; b2 = { x: left + w1 + gap + w2 / 2, y: top0 + availH / 2, w: w2, h: h2 };
+    }
+    const sh = P.shadow ? { shadow: { color: '#00000077', blur: 36, x: 0, y: 16 } } : {};
+    layers.push({ id: 'primary', kind: 'image', overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.95 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'secondary', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: b2.x, y: b2.y, w: b2.w, h: b2.h, fit: 'cover', radius: P.radius + 6, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: P.enter * 1.4, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    if (inp.title) {
+      const chip = fitText(inp.title, 'bold', b1.w * 0.6 * W, 60, px(P.scale.label), 16, 1);
+      const cw = Math.min(b1.w * 0.7, balancedWidth(inp.title, 'bold', chip.size, b1.w * W) / W + 0.04), chH = Math.max(0.03, (chip.size * 1.3 + 26) / H);
+      style('chip', 'bold', chip.size, pal.accentText);
+      layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: b1.x - b1.w / 2 + cw / 2 + 0.01, y: b1.y - b1.h / 2 + chH / 2 + 0.01, w: cw, h: chH, bg: pal.accent, radius: chH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(2), 'line') });
     }
   }
 

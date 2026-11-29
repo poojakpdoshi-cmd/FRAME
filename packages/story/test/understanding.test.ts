@@ -46,3 +46,10 @@ test('genuine-only matching: a stock image never stands in for a product interfa
   const ok = [{ ...(lib as any)[0], id: 'cap1', provenance: 'screen-capture', genuine: true }] as never;
   assert.equal(understand(w('Here you can see the Figma canvas with the prompt panel.', 0), analysis(), ok, { product: 'Figma' }).opportunities.find((x) => x.kind === 'supporting-visual')!.need!.found!.asset, 'cap1');
 });
+
+test('a capture must show the named interface part: the product name alone does not match', () => {
+  const lib = [{ id: 'cap1', kind: 'image', title: 'Figma setup screen', tags: ['figma', 'setup', 'screen'], licence: { id: 'own', status: 'declared', verified: true }, provenance: 'screen-capture', genuine: true, bytes: 1, sha256: 'a', file: 'a.png' }] as never;
+  const at = (t: string) => understand(w(t, 0), analysis(), lib, { product: 'Figma' }).opportunities.find((x) => x.kind === 'supporting-visual');
+  assert.equal(at('Here you can see the Figma setup screen.')!.need!.found!.asset, 'cap1');
+  assert.equal(at('Then you click the install button in the Figma dashboard.')!.need!.found, undefined);
+});

@@ -1,0 +1,130 @@
+/**
+ * FRAME Inspector, design checks (Phase 12). Compositions (timeline scenes) are checked for:
+ * text contrast measured on DECODED frames of the rendered preview, screenshot legibility at its displayed size,
+ * obstruction of the presenter/subject, composition density, reading time and excess motion. Geometry checks
+ * (safe area, collisions, clipping) are the scene diagnostics (`diagnoseScenes`), which the Inspector already runs.
+ *
+ * Contrast is measured, not assumed: inside a text layer's box the median luminance of the rendered pixels stands for the ground and
+ * the farther of the 0.2nd/99.8th percentiles for the glyphs (small type covers well under 1 % of
+ * a generous text box); their WCAG ratio below 3:1 (large text) is an objective defect.
+ */
+import { layout, resolveRef, RATIOS, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { sceneRange } from '../../motion/src/scene.ts';
+import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { runBinary } from '../../media/src/exec.ts';
+import { cropCentre, sourceToOutput } from './footage-qa.ts';
+import type { EditorialFinding } from './editorial-qa.ts';
+
+type Box = { x: number; y: number; w: number; h: number };
+type L = { id: string; kind: string; x: number; y: number; w: number; h: number; text?: string; asset?: string; fit?: string; bleed?: boolean; keys?: { t: number; x?: number; y?: number; s?: number; r?: number; o?: number }[]; anim?: unknown };
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const lin = (v: number) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const ratio = (a: number, b: number) => { const [x, y] = [lin(a), lin(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+const overlapFrac = (a: Box, b: Box) => (Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2))) / Math.max(1e-9, b.w * b.h);
+
+/** Decode one grey frame of `file` at `t` seconds, scaled to `w`×`h`. */
+export async function grayFrame(ffmpeg: string, file: string, t: number, w: number, h: number): Promise<Uint8Array | undefined> {
+  const b = await runBinary(ffmpeg, ['-v', 'error', '-ss', String(Math.max(0, t)), '-i', file, '-frames:v', '1', '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-f', 'rawvideo', '-'], { maxBytes: w * h + 16 }).catch(() => undefined);
+  return b && b.length >= w * h ? new Uint8Array(b.buffer, b.byteOffset, w * h) : undefined;
+}
+
+/** Glyph/ground contrast inside a box of a decoded grey frame (median ground vs the 0.2nd/99.8th-percentile glyph). */
+export function boxContrast(px: Uint8Array, W: number, H: number, b: Box): { ratio: number; lo: number; hi: number } | undefined {
+  const x0 = Math.max(0, Math.floor((b.x - b.w / 2) * W)), x1 = Math.min(W, Math.ceil((b.x + b.w / 2) * W));
+  const y0 = Math.max(0, Math.floor((b.y - b.h / 2) * H)), y1 = Math.min(H, Math.ceil((b.y + b.h / 2) * H));
+  if (x1 - x0 < 4 || y1 - y0 < 4) return undefined;
+  const hist = new Array(256).fill(0); let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { hist[px[y * W + x]!]++; n++; }
+  const pct = (p: number) => { let c = 0; for (let v = 0; v < 256; v++) { c += hist[v]; if (c >= p * n) return v; } return 255; };
+  // Ground = the median; glyphs = the extreme percentile farthest from it (glyphs cover a small share of the box).
+  const mid = pct(0.5), lo = pct(0.002), hi = pct(0.998);
+  const glyph = Math.abs(hi - mid) >= Math.abs(mid - lo) ? hi : lo;
+  return { ratio: r2(ratio(mid, glyph)), lo: Math.min(mid, glyph), hi: Math.max(mid, glyph) };
+}
+
+/**
+ * Text contrast measured locally: the glyphs' estimated extent (characters × size, aligned in the box) is cut into
+ * slices of ~2.5 em and each slice is measured against its own ground; the worst slice counts. A box that straddles
+ * a light and a dark background is therefore judged where the text actually is.
+ */
+export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { text: string; align?: string }, size: number): { ratio: number; lo: number; hi: number } | undefined {
+  const bw = l.w * W, est = Math.min(bw, l.text.length * size * 0.55);
+  const left = (l.x - l.w / 2) * W + (l.align === 'left' ? 0 : l.align === 'right' ? bw - est : (bw - est) / 2);
+  const n = Math.max(1, Math.round(est / (2.5 * size)));
+  let worst: { ratio: number; lo: number; hi: number } | undefined;
+  for (let i = 0; i < n; i++) {
+    const c = boxContrast(px, W, H, { x: (left + (est * (i + 0.5)) / n) / W, y: l.y, w: est / n / W, h: l.h });
+    if (c && (!worst || c.ratio < worst.ratio)) worst = c;
+  }
+  return worst;
+}
+
+export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }> } = {}): Promise<EditorialFinding[]> {
+  const out: EditorialFinding[] = [];
+  const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
+  const scenes = tl.scenes ?? [];
+  if (!scenes.length) return out;
+  const placed = layout(tl);
+  const [OW, OH] = RATIOS[tl.settings.ratio];
+  const when = scenes.flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [{ e, t0: a, d: b - a, layers: e.spec.layers as unknown as L[] }]; } catch { return []; } });
+  // Frames are decoded at full output size: thin small type loses its contrast when downscaled.
+  const FW = OW, FH = OH;
+
+  for (const { e, t0, d, layers } of when) {
+    const at: [number, number] = [r2(t0), r2(t0 + d)];
+    const settle = (l: L) => Math.max(0, ...(l.keys ?? []).filter((k) => (k.o ?? 1) >= 0.99).map((k) => k.t).slice(0, 1), 0.6);
+    // ---- text contrast on the decoded preview (objective when measured below 3:1)
+    if (o.renderedPath) {
+      const texts = layers.filter((l) => l.kind === 'text' && l.text);
+      // Three frames inside the settled span; the median per layer resists moving backgrounds and fades.
+      const lo0 = Math.min(d * 0.6, Math.max(...texts.map(settle), d * 0.35));
+      const times = [lo0, (lo0 + d * 0.75) / 2, d * 0.75].map((x) => t0 + x);
+      const frames = texts.length ? (await Promise.all(times.map((t) => grayFrame(o.ffmpeg ?? 'ffmpeg', o.renderedPath!, t, FW, FH)))).filter((x): x is Uint8Array => !!x) : [];
+      for (const l of frames.length ? texts : []) {
+        const st = (e.spec.styles ?? []).find((x) => x.id === (l as { style?: string }).style);
+        const ms = frames.map((px) => textContrast(px, FW, FH, l as L & { text: string; align?: string }, (st?.size ?? 48) * (FW / OW))).filter((x) => !!x).sort((a, b) => a!.ratio - b!.ratio);
+        const c = ms[Math.floor(ms.length / 2)], tm = times[1]!;
+        if (c && c.ratio < 3) add({ code: 'low-contrast-text', class: 'objective', msg: `scene ${e.id}: "${l.text!.slice(0, 40)}" measures ${c.ratio}:1 against its ground in the rendered frames around ${r2(tm)} s (needs ≥ 3:1)`, evidence: [`median of ${ms.length} decoded frames ${FW}×${FH} (${ms.map((m) => m!.ratio).join(', ')}:1); ground/glyph luma ${c.lo}–${c.hi}`], at, detail: { scene: e.id, layer: l.id, ratio: c.ratio } });
+      }
+    }
+    // ---- screenshot legibility at its displayed size (advisory)
+    for (const l of layers.filter((x) => x.kind === 'image' && x.asset)) {
+      const src = o.assets?.get(l.asset!);
+      if (!src?.w || !src.h) continue;
+      const shown = l.fit === 'cover' ? l.w * OW : Math.min(l.w * OW, l.h * OH * (src.w / src.h));
+      const k = shown / src.w;
+      if (k < 0.45 && shown < 700) add({ code: 'unreadable-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} (${src.w} px wide) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)} %); interface text will be hard to read`, evidence: ['displayed width / source width'], at, detail: { scene: e.id, layer: l.id, scale: r2(k) } });
+      if (l.fit === 'cover' && Math.abs(l.w * OW / (l.h * OH) - src.w / src.h) > 0.15) add({ code: 'cropped-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} is cover-cropped; parts of the interface are cut`, evidence: [`box aspect ${r2((l.w * OW) / (l.h * OH))} vs source ${r2(src.w / src.h)}`], at });
+    }
+    // ---- obstruction of the presenter / subject (advisory). A full-bleed panel that re-shows the same footage in
+    // its own card (split composition) does not hide the presenter.
+    const p = placed.find((q) => t0 + d / 2 >= q.start && t0 + d / 2 < q.start + q.dur);
+    const an = p && analyses.get(p.clip.src), pr = an?.inferred.presenter;
+    if (p && an && pr && pr.confidence >= 0.4) {
+      const srcT = p.clip.in + (t0 + d / 2 - p.start) * p.clip.speed;
+      const [cx, cy] = cropCentre(p.clip, srcT);
+      const box = sourceToOutput(pr, { w: an.asset.w, h: an.asset.h }, { w: OW, h: OH }, cx, cy);
+      const reshown = layers.some((l) => l.kind === 'video' && l.asset === p.clip.src);
+      const cover = layers.filter((l) => l.kind !== 'text' && !(reshown && l.bleed)).filter((l) => !(reshown && l.kind === 'video'));
+      const f = Math.min(1, cover.reduce((s, l) => s + overlapFrac(l, box), 0));
+      if (f > 0.25) add({ code: 'composition-covers-subject', class: 'advisory', msg: `scene ${e.id} covers ${Math.round(f * 100)} % of the presenter`, evidence: [`presenter box ${r2(box.x)},${r2(box.y)} ${r2(box.w)}×${r2(box.h)} (analysis)`], at });
+    }
+    // ---- reading time (advisory): on-screen words vs time visible
+    const words = layers.filter((l) => l.kind === 'text').reduce((s, l) => s + (l.text ?? '').split(/\s+/).filter(Boolean).length, 0);
+    if (words >= 6 && words / Math.max(0.1, d - 0.8) > 3.5) add({ code: 'text-too-fast', class: 'advisory', msg: `scene ${e.id}: ${words} words on screen for ${r2(d)} s (> 3.5 words/s)`, evidence: ['comfortable reading ≈ 3 words/s'], at });
+    // ---- excess motion (advisory): many layers travelling far or spinning
+    const moving = layers.filter((l) => { const k = l.keys ?? []; const span = (f: 'x' | 'y' | 's' | 'r') => { const v = k.map((q) => q[f]).filter((x): x is number => x !== undefined); return v.length ? Math.max(...v) - Math.min(...v) : 0; }; return span('x') + span('y') > 0.25 || span('s') > 0.6 || span('r') > 30; });
+    if (moving.length >= 4) add({ code: 'excess-motion', class: 'advisory', msg: `scene ${e.id}: ${moving.length} layers travel far, scale or spin at once`, evidence: moving.slice(0, 6).map((l) => l.id), at });
+  }
+  // ---- density across the edit (advisory): compositions too close or too many in 10 s
+  const starts = [...when.map((x) => [x.t0, x.t0 + x.d] as const), ...tl.broll.flatMap((b) => { const t = resolveRef(placed, b.ref as never); return t === undefined ? [] : [[t, t + b.d] as const]; })].sort((a, b) => a[0] - b[0]);
+  for (let i = 0; i < starts.length; i++) {
+    const inTen = starts.filter(([x]) => x >= starts[i]![0] && x < starts[i]![0] + 10).length;
+    const next = starts[i + 1];
+    if (inTen > 2 || (next && next[0] - starts[i]![1] < 0.8 && next[0] > starts[i]![0])) { add({ code: 'composition-density', class: 'advisory', msg: inTen > 2 ? `${inTen} compositions within 10 s from ${r2(starts[i]![0])} s` : `compositions at ${r2(starts[i]![0])} s and ${r2(next![0])} s leave < 0.8 s of clean footage between them`, evidence: ['about one composition per 5–10 s reads as designed, not busy'], at: [r2(starts[i]![0]), r2((next ?? starts[i]!)[1])] }); break; }
+  }
+  // ---- styling coherence across compositions (advisory)
+  const fills = new Set(when.flatMap((x) => x.layers.filter((l) => l.kind === 'text' && (l as { bg?: string }).bg).map((l) => String((l as { bg?: string }).bg).slice(0, 7).toLowerCase())));
+  if (fills.size > 2) add({ code: 'design-incoherent', class: 'advisory', msg: `${fills.size} different accent fills across compositions; one accent reads as one design system`, evidence: [...fills] });
+  return out;
+}

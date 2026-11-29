@@ -1,0 +1,150 @@
+/**
+ * FRAME Phase 12 — from creative opportunities to visual treatments.
+ *
+ * For each Phase 11 opportunity, a small set of candidate treatments is built from the existing composition engine
+ * (presets → scene primitives: panels, media, text, charts, diagrams) or the existing b-roll path, scored, and one
+ * is chosen. Scores are measured, not taste: readability of the media at its displayed size, overlap with the
+ * presenter/subject and captions, and a density budget so compositions do not pile up. One design system (style
+ * profile, accent, motion beat) is shared by every treatment of a production, so the graphics read as one family.
+ *
+ * Nothing is invented: a supporting visual needs a found genuine asset; figures and steps come from the transcript.
+ */
+import type { FootageAnalysis } from '../../media/src/footage.ts';
+import type { LibraryEntry } from '../../media/src/library.ts';
+import { compilePreset, STYLE_PROFILES, type Box } from './presets.ts';
+import type { Opportunity } from './understanding.ts';
+import { detectList, splitSentences } from './rules.ts';
+import { mapToTimeline } from './plan.ts';
+
+export interface Design { profile: keyof typeof STYLE_PROFILES & string; accent?: string; reason: string; maxPerTenSeconds: number }
+export interface Treatment {
+  opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'none';
+  score: number; reasons: string[]; ops: Record<string, unknown>[]; alternatives: { kind: string; score: number; why: string }[];
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
+export const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+
+/**
+ * One design system per production, from evidence: what is discussed (interfaces → a technical palette), how bright
+ * the footage is (bright footage → light panels), and a user reference when present. Every profile's text/panel and
+ * accent/accent-text pairs are checked for contrast (WCAG AA 4.5:1).
+ */
+export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: { genre?: string; referenceAccent?: string } = {}): Design {
+  const luma = a.observed.shots.length ? a.observed.shots.reduce((s, q) => s + q.luma * (q.t1 - q.t0), 0) / Math.max(1e-6, a.observed.shots.reduce((s, q) => s + q.t1 - q.t0, 0)) : 100;
+  const product = opps.some((o) => o.kind === 'supporting-visual');
+  let profile: Design['profile'] = 'editorial', why = 'neutral editorial palette';
+  if (opts.genre === 'sports') { profile = 'sports'; why = 'sports content'; }
+  else if (product) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
+  else if (luma > 150) { profile = 'minimal'; why = `bright footage (mean luma ${Math.round(luma)}): light panels`; }
+  else if (opts.genre === 'cinematic') { profile = 'documentary'; why = 'cinematic footage: muted, low-saturation graphics'; }
+  const P = STYLE_PROFILES[profile]!.palette;
+  const accent = opts.referenceAccent && contrast(opts.referenceAccent, P.accentText.slice(0, 7)) >= 4.5 ? opts.referenceAccent : undefined;
+  if (contrast(P.text.slice(0, 7), P.panel.slice(0, 7)) < 4.5) profile = 'editorial';
+  return { profile, ...(accent && { accent }), reason: `${why}${accent ? '; accent from the reference' : ''}`, maxPerTenSeconds: 2 };
+}
+
+const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
+const boxOf = (l: { x: number; y: number; w: number; h: number }) => ({ x: l.x, y: l.y, w: l.w, h: l.h });
+
+/** Regions to keep clear: the presenter / primary subject (from analysis). */
+function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
+  const p = a.inferred.presenter;
+  const out: Box[] = [];
+  if (p && p.confidence >= 0.4) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+  // In a vertical crop of landscape footage the subject sits in the centre column.
+  if (!out.length && ratio === '9:16' && a.asset.w > a.asset.h) out.push({ x: 0.5, y: 0.6, w: 0.5, h: 0.45 });
+  return out;
+}
+
+const MARK = /^(first(ly)?|then|next|after(wards)?|finally|lastly|second(ly)?|third(ly)?)$/i;
+/** Ordered steps from sequence words ("first …, then …, and finally …"); labels are the spoken words, shortened. */
+export function steps(ws: { w: string; s: number }[]): { label: string; t: number }[] | undefined {
+  const out: { label: string; t: number }[] = [];
+  for (let i = 0; i < ws.length; i++) {
+    const c = ws[i]!.w.replace(/[^\w']/g, '');
+    if (!MARK.test(c) || (c.toLowerCase() === 'after' && !/^(that|this)$/i.test(ws[i + 1]?.w.replace(/\W/g, '') ?? ''))) continue;
+    let j = i + 1 + (c.toLowerCase() === 'after' ? 1 : 0);
+    const lab: string[] = [];
+    for (; j < ws.length && !MARK.test(ws[j]!.w.replace(/[^\w']/g, '')); j++) { lab.push(ws[j]!.w); if (/[,.;!?]$/.test(ws[j]!.w)) break; }
+    const words = lab.map((x) => x.replace(/[,.;!?]$/, '')).filter((x) => !/^(and|you|we|i|just)$/i.test(x));
+    if (words.length) out.push({ label: words.slice(0, 4).join(' ').replace(/^\w/, (m) => m.toUpperCase()), t: ws[i]!.s });
+  }
+  return out.length >= 3 ? out : undefined;
+}
+
+export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design: Design, ctx: { ratio: string; captionPos: 'lower' | 'upper' | 'middle'; library: LibraryEntry[]; words: { w: string; s: number; e: number }[]; source?: string; ranges?: [number, number][] }): Treatment[] {
+  const out: Treatment[] = [];
+  const avoid = subjectBoxes(a, ctx.ratio);
+  const used: [number, number][] = [];
+  // Density: at most `maxPerTenSeconds` compositions in any 10 s, with at least 1.5 s of clean footage between two.
+  const budgetOk = (at: [number, number]) => !used.some(([x, y]) => at[0] < y + 1.5 && at[1] + 1.5 > x) && used.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
+  // Presets validate asset ids; library references are compiled under a placeholder id and restored afterwards.
+  const relib = (ops: Record<string, unknown>[], id: string) => JSON.parse(JSON.stringify(ops).replaceAll(`"LIBREF_${id}"`, JSON.stringify(`library:${id}`))) as Record<string, unknown>[];
+  const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
+  const sentences = splitSentences(ctx.words.map((w, k) => ({ ...w, src: 'v1', i: k, k })) as never);
+  for (const o of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
+    // Fit inside the edit: a composition may not run past the end of the retained footage.
+    const tlAt = ctx.ranges ? mapToTimeline(ctx.ranges, o.at[0]) : undefined;
+    const room = ctx.ranges && tlAt !== undefined ? ctx.ranges.reduce((sum, [x, y]) => sum + y - x, 0) - tlAt - 0.1 : Infinity;
+    const dur = r2(Math.min(5, room, Math.max(2, o.at[1] - o.at[0] + 0.4)));
+    if (dur < 1.5 && o.kind !== 'preserve' && o.kind !== 'emphasis') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: [`only ${r2(Math.max(0, room))} s of the edit remain after this point`], ops: [], alternatives: [] }); continue; }
+    if (o.kind === 'preserve' || o.kind === 'emphasis') continue; // nothing is added (preserve) or it stays a creative revision
+    if (!budgetOk(o.at) && o.priority !== 'essential') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: ['density budget: another composition within 10 s'], ops: [], alternatives: [] }); continue; }
+    if (o.kind === 'supporting-visual' && o.need?.found) {
+      const e = ctx.library.find((x) => x.id === o.need!.found!.asset);
+      const aspect = e?.w && e?.h ? e.w / e.h : 16 / 9;
+      const cands: Treatment[] = [];
+      // Candidate A: floating card (keeps the presenter on screen).
+      try {
+        const r = preset({ kind: 'media_card', asset: `LIBREF_${o.need.found.asset}`, aspect, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
+        const media = r.spec.layers.find((l) => l.id === 'media')!;
+        const W = ctx.ratio === '9:16' ? 1080 : ctx.ratio === '1:1' ? 1080 : 1920;
+        const shownPx = media.w * W, sourcePx = e?.w ?? 1280;
+        const readable = Math.min(1, shownPx / Math.min(sourcePx, 1000));
+        const blocked = avoid.reduce((s, b) => s + overlap(boxOf(r.spec.layers.find((l) => l.id === 'panel')!), b) / Math.max(1e-6, b.w * b.h), 0);
+        const score = r2(0.6 * readable + 0.4 * (1 - Math.min(1, blocked * 2)));
+        cands.push({ opportunity: o.id, at: o.at, kind: 'media-card', score, reasons: [`screenshot shown ${Math.round(shownPx)} px wide (${Math.round(readable * 100)} % of its legible size)`, `covers ${Math.round(blocked * 100)} % of the subject region`, ...r.corrections.map((c) => c.msg).slice(0, 1)], ops: relib(r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), o.need.found.asset), alternatives: [] });
+      } catch (err) { cands.push({ opportunity: o.id, at: o.at, kind: 'media-card', score: 0, reasons: [`card does not fit: ${(err as Error).message}`], ops: [], alternatives: [] }); }
+      // Candidate C: split composition — the screenshot large, the presenter's own footage (unaltered, its background
+      // untouched) in a card beside or below it. Only when the presenter is on screen and the span is one continuous
+      // retained range, so the presenter's picture stays in sync with their voice.
+      const cont = ctx.ranges?.some(([x, y]) => x <= o.at[0] + 1e-3 && y >= o.at[0] + dur - 1e-3);
+      if (ctx.source && a.inferred.presenter && a.inferred.presenter.confidence >= 0.4) {
+        if (!cont) cands.push({ opportunity: o.id, at: o.at, kind: 'media-split', score: 0, reasons: ['split skipped: the span crosses a cut, so the presenter card would drift out of sync'], ops: [], alternatives: [] });
+        else try {
+          const r = preset({ kind: 'media_split', asset: `LIBREF_${o.need.found.asset}`, aspect, asset2: ctx.source, in2: o.at[0], aspect2: ctx.ratio === '9:16' ? 1 : a.asset.w / a.asset.h > 1.2 ? 4 / 3 : 3 / 4, title: o.need.describe.match(/of ([^,]+?)( showing|$)/)?.[1]?.slice(0, 40), at: o.at[0], duration: dur });
+          const m = r.spec.layers.find((l) => l.id === 'primary')!;
+          const W = ctx.ratio === '16:9' ? 1920 : 1080, shownPx = m.w * W, readable = Math.min(1, shownPx / Math.min(e?.w ?? 1280, 1000));
+          cands.push({ opportunity: o.id, at: o.at, kind: 'media-split', score: r2(0.6 * readable + 0.4 * 0.8), reasons: [`screenshot shown ${Math.round(shownPx)} px wide (${Math.round(readable * 100)} % of its legible size)`, 'presenter stays visible, unaltered, in their own card'], ops: relib(r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), o.need.found.asset), alternatives: [] });
+        } catch (err) { cands.push({ opportunity: o.id, at: o.at, kind: 'media-split', score: 0, reasons: [`split does not fit: ${(err as Error).message}`], ops: [], alternatives: [] }); }
+      }
+      // Candidate B: full-frame contained cutaway (always readable; hides the presenter).
+      cands.push({ opportunity: o.id, at: o.at, kind: 'full-frame', score: r2(0.6 + 0.4 * (avoid.length ? 0.35 : 1)), reasons: ['full frame, contained over a blurred fill: maximal legibility', ...(avoid.length ? ['hides the presenter for the cutaway'] : [])], ops: [{ op: 'broll', src: `library:${o.need.found.asset}`, at: `tl:${o.at[0]}`, d: dur, fit: 'blur' }], alternatives: [] });
+      cands.sort((x, y) => y.score - x.score);
+      const best = { ...cands[0]!, alternatives: cands.slice(1).map((c) => ({ kind: c.kind, score: c.score, why: c.reasons[0]! })) };
+      out.push(best); used.push([o.at[0], o.at[0] + dur]); continue;
+    }
+    if (o.kind === 'motion-graphic') {
+      const sent = sentences.find((s) => s.s <= o.at[0] + 0.3 && s.e >= o.at[0]) ?? sentences.find((s) => s.s >= o.at[0] && s.s < o.at[1]);
+      const text = sent?.words.map((w) => w.w).join(' ') ?? '';
+      const nums = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*(%|percent|minutes?|hours?|seconds?|days?|x|times)?\s*([a-z]+)?/gi)].map((m) => ({ v: Number(m[1]!.replace(',', '.')), unit: (m[2] ?? '').replace(/percent/i, '%'), label: (m[3] ?? '').toLowerCase() }));
+      const list = (sent && steps(sent.words)) ?? (sent ? detectList(sent as never) : undefined);
+      if (nums.length >= 2 && nums[0]!.unit === nums[1]!.unit) {
+        // A comparison of two spoken figures with the same unit: a bar chart makes the difference visible.
+        const labels = /\bfrom\b.*\bto\b/i.test(text) ? ['before', 'after'] : nums.slice(0, 2).map((n, i) => n.label || `value ${i + 1}`);
+        const r = preset({ kind: 'dynamic_chart', at: o.at[0], duration: dur, title: text.replace(/[.!?]$/, '').slice(0, 60), chart: { chartType: 'bar', data: nums.slice(0, 2).map((n, i) => ({ label: labels[i]!.slice(0, 20), value: n.v })), unit: nums[0]!.unit === '%' ? '%' : '', ...(labels[1] === 'after' && { highlight: 'after' }) } });
+        out.push({ opportunity: o.id, at: o.at, kind: 'comparison-chart', score: 0.7, reasons: [...(labels[1] === 'after' ? ['a change over time: the result carries the accent'] : []), `two spoken figures with one unit (${nums.slice(0, 2).map((n) => `${n.v} ${n.unit}`.trim()).join(' vs ')})`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'stat', score: 0.5, why: 'single number card loses the comparison' }] });
+        used.push(o.at); continue;
+      }
+      if (list && list.length >= 3) {
+        const r = preset({ kind: 'animated_diagram', at: o.at[0], duration: Math.min(room, Math.max(dur, Math.min(6, o.at[1] - o.at[0] + 0.8))), nodes: list.slice(0, 6).map((l) => l.label.slice(0, 40)), edges: list.slice(0, 6).slice(1).map((_, i) => [i, i + 1]), layout: ctx.ratio === '9:16' ? 'column' : 'row' });
+        out.push({ opportunity: o.id, at: o.at, kind: 'steps-diagram', score: 0.68, reasons: [`${list.length} enumerated steps: a connected sequence shows order and progress`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'icons', score: 0.5, why: 'icon row shows items but not their order' }] });
+        used.push(o.at); continue;
+      }
+      // A single figure keeps the existing stat graphic from the plan; nothing extra here.
+    }
+  }
+  return out;
+}
