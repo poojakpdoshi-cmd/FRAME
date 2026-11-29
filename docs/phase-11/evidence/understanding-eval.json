@@ -1,0 +1,435 @@
+[
+ {
+  "clip": "Gaming_360P-0b98_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 19.967,
+  "speech": false,
+  "analysisMs": 14614,
+  "understandMs": 4,
+  "purposes": {
+   "ambient": 5
+  },
+  "opportunities": {
+   "preserve:essential": 5
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "screen"
+  ],
+  "ocrSamples": 12,
+  "examples": [
+   "preserve/essential 0–3.5: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 3.5–6.7: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 6.7–15.7: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "HowTo_360P-041c_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 13710,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 1
+  },
+  "opportunities": {},
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "talking-head"
+  ],
+  "ocrSamples": 8,
+  "examples": []
+ },
+ {
+  "clip": "HowTo_360P-0562_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 14843,
+  "understandMs": 1,
+  "purposes": {
+   "ambient": 3
+  },
+  "opportunities": {
+   "preserve:essential": 3
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "talking-head",
+   "close-up"
+  ],
+  "ocrSamples": 19,
+  "examples": [
+   "preserve/essential 0–2.7: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 2.7–11.9: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 11.9–20: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "Lecture_360P-03bc_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 14419,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 2
+  },
+  "opportunities": {
+   "preserve:essential": 2
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "screen"
+  ],
+  "ocrSamples": 12,
+  "examples": [
+   "preserve/essential 0–14.1: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 14.1–20: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "Lecture_360P-051a_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 19.967,
+  "speech": false,
+  "analysisMs": 13200,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 1
+  },
+  "opportunities": {
+   "preserve:essential": 1
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "screen"
+  ],
+  "ocrSamples": 19,
+  "examples": [
+   "preserve/essential 0–19.97: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "NewsClip_360P-0376_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 15449,
+  "understandMs": 1,
+  "purposes": {
+   "ambient": 2
+  },
+  "opportunities": {
+   "preserve:essential": 2
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "screen"
+  ],
+  "ocrSamples": 17,
+  "examples": [
+   "preserve/essential 0–5.2: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 5.2–20: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "NewsClip_360P-0ff8_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 13848,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 3
+  },
+  "opportunities": {
+   "preserve:recommended": 1
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "talking-head"
+  ],
+  "ocrSamples": 5,
+  "examples": [
+   "preserve/recommended 0–3.7: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "Sports_360P-02c3_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 14940,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 2
+  },
+  "opportunities": {
+   "preserve:recommended": 2
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "sports"
+  ],
+  "ocrSamples": 7,
+  "examples": [
+   "preserve/recommended 0–9.9: a speech-free visual moment carries itself: keep it uninterrupted",
+   "preserve/recommended 9.9–20: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "Sports_360P-0c66_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 19081,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 1
+  },
+  "opportunities": {
+   "preserve:recommended": 1
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "sports"
+  ],
+  "ocrSamples": 4,
+  "examples": [
+   "preserve/recommended 0–20: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "Sports_360P-11b7_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 14852,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 4
+  },
+  "opportunities": {
+   "preserve:recommended": 4
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "other",
+   "sports"
+  ],
+  "ocrSamples": 6,
+  "examples": [
+   "preserve/recommended 1.4–9.6: a speech-free visual moment carries itself: keep it uninterrupted",
+   "preserve/recommended 9.6–15.3: a speech-free visual moment carries itself: keep it uninterrupted",
+   "preserve/recommended 15.3–18.4: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "Sports_360P-1803_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 20,
+  "speech": false,
+  "analysisMs": 14561,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 2
+  },
+  "opportunities": {
+   "preserve:essential": 1,
+   "preserve:recommended": 1
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "screen",
+   "sports"
+  ],
+  "ocrSamples": 11,
+  "examples": [
+   "preserve/essential 0–5.7: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/recommended 5.7–20: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "TelevisionClip_360P-0951_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 17.933,
+  "speech": false,
+  "analysisMs": 12370,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 3
+  },
+  "opportunities": {},
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "group",
+   "talking-head"
+  ],
+  "ocrSamples": 0,
+  "examples": []
+ },
+ {
+  "clip": "VerticalVideo_360P-0d29_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 18.1,
+  "speech": false,
+  "analysisMs": 12258,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 1
+  },
+  "opportunities": {
+   "preserve:recommended": 1
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "other",
+   "performance"
+  ],
+  "ocrSamples": 1,
+  "examples": [
+   "preserve/recommended 0–17.4: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "Vlog_360P-1e5b_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 19.967,
+  "speech": false,
+  "analysisMs": 13910,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 1
+  },
+  "opportunities": {
+   "preserve:recommended": 1
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "group"
+  ],
+  "ocrSamples": 6,
+  "examples": [
+   "preserve/recommended 0–19.97: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ },
+ {
+  "clip": "Vlog_360P-22a0_crf_10_ss_00_t_20.0.mp4",
+  "seconds": 19.967,
+  "speech": false,
+  "analysisMs": 13328,
+  "understandMs": 0,
+  "purposes": {
+   "ambient": 2
+  },
+  "opportunities": {
+   "preserve:essential": 2
+  },
+  "captions": {
+   "needed": false,
+   "reason": "no speech in the footage"
+  },
+  "scenes": [
+   "screen"
+  ],
+  "ocrSamples": 2,
+  "examples": [
+   "preserve/essential 0–14.6: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 14.6–19.97: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "tos-15-75.mp4",
+  "seconds": 60,
+  "speech": true,
+  "analysisMs": 47420,
+  "understandMs": 4,
+  "purposes": {
+   "ambient": 8,
+   "cta": 1,
+   "explain": 1,
+   "statement": 6
+  },
+  "opportunities": {
+   "preserve:recommended": 2,
+   "preserve:essential": 3
+  },
+  "captions": {
+   "needed": true,
+   "reason": "speech present; viewers often watch without sound"
+  },
+  "scenes": [
+   "other",
+   "group",
+   "screen",
+   "performance"
+  ],
+  "ocrSamples": 23,
+  "examples": [
+   "preserve/recommended 0–3.4: a speech-free visual moment carries itself: keep it uninterrupted",
+   "preserve/essential 3.4–8: the footage already shows the information: do not cover it with graphics or zooms",
+   "preserve/essential 30.6–34.8: the footage already shows the information: do not cover it with graphics or zooms"
+  ]
+ },
+ {
+  "clip": "tos-185-250.mp4",
+  "seconds": 65,
+  "speech": true,
+  "analysisMs": 59291,
+  "understandMs": 1,
+  "purposes": {
+   "ambient": 7,
+   "statement": 11,
+   "explain": 1
+  },
+  "opportunities": {
+   "preserve:recommended": 6
+  },
+  "captions": {
+   "needed": true,
+   "reason": "speech present; viewers often watch without sound"
+  },
+  "scenes": [
+   "scenery",
+   "other",
+   "performance",
+   "screen"
+  ],
+  "ocrSamples": 13,
+  "examples": [
+   "preserve/recommended 0–4.5: a speech-free visual moment carries itself: keep it uninterrupted",
+   "preserve/recommended 10–12: a speech-free visual moment carries itself: keep it uninterrupted",
+   "preserve/recommended 28.9–30.5: a speech-free visual moment carries itself: keep it uninterrupted"
+  ]
+ }
+]

@@ -22,6 +22,8 @@ export type Dep = 'footage' | 'transcript' | 'library' | 'format';
 
 export interface PlanItem {
   id: string; kind: PlanKind;
+  /** Phase 11: communication priority from the opportunity analysis (essential items survive genre policy). */
+  priority?: 'essential' | 'recommended' | 'optional';
   /** Source-time span the item concerns. */
   at?: [number, number];
   /** Op templates; `tl:<sourceSeconds>` strings and `library:<id>` sources are resolved at compile. */
@@ -37,7 +39,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
+export interface PlanInputs { /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -170,7 +172,17 @@ export function buildPlan(i: PlanInputs): EditPlan {
 
   // Assets from the library for what is said; requests where nothing fits.
   let requests: AssetRequest[] = [];
-  if (i.words.length && talky) {
+  if (i.opportunities) {
+    // Phase 11: only where the audience needs to see something, and only genuine assets for product interfaces.
+    for (const o of i.opportunities.filter((x) => x.kind === 'supporting-visual' && x.need?.found && mapToTimeline(ret.ranges, x.at[0]) !== undefined)) {
+      const f = o.need!.found!;
+      add({ kind: 'asset', at: o.at, priority: o.priority, ops: [{ op: 'broll', src: `library:${f.asset}`, at: `tl:${o.at[0]}`, d: r2(Math.min(4, Math.max(1.5, o.at[1] - o.at[0]))), fit: 'blur' }], reason: `${o.priority}: ${o.purpose}`, evidence: [...o.evidence, `genuine asset ${f.asset} (${f.kind}) matched: ${f.matched.join(', ')}`], confidence: r2(Math.min(0.9, o.confidence)), deps: ['library', 'transcript', 'footage'] });
+    }
+    requests = i.opportunities.filter((x) => x.need && !x.need.found && x.priority !== 'optional').map((x) => ({ at: x.at, text: x.purpose, kind: 'screen-recording' as const, seconds: r2(x.at[1] - x.at[0]), need: x.need!.describe, reason: x.evidence.join('; ').slice(0, 200), mustBeGenuine: x.need!.genuine, ...(i.ratio && { aspect: i.ratio }) }));
+    // Preserve: no decorative punch-ins or graphics where the footage should stay uncovered.
+    const keep = i.opportunities.filter((x) => x.kind === 'preserve');
+    for (let k = items.length - 1; k >= 0; k--) { const it = items[k]!; if ((it.kind === 'moment' || it.kind === 'jump-cut' || it.kind === 'graphic') && it.at && keep.some((x) => it.at![0] < x.at[1] && it.at![1] > x.at[0])) items.splice(k, 1); }
+  } else if (i.words.length && talky) {
     const segs: { t0: number; t1: number; text: string }[] = [];
     for (const w of i.words) { const l = segs.at(-1); if (l && w.s - l.t1 < 0.6 && l.t1 - l.t0 < 8 && !/[.!?]$/.test(l.text)) { l.t1 = w.e; l.text += ` ${w.w}`; } else segs.push({ t0: w.s, t1: w.e, text: w.w }); }
     const rec = recommend(i.library, segs.filter((s) => mapToTimeline(ret.ranges, s.t0) !== undefined), { aspect: i.ratio });

@@ -35,6 +35,8 @@ export interface EditorialOptions {
   sources?: Record<string, { w: string; s: number; e: number }[] | undefined>;
   renderedPath?: string;
   ffmpeg?: string;
+  /** Phase 11: creative opportunities (source time) to check the edit against. */
+  opportunities?: { id: string; at: [number, number]; kind: string; priority: string; purpose: string; need?: { describe: string; found?: { asset: string } } }[];
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -187,6 +189,15 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   if (fonts.size > 2) add({ code: 'typography-inconsistent', class: 'advisory', msg: `${fonts.size} type families on screen (${[...fonts].join(', ')}); two read as a system`, evidence: [...fonts].map(String) });
   const accents = new Set([tl.captions.style !== 'none' ? tl.captions.accent : undefined, ...tl.gfx.map((g) => g.props?.accent as string | undefined)].filter(Boolean).map((x) => String(x).toLowerCase()));
   if (accents.size > 3) add({ code: 'typography-inconsistent', class: 'advisory', msg: `${accents.size} accent colours`, evidence: [...accents] });
+
+  // ---- Phase 11: essential visual needs left unmet (advisory: the asset may simply not exist yet)
+  for (const op of (o.opportunities ?? []).filter((x) => x.kind === 'supporting-visual' && x.priority === 'essential')) {
+    const win = placed.flatMap((p) => { const a0 = Math.max(op.at[0], p.clip.in), a1 = Math.min(op.at[1], p.clip.out); return a1 > a0 ? [[p.start + (a0 - p.clip.in) / p.clip.speed, p.start + (a1 - p.clip.in) / p.clip.speed] as const] : []; });
+    const span = win.reduce((sum, [x, y]) => sum + y - x, 0);
+    if (span < 0.5) continue; // segment not in the edit
+    const covered = win.reduce((sum, [x, y]) => sum + tl.broll.reduce((c, b) => { const t = at(b.ref); return t === undefined ? c : c + Math.max(0, Math.min(y, t + b.d) - Math.max(x, t)); }, 0), 0);
+    if (covered / span < 0.4) add({ code: 'missing-supporting-visual', class: 'advisory', msg: `${r2(win[0]![0])}–${r2(win.at(-1)![1])} s: ${op.purpose}, but nothing shows it (${op.need?.found ? 'the matched asset was not placed' : `needs ${op.need?.describe ?? 'a supporting visual'}`})`, evidence: [`opportunity ${op.id} (essential)`, `covered ${Math.round((covered / span) * 100)} %`], at: [r2(win[0]![0]), r2(win.at(-1)![1])] });
+  }
 
   // ---- explicit requirements (objective)
   const req = (ok: boolean, what: string, fixOps?: Record<string, unknown>[]) => { if (!ok) add({ code: 'unfulfilled-requirement', class: 'objective', msg: what, evidence: ['production constraints'], ...(fixOps && { fixOps }) }); };
