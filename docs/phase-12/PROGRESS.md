@@ -74,4 +74,4 @@ See [WORKLOAD.md](WORKLOAD.md).
 - PR #27 is outside the stack.
 
 ## Validation
-`tsc` clean · unit PASS_UNIT · e2e PASS_E2E (new: `tests/phase12-design.test.ts`, `packages/story/test/treatments.test.ts`) · CI: see PR.
+`tsc` clean · unit 306/306 · e2e 92/92 (new: `tests/phase12-design.test.ts`, `packages/story/test/treatments.test.ts`) · CI: see PR.
