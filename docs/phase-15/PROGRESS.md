@@ -82,7 +82,7 @@ The remaining cost of a revision is inspection and verified correction of the **
 - No proxy previews beyond the existing preview quality. Inspection is whole-output.
 
 ## Validation
-`tsc` clean · unit RESULT_UNIT · e2e RESULT_E2E. New tests:
+`tsc` clean · unit 327/327 · e2e 95/95, both run with `FRAME_REQUIRE_BROWSER=1`. New tests:
 - `packages/media/test/sync.test.ts`;
 - `packages/story/test/longform.test.ts`;
 - `packages/media/test/capture-security.test.ts` (rebinding);
