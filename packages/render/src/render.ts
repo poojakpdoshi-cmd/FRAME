@@ -60,6 +60,8 @@ export interface RenderOptions {
   /** Export only the graphics/captions layer with alpha (ProRes 4444 .mov or VP9 .webm). */
   alpha?: boolean;
   parallel?: number;
+  /** Phase 9: memory budget (MB) for concurrently encoding units; default FRAME_RENDER_MEMORY_MB or 1024. */
+  memoryBudgetMB?: number;
   encoder?: 'auto' | 'libx264' | 'h264_nvenc' | 'h264_qsv' | 'h264_videotoolbox';
 }
 
@@ -70,6 +72,8 @@ export interface RenderHooks {
 
 export interface RenderResult {
   out: string;
+  /** Phase 9: units encoded concurrently and the memory estimate behind that choice. */
+  parallel?: { units: number; estUnitMB: number; budgetMB: number };
   dur: number;
   w: number;
   h: number;
@@ -84,6 +88,20 @@ export interface RenderResult {
   ms: number;
   span?: [number, number];
   verified: { dur: number; w: number; h: number; audio: boolean };
+}
+
+/**
+ * Estimated peak memory of one unit encode (MB), calibrated on libx264 at 540×960 and 1080×1920
+ * (docs/phase-9/RESOURCES.md): ≈ 99 MB plus a per-megapixel cost that grows with the preset's lookahead and
+ * reference frames; +20 % margin for graphics/caption overlays. Hardware encoders: base cost only.
+ */
+const MB_PER_MP: Record<string, number> = { ultrafast: 33, superfast: 60, veryfast: 124, faster: 160, fast: 190, medium: 210, slow: 257, slower: 300, veryslow: 340 };
+export function unitParallelism(o: { w: number; h: number; preset: string; vcodec: string; cpus: number; budgetMB?: number }): { parallel: number; estUnitMB: number; budgetMB: number } {
+  const budgetMB = o.budgetMB ?? (Number(process.env.FRAME_RENDER_MEMORY_MB ?? process.env.TMEP_RENDER_MEMORY_MB) || 1024);
+  const mp = (o.w * o.h) / 1e6;
+  const estUnitMB = Math.round((99 + (o.vcodec === 'libx264' ? (MB_PER_MP[o.preset] ?? 257) : 40) * mp) * 1.2);
+  const cpuPar = o.cpus >= 8 ? 3 : o.cpus >= 4 ? 2 : 1;
+  return { parallel: Math.max(1, Math.min(cpuPar, Math.floor(budgetMB / estUnitMB))), estUnitMB, budgetMB };
 }
 
 const ENC: Record<Quality, { preset: string; crf: number }> = {
@@ -428,7 +446,10 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const totalWork = todo.reduce((a, i) => a + units[i]!.frames, 0) + 1;
   const done = new Map<number, number>();
   const report = () => progress(Math.min(0.95, ([...done.values()].reduce((a, b) => a + b, 0) / totalWork) * 0.92), 'video');
-  const par = opts.parallel ?? (os.cpus().length >= 8 ? 3 : os.cpus().length >= 4 ? 2 : 1);
+  // Phase 9: unit parallelism is bounded by memory, not only CPU. libx264 already threads across all cores, so
+  // two concurrent 1080×1920 'slow' encodes doubled peak memory (1.26 GB vs 0.63 GB) for ~4 % less time.
+  const plan = unitParallelism({ w: W, h: H, preset: enc.preset, vcodec: enc.vcodec, cpus: os.cpus().length, budgetMB: opts.memoryBudgetMB });
+  const par = opts.parallel ?? plan.parallel;
 
   // One controller for every ffmpeg child of this render: the first failure (or a caller
   // cancel) aborts the siblings. Temporary files are tracked and removed in `finally`.
@@ -572,6 +593,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     fps,
     units: units.length,
     unitsCached: cachedUnits,
+    parallel: { units: par, estUnitMB: plan.estUnitMB, budgetMB: plan.budgetMB },
     audioCached,
     ...(audioStats ? { audioStems: audioStats.stems, audioStemsCached: audioStats.stemsCached } : {}),
     cacheHit: false,

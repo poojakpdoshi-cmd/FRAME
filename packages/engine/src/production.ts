@@ -16,10 +16,12 @@ import { promises as fsp } from 'node:fs';
 import { TmepError, hashOf, readJsonOr, writeJson } from '../../core/src/index.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
+import { route, routeSummary, type Route } from './router.ts';
 import { editingBrief } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
 import { direct, GENRES, type Constraints, type Genre, type Strategy } from '../../story/src/director.ts';
 import { colourStats, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
+import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { scoreSentence, sentences, keywords } from '../../speech/src/analyze.ts';
 
 export const PRODUCTION_SCHEMA = 'frame.production/1';
@@ -31,7 +33,7 @@ const MAX_CREATIVE = 3;
 
 export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; drop?: string[] }
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report';
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve';
   id?: string;
   /** Source asset (imported video with speech or footage). */
   asset?: string;
@@ -44,6 +46,14 @@ export interface ProductionInput {
   /** Run through this stage (default: inspect + correct; `final` renders the full-quality output). */
   until?: Stage;
   semantic?: boolean;
+  /** Phase 9: resource budget — peak memory (MB) allowed for concurrent render units. */
+  memoryMB?: number;
+  /** Phase 9: return one section of a production (status/report): ask | decisions | quality | routes | timeline | stage:<name>. */
+  section?: string;
+  /** Phase 9: reuse an approved profile (style, constraints, structure when the transcript is unchanged). */
+  profile?: string;
+  /** Phase 9 action 'approve': profile name to save this production's decisions under. */
+  name?: string;
 }
 interface StageState { status: 'pending' | 'running' | 'done' | 'skipped' | 'failed' | 'cancelled'; hash?: string; rev?: number; ms?: number; error?: string; out?: Record<string, unknown> }
 export interface Production {
@@ -53,6 +63,10 @@ export interface Production {
   strategy?: Strategy; style?: StyleProfile; plan?: EditPlan;
   history: { at: string; event: string }[];
   report?: Record<string, unknown>;
+  /** Phase 9: how each decision was made (cache → deterministic → local → external). */
+  routes?: Route[];
+  /** Phase 9: an approved profile this production reused. */
+  profile?: { name: string; reused: string[]; stale: string[] };
 }
 
 /** Productions running in this process (the file lock covers other processes). */
@@ -156,12 +170,14 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     const id = inp.id ?? `p${Date.now().toString(36)}`;
     if (!/^[a-z0-9-]{1,40}$/i.test(id)) throw new TmepError('E_INPUT', 'production id: letters, digits, dashes (≤ 40)');
     pr = { schema: PRODUCTION_SCHEMA, id, created: now(), updated: now(), asset: inp.asset, genre: inp.genre, ...(inp.goal && { goal: inp.goal }), constraints: inp.constraints ?? {}, ...(inp.reference && { reference: inp.reference }), overrides: inp.overrides ?? {}, stages: Object.fromEntries(STAGES.map((s) => [s, { status: 'pending' }])) as Production['stages'], history: [{ at: now(), event: 'start' }] };
+    if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
     const prev = await readJsonOr<Production | undefined>(file(p.root, inp.id), undefined);
     if (!prev) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
     pr = prev;
-    if (action === 'status' || action === 'report') return view(pr, ctx.detail);
+    if (action === 'status' || action === 'report') return view(pr, ctx.detail, inp.section);
+    if (action === 'approve') return approve(p.root, pr, inp.name);
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
     if (action === 'revise') {
@@ -173,7 +189,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   }
   let analysis: Awaited<ReturnType<typeof api.footageAnalysis>>['analysis'] | undefined;
   let words: { w: string; s: number; e: number }[] = [];
-  let approx = false, unverified: string | undefined;
+  let approx = false, unverified: string | undefined, analysisCached = false;
+  const budget = inp.memoryMB ? { memoryBudgetMB: inp.memoryMB } : {};
   // One runner per production: a lock file with the owner pid; a dead owner's lock is reclaimed.
   const lock = file(p.root, pr.id).replace(/\.json$/, '.lock');
   if (RUNNING.has(lock)) throw new TmepError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
@@ -210,7 +227,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     const cur = pr.stages[st];
     const needData = ['intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'correct'].includes(st);
     if (needData && !analysis && k >= 1) {
-      analysis = (await api.footageAnalysis(p, { asset: pr.asset, faces: true, semantic: inp.semantic })).analysis;
+      const fa = await api.footageAnalysis(p, { asset: pr.asset, faces: true, semantic: inp.semantic });
+      analysis = fa.analysis; analysisCached = fa.cached;
       const tr = (await api.transcriptsFor(p, [pr.asset]))[pr.asset] ?? [];
       words = tr;
       const q = (await p.asset(pr.asset)).tr ? await transcriptQuality(p, pr.asset) : { approx: false };
@@ -238,9 +256,10 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     if (st !== 'brief' && st !== 'strategy') upstream = h;
     await save();
   }
+  if (analysis) pr.routes = routesFor(pr, analysis, words.length, { approx, unverified, analysisCached });
   pr.report = report(pr);
   await save();
-  return { ...view(pr, ctx.detail), recomputed };
+  return { ...view(pr, ctx.detail, inp.section), recomputed };
   }
 
   async function runStage(st: Stage): Promise<Record<string, unknown>> {
@@ -303,7 +322,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       }
       case 'preview': {
         const out = path.join(p.root, 'renders', `${pr.id}-preview.mp4`);
-        const r = await api.render(ctx, { out, preview: true, wait: 600 }) as { state: string; out?: string; s?: number };
+        const r = await api.render(ctx, { out, preview: true, wait: 600, ...budget }) as { state: string; out?: string; s?: number };
         if (r.state !== 'done') throw new TmepError('E_INTERNAL', `preview render ${r.state}`);
         return { file: path.relative(p.root, out), seconds: r.s };
       }
@@ -311,7 +330,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       case 'correct': return correct();
       case 'final': {
         const out = path.join(p.root, 'renders', `${pr.id}.mp4`);
-        const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600 }) as { state: string; s?: number };
+        const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600, ...budget }) as { state: string; s?: number };
         if (r.state !== 'done') throw new TmepError('E_INTERNAL', `final render ${r.state}`);
         return { file: path.relative(p.root, out), seconds: r.s };
       }
@@ -353,7 +372,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         let preview: string | undefined;
         if (f.at) {
           const out = path.join(p.root, 'renders', `${pr.id}-fix-${r.rev}.mp4`), tp = Date.now();
-          const rr = await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600 }).catch((e: Error) => ({ state: `failed: ${e.message}` })) as { state: string };
+          const rr = await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600, ...budget }).catch((e: Error) => ({ state: `failed: ${e.message}` })) as { state: string };
           previewMs += Date.now() - tp;
           if (rr.state !== 'done') { await api.edit(ctx, { checkout: base }); attempts.push({ finding: sig(f), ops, verdict: 'rejected', reason: `preview of the affected range ${rr.state}` }); continue; }
           preview = path.relative(p.root, out);
@@ -376,7 +395,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       const conflict = conflicts(f.fixOps!, pr.constraints) ?? (f.fixOps!.some((o) => o.op === 'punch' || o.op === 'zoom') && !pr.strategy?.zooms.allowed ? `zooms are off in the ${pr.genre} strategy` : undefined);
       if (conflict) { creative.push({ finding: sig(f), verdict: 'refused', reason: conflict }); continue; }
       const r = await api.edit(ctx, { ops: f.fixOps!, note: `production ${pr.id}: creative revision ${f.code}` }) as { rev: number };
-      if (f.at) { const out = path.join(p.root, 'renders', `${pr.id}-alt-${r.rev}.mp4`); await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600 }).catch(() => undefined); }
+      if (f.at) { const out = path.join(p.root, 'renders', `${pr.id}-alt-${r.rev}.mp4`); await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600, ...budget }).catch(() => undefined); }
       const next = prioritize(await qa(null));
       const was = new Set(findings.map(sig)), introduced = next.filter((x) => !was.has(sig(x)) && x.severity !== 'info').map(sig);
       const ok = !next.some((x) => sig(x) === sig(f)) && !introduced.length;
@@ -472,10 +491,77 @@ export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input';
   return open.map((q) => ({ kind: /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour/i.test(q) ? 'creative' as const : 'input' as const, q: q.length > 160 ? `${q.slice(0, 157)}…` : q }));
 }
 
-function view(pr: Production, detail?: string): Record<string, unknown> {
+function view(pr: Production, detail?: string, sec?: string): Record<string, unknown> {
+  if (sec) return { ok: 1, id: pr.id, ...section(pr, sec) };
   const rep = pr.report ?? report(pr);
-  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
+  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ...(pr.routes && { routes: routeSummary(pr.routes) }), ...(pr.profile && { profile: pr.profile }), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
   return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
+}
+
+
+// ---------------------------------------------------------------- Phase 9: routes, sections, profiles
+
+const PROFILE_VERSION = 'p9.1';
+const profileFile = (root: string, name: string) => path.join(root, '.tmep', 'profiles', `${name}.json`);
+async function wordsHash(p: Awaited<ReturnType<typeof api.openProject>>, asset: string): Promise<string> {
+  return hashOf(JSON.stringify((await api.transcriptsFor(p, [asset]))[asset] ?? []));
+}
+
+/** Save the user-approved decisions of a production as a reusable profile (style, constraints, structure). */
+async function approve(root: string, pr: Production, name?: string): Promise<Record<string, unknown>> {
+  if (!name || !/^[a-z0-9-]{1,40}$/i.test(name)) throw new TmepError('E_INPUT', 'approve needs name (letters, digits, dashes)');
+  if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} has no strategy yet; run it first`);
+  const p = await api.openProject(root, false);
+  const prof = { schema: 'frame.profile/1', version: PROFILE_VERSION, name, created: now(), from: pr.id, genre: pr.genre, constraints: pr.constraints, ...(pr.style && { style: pr.style }),
+    ...(pr.strategy.story && { story: { structure: pr.strategy.story.structure, hook: pr.strategy.story.hook?.text, asset: pr.asset, wordsHash: await wordsHash(p, pr.asset) } }) };
+  await writeJson(profileFile(root, name), prof, false);
+  return { ok: 1, profile: name, saved: Object.keys(prof).filter((k) => ['constraints', 'style', 'story'].includes(k)) };
+}
+
+/** Reuse a profile: constraints and style always; the structure only when the transcript is unchanged. */
+async function applyProfile(root: string, pr: Production, name: string, hash: string): Promise<void> {
+  const prof = await readJsonOr<{ version: string; constraints?: Constraints; style?: StyleProfile; story?: { structure: string; asset: string; wordsHash: string } } | undefined>(profileFile(root, name), undefined);
+  if (!prof) throw new TmepError('E_NOT_FOUND', `profile ${name} not found`);
+  const reused: string[] = [], stale: string[] = [];
+  if (prof.version !== PROFILE_VERSION) { stale.push(`profile version ${prof.version} ≠ ${PROFILE_VERSION}: nothing reused`); pr.profile = { name, reused, stale }; return; }
+  if (prof.constraints) { pr.constraints = { ...prof.constraints, ...pr.constraints }; reused.push('constraints'); }
+  if (prof.style) { pr.style = prof.style; reused.push('style'); }
+  if (prof.story) {
+    if (prof.story.wordsHash === hash && prof.story.asset === pr.asset) { pr.constraints = { structure: prof.story.structure as never, ...pr.constraints }; reused.push(`structure ${prof.story.structure}`); }
+    else stale.push('structure: different footage or transcript — recomputed');
+  }
+  pr.profile = { name, reused, stale };
+}
+
+/** The route log: what was decided where (see router.ts). */
+function routesFor(pr: Production, a: FootageAnalysis, words: number, q: { approx: boolean; unverified?: string; analysisCached: boolean }): Route[] {
+  const s = pr.strategy, rs: Route[] = [];
+  rs.push(route({ task: 'footage analysis', cached: q.analysisCached, deterministic: true }));
+  rs.push(route({ task: 'transcript', needsReview: !!(q.unverified || q.approx) && s?.captions.burn === true && pr.constraints.captions !== true, deterministic: words > 0 }));
+  rs.push(route({ task: 'shots, silences, loudness, pacing', deterministic: true }));
+  // Scene types are hints for the brief; abstentions need no outside answer, so they are summarized, not asked.
+  const sc = (a.inferred.sceneTypes ?? []).filter((t) => t.evidence.some((e) => /classifier/.test(e)));
+  if (sc.length) rs.push({ task: 'scene types', tier: 'local-light', reason: `${sc.filter((t) => t.label !== 'other').length} of ${sc.length} shots labelled ≥ 0.4 confidence; the rest abstained (hints only, no question needed)` });
+  const sp = a.inferred.speakers;
+  if (sp) rs.push(sp.abstained ? route({ task: 'active speaker', confidence: sp.coverage ?? 0, threshold: 0.25 }) : route({ task: 'active speaker', heavyAvailable: true, heavyJustified: true }));
+  else rs.push(route({ task: 'framing', deterministic: true, heuristic: true }));
+  if (s?.story) rs.push(route({ task: 'story structure', deterministic: true, heuristic: true }));
+  for (const q2 of askFor(s?.open ?? [])) rs.push(route({ task: q2.q.slice(0, 60), subjective: q2.kind === 'creative', needsReview: q2.kind === 'review' }));
+  const c = pr.stages.correct.out;
+  if (c) rs.push(route({ task: `verified corrections (${(c.attempts as unknown[] | undefined)?.length ?? 0} attempts, ${(c.creative as unknown[] | undefined)?.length ?? 0} creative)`, deterministic: true }));
+  return rs;
+}
+
+/** One section of a production, for progressive retrieval without reloading everything. */
+function section(pr: Production, name: string): Record<string, unknown> {
+  const s = pr.strategy, rep = pr.report ?? report(pr);
+  if (name === 'ask') return { ask: rep.ask ?? [] };
+  if (name === 'decisions') return { decisions: s?.decisions ?? [], ...(s?.story && { story: { ...s.story, ranges: undefined } }) };
+  if (name === 'quality') return { quality: rep.quality ?? null, unresolved: pr.stages.correct.out?.unresolved ?? [], creative: pr.stages.correct.out?.creative ?? [], attempts: pr.stages.correct.out?.attempts ?? [] };
+  if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
+  if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
+  if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | stage:<name>');
 }
 
 export { mapToTimeline };

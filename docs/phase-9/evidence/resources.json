@@ -1,0 +1,9 @@
+{
+ "machine": "4 vCPU Linux container, FFmpeg 6.1.1, libx264",
+ "unit_encode_1080x1920_slow_22.8s": { "threads_auto": { "peakMB": 631, "s": 22.9 }, "threads_2": { "peakMB": 534, "s": 44.4 }, "threads_1": { "peakMB": 494, "s": 77.3 }, "ssim_vs_auto": { "threads_2": 0.9971, "threads_1": 0.9970 } },
+ "two_units": { "parallel": { "peakMB": 1262, "s": 31.2 }, "sequential": { "peakMB": 634, "s": 32.4 }, "parallel_threads_2": { "peakMB": 1066, "s": 46.0 } },
+ "presets_1080x1920": { "slow": 631, "veryfast": 356, "ultrafast": 167, "slow_540x960": 232 },
+ "cold_production_tos_15_75": { "phase8_scheduler": { "peakTreeMB": 1564, "ffmpegMB": 1353, "wallMs": 112834, "finalRenderMs": 36759 }, "phase9_scheduler": { "peakTreeMB": 894, "ffmpegMB": 696, "wallMs": 100982, "finalRenderMs": 40626 }, "output_ssim": 1.0 },
+ "warm_production_same_footage": { "wallMs": 10018, "peakTreeMB": 269 },
+ "disk_per_project": { "conventional_A_MB": 23, "frame_MB": 69, "frame_breakdown_MB": { "final": 23, "preview": 4.3, "unit_cache": 25, "audio_cache": 13, "source": 4.7 } }
+}

@@ -8,6 +8,7 @@
  * The server holds no conversational state: project state lives on disk and is
  * addressed by explicit handles (project path, asset ids, revision numbers, job ids).
  */
+import { recordUsage } from '../../core/src/usage.ts';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { TmepError, asTmepError, formatIssues, VERSION, resolveContainedPath, parseAllowedRoots, type Detail } from '../../core/src/index.ts';
@@ -104,8 +105,12 @@ export class McpServer {
           return { jsonrpc: '2.0', id, result: {} };
         case 'tools/list':
           return ok({ tools: toolList(), ...(modern ? { ttlMs: 3600000, cacheScope: 'public' } : {}) });
-        case 'tools/call':
-          return ok(await this.callTool(params, id));
+        case 'tools/call': {
+          // Phase 9: opt-in usage record (sizes and time only; FRAME_USAGE_LOG).
+          const t0 = Date.now(), res = await this.callTool(params, id), args = (params.arguments ?? {}) as Json;
+          recordUsage({ kind: 'tool', tool: String(params.name ?? ''), ...(typeof args.mode === 'string' && { mode: args.mode }), reqChars: JSON.stringify(args).length, resChars: JSON.stringify(res).length, ms: Date.now() - t0, ...(res.isError === true && { error: true }) });
+          return ok(res);
+        }
         case 'resources/list':
           return ok({ resources: [] });
         case 'prompts/list':

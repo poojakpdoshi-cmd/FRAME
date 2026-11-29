@@ -24,7 +24,7 @@ export interface Candidate {
 }
 export interface CreativeInput {
   words: W[]; dur: number; genre: string;
-  constraints?: { target?: number; min?: number; keep?: [number, number][]; avoid?: [number, number][]; order?: 'source' | 'any' };
+  constraints?: { target?: number; min?: number; keep?: [number, number][]; avoid?: [number, number][]; order?: 'source' | 'any'; structure?: 'chronological' | 'hook-first' | 'highlights' };
   moments?: { t: number; confidence: number }[]; assetTerms?: string[]; pause?: number; pad?: number;
 }
 
@@ -151,11 +151,14 @@ export function storyDecision(inp: CreativeInput): StoryDecision | undefined {
   const u = understand(inp.words, inp.moments, inp.pause);
   if (!u.beats.length) return undefined;
   const cs = candidates(inp, u);
-  const chosen = cs[0]!;
+  // A structure the user approved wins when it is available for this footage.
+  const approved = inp.constraints?.structure ? cs.find((c) => c.id === inp.constraints!.structure) : undefined;
+  const chosen = approved ?? cs[0]!;
+  if (approved && approved !== cs[0]) approved.notes.push('approved by the user (profile)');
   const roles = { hook: 0, setup: 0, point: 0, example: 0, payoff: 0, cta: 0 } as Record<Role, number>;
   chosen.beats.forEach((k, j) => { const r = j === 0 && chosen.id === 'hook-first' ? 'hook' : j === 1 && chosen.id === 'hook-first' ? 'setup' : u.beats[k]!.role; roles[r]++; });
   const unresolved: string[] = [];
-  if (cs[1] && cs[0]!.total - cs[1].total < 0.05) unresolved.push(`structure: "${cs[0]!.id}" (${cs[0]!.total}) and "${cs[1].id}" (${cs[1].total}) are within 0.05 — a matter of taste; chose ${cs[0]!.id}`);
+  if (!approved && cs[1] && cs[0]!.total - cs[1].total < 0.05) unresolved.push(`structure: "${cs[0]!.id}" (${cs[0]!.total}) and "${cs[1].id}" (${cs[1].total}) are within 0.05 — a matter of taste; chose ${cs[0]!.id}`);
   const h = u.beats[chosen.beats[0]!];
   if (h && h.hook < 0.4) unresolved.push(`hook: no strong opening line found (best ${h.hook}); consider a title card or a reordered opening`);
   return { chosen, ranking: cs.map((c) => ({ id: c.id, total: c.total, seconds: c.seconds })), roles, unresolved, understanding: { topic: u.topic, retakes: u.retakes.length, fillers: u.fillers.length, stutters: u.stutters.length, ...(h && { hook: { text: h.text.slice(0, 80), score: h.hook, evidence: h.evidence } }) } };
