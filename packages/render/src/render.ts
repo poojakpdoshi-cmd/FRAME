@@ -104,6 +104,18 @@ export function unitParallelism(o: { w: number; h: number; preset: string; vcode
   return { parallel: Math.max(1, Math.min(cpuPar, Math.floor(budgetMB / estUnitMB))), estUnitMB, budgetMB };
 }
 
+/** Rough upper bound of the bytes a render writes (unit cache + audio + output), from resolution, length and quality. */
+export function estimateRenderBytes(w: number, h: number, seconds: number, quality: Quality): number {
+  const bitsPerPixel = quality === 'high' ? 0.16 : quality === 'standard' ? 0.1 : 0.05; // per frame at 30 fps, generous
+  return Math.round(((w * h * 30 * bitsPerPixel) / 8) * seconds * 2.2 + seconds * 48000 * 2 * 2 * 3);
+}
+export async function ensureDiskSpace(dir: string, needed: number): Promise<void> {
+  const st = await fsp.mkdir(dir, { recursive: true }).then(() => fsp.statfs(dir)).catch(() => undefined);
+  if (!st) return; // statfs unsupported: do not block
+  const free = Number(st.bavail) * Number(st.bsize);
+  if (free < needed) throw new TmepError('E_NO_SPACE', `not enough disk space for this render: ${(free / 1e6).toFixed(0)} MB free, about ${(needed / 1e6).toFixed(0)} MB needed in ${dir}`, 'free disk space (e.g. delete old renders or the .tmep/cache/units folder of finished projects) or render a preview / shorter range');
+}
+
 const ENC: Record<Quality, { preset: string; crf: number }> = {
   draft: { preset: 'ultrafast', crf: 28 },
   standard: { preset: 'veryfast', crf: 19 },
@@ -426,6 +438,8 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const outPath = opts.out ? path.resolve(opts.out) : project.rendersPath(`${baseName}${opts.preview ? '-preview' : ''}.mp4`);
   const markerFile = `${outPath}.tmep`;
   const expect = span ? span[1] - span[0] : frames / fps;
+  // Phase 10: refuse early when the disk cannot hold the units, the audio stems and the output.
+  await ensureDiskSpace(path.dirname(outPath), estimateRenderBytes(W, H, expect, quality));
   const verifyOutput = async (file: string) => {
     const v = await probe(file);
     if (Math.abs(v.dur - expect) > 2 / fps + 0.06 || v.w !== W || v.h !== H || !v.audio) {

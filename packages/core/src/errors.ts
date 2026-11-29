@@ -20,6 +20,8 @@ export const ERROR_CODES = {
   E_CANCELLED: 'Job was cancelled',
   E_INTERRUPTED: 'Job stopped because its process exited or stopped responding',
   E_IO: 'File system error',
+  E_NO_SPACE: 'Not enough free disk space for the operation',
+  E_CORRUPT: 'Saved state is unreadable and could not be recovered',
   E_SECURITY: 'Path or identifier violates workspace security boundary',
   E_CONFLICT: 'Concurrent modification conflict; re-read timeline and retry',
   E_INTERNAL: 'Unexpected internal error',

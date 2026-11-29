@@ -173,7 +173,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
-    const prev = await readJsonOr<Production | undefined>(file(p.root, inp.id), undefined);
+    const prev = await readProduction(file(p.root, inp.id));
     if (!prev) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
     pr = prev;
     if (action === 'status' || action === 'report') return view(pr, ctx.detail, inp.section);
@@ -212,7 +212,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   async function run(): Promise<Record<string, unknown>> {
   const until = inp.until ?? 'correct';
   const stop = STAGES.indexOf(until);
-  const save = async () => { pr.updated = now(); await writeJson(file(p.root, pr.id), pr, false); };
+  // Phase 10: the previous good state is kept as <id>.json.bak, so a damaged state file can be recovered.
+  const save = async () => { pr.updated = now(); const f = file(p.root, pr.id); await fsp.copyFile(f, `${f}.bak`).catch(() => undefined); await writeJson(f, pr, false); };
   await save();
 
   let upstream = '', lastRev = 0, intelHash = '';
@@ -498,6 +499,18 @@ function view(pr: Production, detail?: string, sec?: string): Record<string, unk
   return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
 }
 
+
+// ---------------------------------------------------------------- Phase 10: state recovery
+
+/** Read a production; a damaged file falls back to its last good backup (or a clear E_CORRUPT error). */
+async function readProduction(f: string): Promise<Production | undefined> {
+  try { return await readJsonOr<Production | undefined>(f, undefined); } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+    const bak = await readJsonOr<Production | undefined>(`${f}.bak`, undefined).catch(() => undefined);
+    if (bak?.schema === PRODUCTION_SCHEMA) { bak.history.push({ at: now(), event: `recovered from ${path.basename(f)}.bak (state file was unreadable)` }); return bak; }
+    throw new TmepError('E_CORRUPT', `production state ${path.basename(f)} is unreadable and has no usable backup`, 'start a new production (project revisions, analyses and renders are kept), or restore the file from version control');
+  }
+}
 
 // ---------------------------------------------------------------- Phase 9: routes, sections, profiles
 

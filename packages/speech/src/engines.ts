@@ -14,6 +14,7 @@
  *   TMEP_PYTHON        python executable for faster-whisper (default: python3 / python)
  */
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +31,11 @@ export interface EngineOptions {
 }
 
 export const modelsDir = (): string => (process.env.FRAME_MODELS_DIR ?? process.env.TMEP_MODELS_DIR) || path.join(os.homedir(), '.cache', 'tmep', 'models');
+/** Phase 10: FRAME home ($FRAME_HOME, alias $TMEP_HOME, or ~/.cache/frame) where `tmep setup` installs engines and models. */
+const home = (): string => process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame');
+const win = process.platform === 'win32';
+const homeWhisper = () => [path.join(home(), 'bin', 'whisper', 'Release', win ? 'whisper-cli.exe' : 'whisper-cli'), path.join(home(), 'bin', 'whisper', win ? 'whisper-cli.exe' : 'whisper-cli')];
+const homePython = () => path.join(home(), 'py', win ? 'Scripts' : 'bin', win ? 'python.exe' : 'python3');
 
 async function which(cmd: string): Promise<string | undefined> {
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
@@ -45,14 +51,19 @@ async function which(cmd: string): Promise<string | undefined> {
 export async function findWhisperCpp(): Promise<string | undefined> {
   const explicit = process.env.FRAME_WHISPER_CPP ?? process.env.TMEP_WHISPER_CPP;
   if (explicit) return (await exists(explicit)) ? explicit : undefined;
+  for (const p of homeWhisper()) if (await exists(p)) return p;
   return (await which('whisper-cli')) ?? (await which('whisper-cpp'));
 }
 
 export async function resolveGgmlModel(name?: string): Promise<string | undefined> {
   const want = name ?? (process.env.FRAME_WHISPER_MODEL ?? process.env.TMEP_WHISPER_MODEL) ?? 'base';
   if (/\.(bin|gguf)$/i.test(want)) return (await exists(want)) ? want : undefined;
-  for (const cand of [`ggml-${want}.bin`, `ggml-${want}-q5_1.bin`, `ggml-${want}-q8_0.bin`, `${want}.bin`]) {
-    const p = path.join(modelsDir(), cand);
+  // Explicit/legacy models directory first, then FRAME home (setup installs `small` there): the default
+  // name falls back to whatever ggml model setup installed.
+  const dirs = [modelsDir(), path.join(home(), 'speech')];
+  const names = name ?? (process.env.FRAME_WHISPER_MODEL ?? process.env.TMEP_WHISPER_MODEL) ? [want] : [want, 'small', 'medium', 'large-v3', 'tiny'];
+  for (const d of dirs) for (const n of names) for (const cand of [`ggml-${n}.bin`, `ggml-${n}-q5_1.bin`, `ggml-${n}-q8_0.bin`, `${n}.bin`]) {
+    const p = path.join(d, cand);
     if (await exists(p)) return p;
   }
   return undefined;
@@ -117,6 +128,7 @@ const FW_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 
 
 export async function findPython(): Promise<string | undefined> {
   if ((process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON)) return (process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON);
+  if (await exists(homePython())) return homePython(); // FRAME's own venv (tmep setup), no global packages
   for (const c of process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']) {
     if (await which(c)) return c;
   }
@@ -183,16 +195,21 @@ const sherpaEnv = () => { const extra = process.env.FRAME_PYTHONPATH ?? process.
 export const sherpaModel = (o: EngineOptions = {}) => {
   if (o.model && /[\\/]/.test(o.model)) return o.model;
   const lang = o.lang && o.lang !== 'auto' ? (o.lang === 'hinglish' ? 'hi' : o.lang).toUpperCase() : undefined;
-  return (lang && (process.env[`FRAME_SHERPA_MODEL_${lang}`] ?? process.env[`TMEP_SHERPA_MODEL_${lang}`])) || (process.env.FRAME_SHERPA_MODEL ?? process.env.TMEP_SHERPA_MODEL);
+  const env = (lang && (process.env[`FRAME_SHERPA_MODEL_${lang}`] ?? process.env[`TMEP_SHERPA_MODEL_${lang}`])) || (process.env.FRAME_SHERPA_MODEL ?? process.env.TMEP_SHERPA_MODEL);
+  if (env) return env;
+  // Phase 10: models installed by `tmep setup` — Parakeet for English/unspecified, multilingual Whisper otherwise.
+  const sp = path.join(home(), 'speech'), en = path.join(sp, 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8'), multi = path.join(sp, 'sherpa-onnx-whisper-turbo');
+  const want = lang && lang !== 'EN' ? [multi, en] : [en, multi];
+  return want.find((d) => existsSync(d));
 };
 export async function hasSherpa(o: EngineOptions = {}): Promise<boolean> {
   const dir = sherpaModel(o); const py = await findPython();
   if (!dir || !py || !(await exists(dir))) return false;
-  try { return (await run(py, ['-c', 'import sherpa_onnx'], { timeoutMs: 30000, env: sherpaEnv() })).code === 0; } catch { return false; }
+  try { return (await run(py, ['-c', 'import sherpa_onnx, numpy'], { timeoutMs: 30000, env: sherpaEnv() })).code === 0; } catch { return false; }
 }
 export async function transcribeSherpa(wav: string, o: EngineOptions = {}): Promise<Transcript> {
   const py = await findPython(); const dir = sherpaModel(o);
-  if (!py || !dir || !(await hasSherpa(o))) throw new TmepError('E_ENGINE_MISSING', 'sherpa-onnx engine not configured', 'pip install sherpa-onnx and set FRAME_SHERPA_MODEL to a model directory (e.g. sherpa-onnx-nemo-ctc-en-conformer-small from the sherpa-onnx GitHub releases)');
+  if (!py || !dir || !(await hasSherpa(o))) throw new TmepError('E_ENGINE_MISSING', 'sherpa-onnx engine not configured', 'run `tmep setup --only sherpa-onnx,speech-parakeet` (or pip install sherpa-onnx numpy) and set FRAME_SHERPA_MODEL to a model directory (e.g. sherpa-onnx-nemo-ctc-en-conformer-small from the sherpa-onnx GitHub releases)');
   const lang = !o.lang || o.lang === 'auto' ? 'auto' : o.lang === 'hinglish' ? 'hi' : o.lang;
   const res = await run(py, [SHERPA_SCRIPT, wav, dir, lang], { signal: o.signal, maxBuffer: 64 * 1024 * 1024, env: sherpaEnv() });
   if (res.code !== 0) throw new TmepError('E_ENGINE_FAILED', 'sherpa-onnx failed', undefined, res.stderr.slice(-2000));

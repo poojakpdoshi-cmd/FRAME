@@ -34,7 +34,7 @@ export const RUNTIME = {
 };
 
 export function modelDir(): string {
-  return process.env.FRAME_MODELS ?? process.env.TMEP_MODELS ?? path.join(os.homedir(), '.cache', 'frame', 'models');
+  return process.env.FRAME_MODELS ?? process.env.TMEP_MODELS ?? path.join(process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame'), 'models');
 }
 
 const sha256 = async (f: string) => createHash('sha256').update(await fsp.readFile(f)).digest('hex');

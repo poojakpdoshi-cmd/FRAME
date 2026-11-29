@@ -11,7 +11,10 @@ import json
 import queue
 import re
 import threading
-import resource
+try:
+    import resource  # Unix only; peak memory is reported where available
+except ImportError:
+    resource = None
 import subprocess
 import sys
 import time
@@ -134,4 +137,4 @@ while True:
     print(json.dumps(out), flush=True)
     n += 1
 p.wait()
-print(json.dumps({"done": True, "frames": n, "ffmpegExit": p.returncode, "maxRssMB": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)}), flush=True)
+print(json.dumps({"done": True, "frames": n, "ffmpegExit": p.returncode, "maxRssMB": round((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 if resource else -1), 1)}), flush=True)
