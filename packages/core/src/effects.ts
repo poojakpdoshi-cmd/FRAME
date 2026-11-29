@@ -170,7 +170,8 @@ export interface TransitionPreset {
 }
 
 export const TRANSITION_PRESETS: Record<string, TransitionPreset> = {
-  'cinematic-dissolve': { type: 'dissolve', d: 0.5 },
+  // FFmpeg's xfade `dissolve` is a random-pixel (noise) dissolve; a cinematic dissolve is a cross-fade (`fade`).
+  'cinematic-dissolve': { type: 'fade', d: 0.5 },
   'whip-pan-left': { type: 'smoothleft', d: 0.28 },
   'whip-pan-right': { type: 'smoothright', d: 0.28 },
   'luma-fade': { type: 'luma', d: 0.45, luma: true },

@@ -13,7 +13,8 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, hashOf, readJsonOr, writeJson } from '../../core/src/index.ts';
+import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords } from '../../core/src/index.ts';
+import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, type Acquisition, type Requirement } from './acquire.ts';
 import { describeAsset } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
@@ -76,6 +77,8 @@ export interface Production {
   profile?: { name: string; reused: string[]; stale: string[] };
   /** Phase 13: visual requirements and their acquisition state. */
   acquisition?: Acquisition;
+  /** Phase 14: boundary evidence, transition decisions and sound-cue decisions of the current edit. */
+  temporal?: { boundaries: Boundary[]; transitions: TransitionDecision[]; cues: { at: number; kind: string; vol: number; for: string; why: string }[]; cueSkips: { for: string; why: string }[] };
 }
 
 /** Productions running in this process (the file lock covers other processes). */
@@ -89,8 +92,8 @@ function strategySection(st: Stage, s?: Strategy): unknown {
   switch (st) {
     case 'roughcut': return [s.pacing, s.ratio, s.target];
     case 'assets': return s.assets;
-    case 'motion': return [s.graphics, s.ratio, s.sfx, s.framing];
-    case 'fine': return [s.zooms, s.jumpCuts, s.captions, s.effectBudgetPerMinute, s.graphics.allowed];
+    case 'motion': return [s.graphics, s.ratio, s.sfx, s.framing, 'cues-v1'];
+    case 'fine': return [s.zooms, s.jumpCuts, s.captions, s.effectBudgetPerMinute, s.graphics.allowed, s.transitions, 'temporal-v1'];
     case 'finish': return [s.colour, s.audio];
     default: return null;
   }
@@ -102,7 +105,7 @@ function stageHash(pr: Production, st: Stage, upstream: string, lib = ''): strin
     ingest: [pr.asset], intelligence: [pr.asset], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
-    roughcut: [c.target, c.keep, c.avoid, lib], assets: [lib], motion: [c.graphics], fine: [c.zooms, c.captions], finish: [c.music, c.allowLook],
+    roughcut: [c.target, c.keep, c.avoid, lib], assets: [lib], motion: [c.graphics], fine: [c.zooms, c.captions, c.transitions], finish: [c.music, c.allowLook],
     preview: [], inspect: [], correct: [], final: [],
   };
   return hashOf({ st, upstream, rel: rel[st] ?? null, o: o ?? null });
@@ -379,7 +382,25 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         }
         const ranges = plan.items.find((i) => i.kind === 'retain')!.ops[0]!.ranges as [number, number][];
         const { ops, skipped } = compilePlan({ ...plan, items }, (id) => imported.get(id) ?? id, { ranges });
-        if (st === 'motion' && s.sfx?.allowed) for (const o of [...ops]) if (o.op === 'gfx' && o.at !== undefined) ops.push({ op: 'sfx', kind: s.sfx.kind ?? 'pop', at: o.at, vol: 0.35 });
+        if (st === 'motion' && s.sfx?.allowed) {
+          // Phase 14: a cue only where it serves the entrance without masking speech, exactly on the visual entrance.
+          const tl0 = await p.timeline();
+          const tlw = timelineWords(tl0, { [pr.asset]: words as never });
+          const quiet = (s.understanding?.opportunities ?? []).filter((x) => x.kind === 'preserve').flatMap((x) => { const a0 = mapToTimeline(ranges, x.at[0]), a1 = mapToTimeline(ranges, x.at[1]); return a0 !== undefined && a1 !== undefined ? [[a0, a1] as [number, number]] : []; });
+          const entrances = ops.flatMap((o, k) => o.op === 'gfx' && typeof o.at === 'number' ? [{ t: o.at, id: `gfx#${k}` }] : o.op === 'scene' && typeof (o.spec as { at?: unknown })?.at === 'number' ? [{ t: (o.spec as { at: number }).at, id: `scene#${k}` }] : []);
+          const sc = soundCues(entrances, tlw, { kind: s.sfx.kind ?? 'pop', quiet });
+          for (const c of sc.cues) ops.push({ op: 'sfx', kind: c.kind, at: c.at, vol: c.vol });
+          pr.temporal = { ...(pr.temporal ?? { boundaries: [], transitions: [] }), cues: sc.cues, cueSkips: sc.skipped };
+        }
+        if (st === 'fine') {
+          // Phase 14: every clip boundary of the edit is described from shared evidence and given the treatment that
+          // evidence motivates (usually a cut); budgets prevent repetition. The user's "no transitions" stands.
+          const tl0 = await p.timeline();
+          const bs = boundaryRecords(layout(tl0), new Map([[pr.asset, a]]), { [pr.asset]: words });
+          const ds = decideTransitions(bs, { visual: pr.constraints.transitions !== false, preferDissolve: pr.genre === 'cinematic' });
+          for (const d of ds) ops.push(...d.ops);
+          pr.temporal = { ...(pr.temporal ?? { cues: [], cueSkips: [] }), boundaries: bs, transitions: ds };
+        }
         if (st === 'fine') ops.push(s.captions.burn ? { op: 'captions', pos: s.captions.position } : { op: 'captions', style: 'none' });
         if (st === 'finish') { if (s.colour.look?.saturation) ops.push({ op: 'color', saturation: s.colour.look.saturation }); if (s.audio.music) ops.push({ op: 'music', src: s.audio.music }); }
         items = items.filter((i) => !skipped.some((x) => x.id === i.id));
@@ -659,11 +680,12 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'decisions') return { decisions: s?.decisions ?? [], ...(s?.story && { story: { ...s.story, ranges: undefined } }) };
   if (name === 'quality') return { quality: rep.quality ?? null, unresolved: pr.stages.correct.out?.unresolved ?? [], creative: pr.stages.correct.out?.creative ?? [], attempts: pr.stages.correct.out?.attempts ?? [] };
   if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
+  if (name === 'temporal') { const t = pr.temporal; return { boundaries: t?.boundaries.length ?? 0, records: (t?.boundaries ?? []).map((b) => ({ t: b.t, role: b.role, sameShot: b.sameShot, lumaDelta: b.lumaDelta, motion: b.motion, camera: b.camera, sentenceEnd: b.sentenceEnd, speechAfter: b.speechAfter })), transitions: (t?.transitions ?? []).map((d) => ({ t: d.t, kind: d.kind, confidence: d.confidence, reason: d.reason, ...(d.alternatives.length && { alternatives: d.alternatives.map((x) => x.kind) }) })), cues: t?.cues ?? [], cueSkips: t?.cueSkips ?? [] }; }
   if (name === 'requirements') return { requirements: (pr.acquisition?.requirements ?? []).map((r) => ({ id: r.id, at: r.at, priority: r.priority, status: r.status, describe: r.describe, genuine: r.genuine, ...(r.asset && { asset: r.asset }), providers: r.providers.filter((v) => v.available).map((v) => v.name), ...(r.instructions && { instructions: r.instructions }), ...(r.attempts.length && { attempts: r.attempts.slice(-3) }) })) };
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | opportunities | requirements | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | routes | timeline | opportunities | requirements | temporal | stage:<name>');
 }
 
 export { mapToTimeline };

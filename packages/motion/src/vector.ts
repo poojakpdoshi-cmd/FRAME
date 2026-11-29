@@ -603,7 +603,9 @@ export function drawVectorFrame(
         const A = layer.textAnim;
         c.textAlign = 'left';
         let ui = 0;
-        state.push(t);
+        // Phase 14: the frame state records each unit's pose (not the time), so frames after the text has settled
+        // are recognised as identical and their PNG is reused instead of re-encoded (same pixels, less work).
+        state.push(-1);
         lines.forEach((line, li) => {
           const lw = c.measureText(line).width;
           const x0 = ts.align === 'left' ? tx : ts.align === 'right' ? tx - lw : tx - lw / 2;
@@ -611,6 +613,7 @@ export function drawVectorFrame(
           for (const u of textUnits(line, A.by)) {
             if (!u.text.trim()) continue;
             const pose = unitPose(A, ui++, t, ts.fontSize);
+            state.push(pose.o, pose.x, pose.y, pose.s, pose.r);
             if (pose.o <= 0.001) continue;
             // After whitespace the unit starts at width(prefix). Inside a word the kerning pair with the
             // previous character matters, so use width(prefix + unit) - width(unit).

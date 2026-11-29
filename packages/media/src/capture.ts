@@ -11,6 +11,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { TmepError } from '../../core/src/index.ts';
 
 export interface CaptureOptions {
@@ -24,9 +26,40 @@ export interface CaptureOptions {
   timeoutMs?: number;
   maxBytes?: number;
 }
-export interface Capture { /** Visible text of the captured region (untrusted; used only to check it shows what was asked). */ text: string; file: string; w: number; h: number; bytes: number; sha256: string; url: string; finalUrl: string; title: string; selector?: string; annotated: boolean; at: string }
+export interface Capture { /** Requests refused by the network policy (SSRF guard). */ blocked: string[]; /** Visible text of the captured region (untrusted; used only to check it shows what was asked). */ text: string; file: string; w: number; h: number; bytes: number; sha256: string; url: string; finalUrl: string; title: string; selector?: string; annotated: boolean; at: string }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/** Loopback, private, link-local, CGNAT, unique-local, multicast and unspecified addresses (IPv4 and IPv6). */
+export function isPrivateAddress(ip: string): boolean {
+  const v = isIP(ip);
+  if (v === 4) {
+    const [a, b] = ip.split('.').map(Number) as [number, number];
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+  }
+  if (v === 6) {
+    const x = ip.toLowerCase().replace(/^\[|\]$/g, '');
+    if (x === '::' || x === '::1') return true;
+    const m = x.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/); if (m) return isPrivateAddress(m[1]!);
+    return /^(fc|fd|fe8|fe9|fea|feb|ff)/.test(x);
+  }
+  return true; // not an address: treat as unsafe
+}
+
+/** May a page subresource go to this URL? Authorized hosts yes; otherwise only public http(s) hosts (DNS-resolved). */
+export async function subresourceAllowed(raw: string, allowed: Set<string>, cache = new Map<string, boolean>()): Promise<boolean> {
+  let u: URL; try { u = new URL(raw); } catch { return false; }
+  if (u.protocol === 'data:' || u.protocol === 'blob:') return true;
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (allowed.has(host)) return true;
+  if (cache.has(host)) return cache.get(host)!;
+  let ok: boolean;
+  if (isIP(host)) ok = !isPrivateAddress(host);
+  else { try { const addrs = await lookup(host, { all: true }); ok = addrs.length > 0 && addrs.every((a) => !isPrivateAddress(a.address)); } catch { ok = false; } }
+  cache.set(host, ok);
+  return ok;
+}
 
 /** Validate a capture URL against the authorization; returns the parsed URL or throws E_INPUT/E_PERMISSION. */
 export function checkCaptureUrl(raw: string, hosts: string[]): URL {
@@ -65,18 +98,41 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
   try {
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1, acceptDownloads: false, serviceWorkers: 'block' });
     const page = await ctx.newPage();
-    // Every main-frame navigation (including redirects) must stay on authorized hosts.
-    await page.route('**/*', (route: any) => {
-      const req = route.request();
+    // Every main-frame navigation (including redirects) must stay on authorized hosts. Every other request (images,
+    // scripts, fetch/XHR, iframes) may reach only authorized hosts or public internet hosts: loopback, private,
+    // link-local (cloud metadata), CGNAT and unique-local addresses are refused after DNS resolution (SSRF).
+    const dnsCache = new Map<string, boolean>();
+    const blocked: string[] = [];
+    let redirectedOff = '', finalNav = '';
+    await ctx.route('**/*', async (route: any) => {
+      const req = route.request(), url = req.url();
       if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
-        let h = ''; try { h = new URL(req.url()).hostname.toLowerCase(); } catch { /* invalid */ }
-        if (!allowed.has(h)) return route.abort('blockedbyclient');
-      }
-      return route.continue();
+        let h = ''; try { h = new URL(url).hostname.toLowerCase(); } catch { /* invalid */ }
+        if (!allowed.has(h)) { blocked.push(url); return route.abort('blockedbyclient'); }
+      } else if (!(await subresourceAllowed(url, allowed, dnsCache))) { blocked.push(url); return route.abort('blockedbyclient'); }
+      // Redirects are followed HERE, hop by hop, each hop checked by the same policy (the browser would follow them
+      // below the route handler, unchecked). The page receives the final, verified response.
+      if (url.startsWith('data:') || url.startsWith('blob:')) return route.continue();
+      const nav = req.isNavigationRequest() && req.frame() === page.mainFrame();
+      try {
+        let next = url, resp = await route.fetch({ maxRedirects: 0, timeout });
+        for (let hop = 0; resp.status() >= 300 && resp.status() < 400 && resp.headers()['location']; hop++) {
+          next = new URL(resp.headers()['location'], next).href;
+          let h = ''; try { h = new URL(next).hostname.toLowerCase(); } catch { /* invalid */ }
+          const ok = hop < 5 && (nav ? allowed.has(h) && /^https?:$/.test(new URL(next).protocol) : await subresourceAllowed(next, allowed, dnsCache));
+          if (!ok) { blocked.push(next); if (nav) redirectedOff = next; return route.abort('blockedbyclient'); }
+          resp = await route.fetch({ url: next, maxRedirects: 0, timeout });
+        }
+        if (nav) finalNav = next;
+        return await route.fulfill({ response: resp });
+      } catch { return route.abort('failed').catch(() => undefined); }
     });
+    // WebSockets are not routed like HTTP: allow only authorized hosts.
+    if (typeof ctx.routeWebSocket === 'function') await ctx.routeWebSocket(/.*/, (ws: any) => { let h = ''; try { h = new URL(ws.url()).hostname.toLowerCase(); } catch { /* invalid */ } if (!allowed.has(h)) { blocked.push(ws.url()); ws.close(); } else ws.connectToServer(); });
     page.on('download', (d: any) => d.cancel().catch(() => undefined));
-    await page.goto(u.href, { timeout, waitUntil: 'load' });
-    const finalUrl = page.url();
+    await page.goto(u.href, { timeout, waitUntil: 'load' }).catch((e: Error) => { if (!redirectedOff) throw e; });
+    if (redirectedOff) throw new TmepError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
+    const finalUrl = finalNav || page.url();
     if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new TmepError('E_SECURITY', 'the page redirected to an unauthorized host');
     if (o.highlight) await page.addStyleTag({ content: `${o.highlight}{outline:4px solid #22D3EE !important;outline-offset:3px !important;border-radius:6px}` }).catch(() => undefined);
     await fsp.mkdir(path.dirname(out), { recursive: true });
@@ -88,6 +144,6 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     const box = target ? await target.boundingBox() : { width: vw, height: vh };
     const title = String(await page.title().catch(() => '')).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 120);
     const text = String(await (target ?? (await page.$('body')))?.innerText().catch(() => '') ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 20_000);
-    return { text, file: out, w: Math.round(box?.width ?? vw), h: Math.round(box?.height ?? vh), bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), url: u.href, finalUrl, title, ...(o.selector && { selector: o.selector }), annotated: !!o.highlight, at: new Date().toISOString() };
+    return { blocked: blocked.slice(0, 50), text, file: out, w: Math.round(box?.width ?? vw), h: Math.round(box?.height ?? vh), bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), url: u.href, finalUrl, title, ...(o.selector && { selector: o.selector }), annotated: !!o.highlight, at: new Date().toISOString() };
   } finally { await browser.close().catch(() => undefined); }
 }

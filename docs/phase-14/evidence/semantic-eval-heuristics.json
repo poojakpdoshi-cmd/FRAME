@@ -1,0 +1,36 @@
+{
+ "n": 30,
+ "accuracy": 0.8333333333333334,
+ "interface": {
+  "precision": 1,
+  "recall": 0.7
+ },
+ "figure": {
+  "precision": 0.75,
+  "recall": 1
+ },
+ "none": {
+  "precision": 0.8,
+  "recall": 0.86
+ },
+ "confusion": {
+  "interface": {
+   "interface": 7,
+   "none": 3
+  },
+  "figure": {
+   "figure": 6
+  },
+  "none": {
+   "figure": 2,
+   "none": 12
+  }
+ },
+ "errors": [
+  "interface→none: In the Lightroom develop module, pull the exposure slider down.",
+  "interface→none: Then you go to the billing page in Stripe.",
+  "interface→none: Watch how the Excel formula fills the whole column.",
+  "none→figure: I wake up at 5 every morning.",
+  "none→figure: We ordered 2 pizzas and a salad."
+ ]
+}

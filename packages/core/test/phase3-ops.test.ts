@@ -41,7 +41,7 @@ test('Stage 3.1 ops: jcut, lcut, reverse, stabilize, reframe, matchcut, punch', 
   assert.equal(tl.clips[0]!.cy, 0.3);
   assert.ok((tl.clips[0]!.fx?.length ?? 0) >= 2);
   assert.ok((tl.clips[1]!.fx?.length ?? 0) >= 1);
-  assert.equal(tl.clips[1]!.trans?.type, 'dissolve');
+  assert.equal(tl.clips[1]!.trans?.type, 'fade', 'match cut blends with a cross-dissolve (xfade fade), not the pixel-noise dissolve');
 });
 
 test('Stage 3.1 ops: ramp and freeze preserve frame-accurate timeline', () => {
@@ -103,7 +103,7 @@ test('Stage 3.2 effects: blur, glow, shadow, blend, chromakey, mblur, persp, cha
   assert.equal(tl.clips[0]!.fx?.length, 5);
   assert.equal(tl.clips[1]!.fx?.length, 2);
   assert.equal(tl.broll[0]!.fx?.length, 3);
-  assert.equal(tl.clips[1]!.trans?.type, 'dissolve');
+  assert.equal(tl.clips[1]!.trans?.type, 'fade', 'cinematic dissolve = cross-fade');
   assert.equal(tl.clips[1]!.trans?.d, 0.5);
 
   assert.throws(() => validateEffect({ type: 'blur', mode: 'gaussian', sigma: 0 }));
