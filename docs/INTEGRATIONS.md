@@ -119,3 +119,10 @@ template. Refer to media by asset id and to moments by "@phrase" anchors. Never 
 transcripts or write ffmpeg/animation code; express changes as video_edit ops. Render a
 preview before the final export.
 ```
+
+## Production workflow for agents (Phase 10)
+Give every client the compact skill in `skills/frame-production/SKILL.md`. In short: `video_doctor {setup:true}`
+once, then import → transcribe → one `video_plan {mode:"produce", detail:"minimal"}` call. Read `ask`, and use
+`section` for details. Agents should not write their own FFmpeg or rendering scripts. A missing speech engine is
+reported by `video_doctor {setup:true}` with the install option and size; install only with the user's
+approval.

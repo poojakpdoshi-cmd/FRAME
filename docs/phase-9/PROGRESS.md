@@ -1,7 +1,7 @@
 # FRAME — Phase 9: End-to-End AI Workload Offloading
 
 Branch `feat/phase-9-offload` from Phase 8 head `3f1dd1f` (PR #35, CI 6/6, contains Phase 7 `40ddb30`).
-Stacked draft PR; no merge without approval. Evidence: `docs/phase-9/evidence/`. Machine: 4 vCPU Linux
+Stacked draft PR #36 (CI **6/6 success** at `955397f`, run 46226768681); no merge without approval. Evidence: `docs/phase-9/evidence/`. Machine: 4 vCPU Linux
 container, FFmpeg 6.1.1.
 
 | Stage | Status | Result |

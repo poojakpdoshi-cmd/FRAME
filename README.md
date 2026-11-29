@@ -6,6 +6,10 @@
 
 See [AGENTS.md](AGENTS.md), [INSTRUCTIONS.md](INSTRUCTIONS.md), [QUALITY_STANDARDS.md](QUALITY_STANDARDS.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ROADMAP.md](ROADMAP.md) for canonical agent instructions and quality gates.
 
+> **Release status: beta (0.10.0-beta.1).** Engineering, installation and resource use are tested; professional
+> editing quality is **not yet established by independent review on real creator footage**. See
+> [capabilities](docs/CAPABILITIES.md), [installation](docs/INSTALL.md) and [troubleshooting](docs/TROUBLESHOOTING.md).
+
 **Turn raw footage into a finished reel with a handful of tool calls, not thousands of tokens of code.**
 
 FRAME is local-first video-production infrastructure for AI agents (Claude Code,
@@ -30,6 +34,9 @@ video_render {}                                        -> {"state":"done","out":
 On a measured benchmark task (raw clip -> 20 s captioned, animated reel + one revision),
 the model wrote **217 tokens with FRAME vs 17,937** for a conventional shell-and-files
 workflow, and cumulative context was **~6x lower** ([details and caveats](docs/BENCHMARKS.md)).
+Provider-reported tokens on three newer production tasks (Phases 9–10): **85 %, 74 % and 8 % fewer**
+new input + output tokens than conventional scripting. The result varies by task;
+see [docs/phase-10/PROGRESS.md](docs/phase-10/PROGRESS.md).
 
 ## Reference-reel cut/pacing analysis (Phase 2: initial module)
 
@@ -94,6 +101,7 @@ macOS and most Linux distros qualify).
 
 ```bash
 git clone https://github.com/<you>/tmep && cd tmep
+node bin/tmep.js setup             # readiness plan: what is installed, what is missing, sizes (no downloads)
 node bin/tmep.js doctor            # checks FFmpeg filters/encoders and speech engines
 node examples/demo/demo.ts         # no footage needed: synthesizes a clip and renders a reel
 ```
@@ -112,12 +120,10 @@ the TypeScript compiler and Node types for development.
 
 ### Speech-to-text (optional, local)
 
-- **whisper.cpp** (recommended, no Python): download a release from
-  [ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases), put `whisper-cli`
-  on PATH (or set `TMEP_WHISPER_CPP`), and place a model such as `ggml-base.bin` in
-  `~/.cache/tmep/models` (or set `TMEP_WHISPER_MODEL`).
-- **faster-whisper** (NVIDIA GPU users): `pip install faster-whisper`.
-- **Bring your own**: `tmep transcribe v1 --file subs.srt` (SRT, VTT or JSON).
+FRAME doesn't bundle a speech engine. `node bin/tmep.js setup` shows the options with sizes and licences.
+On Windows, `setup --only speech-windows --confirm` installs whisper.cpp + a multilingual model without Python.
+With Python, Parakeet (English) or Whisper turbo (multilingual) install into FRAME's own venv. You can always
+import subtitles: `tmep transcribe v1 --file subs.srt`. Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Batch local transcription
 

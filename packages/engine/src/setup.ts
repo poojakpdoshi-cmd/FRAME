@@ -191,17 +191,27 @@ export async function sha256(file: string): Promise<string> {
 
 /** Extract an archive into its destination and verify the expected files; the archive is removed afterwards. */
 export async function extract(file: string, d: Download): Promise<void> {
-  const dir = path.join(frameHome(), d.dest);
-  const r = d.extract === 'zip'
-    ? (isWin ? await run('powershell', ['-NoProfile', '-Command', `Expand-Archive -Force -LiteralPath '${file}' -DestinationPath '${dir}'`], { timeoutMs: 600000 }) : await run('unzip', ['-o', file, '-d', dir], { timeoutMs: 600000 }))
-    : await run('tar', ['-xjf', file, '-C', dir], { timeoutMs: 1800000 });
-  if (r.code !== 0) throw new TmepError('E_DOWNLOAD', `could not extract ${path.basename(file)}`, 'the archive is kept; run setup again, or extract it manually into ' + dir, r.stderr.slice(-500));
-  for (const f of d.files ?? []) {
-    const p = path.join(dir, f.path);
-    const got = await sha256(p).catch(() => '');
-    if (got !== f.sha256) throw new TmepError('E_DOWNLOAD', `${f.path}: checksum mismatch after extraction`, 'delete the folder and run setup again');
-  }
-  await fsp.rm(file, { force: true });
+  // Staged: extract into a private folder, verify there, and only then move the top-level entries into place,
+  // so an archive that fails verification never leaves files in the live directory. Archive tools reject
+  // absolute and '..' member paths; entries are moved only from inside the staging folder.
+  const dir = path.join(frameHome(), d.dest), stage = path.join(dir, `.staging-${process.pid}-${Date.now()}`);
+  await fsp.mkdir(stage, { recursive: true });
+  try {
+    const r = d.extract === 'zip'
+      ? (isWin ? await run('powershell', ['-NoProfile', '-Command', `Expand-Archive -Force -LiteralPath '${file}' -DestinationPath '${stage}'`], { timeoutMs: 600000 }) : await run('unzip', ['-o', '-q', file, '-d', stage], { timeoutMs: 600000 }))
+      : await run('tar', ['-xjf', file, '-C', stage], { timeoutMs: 1800000 });
+    if (r.code !== 0) throw new TmepError('E_DOWNLOAD', `could not extract ${path.basename(file)}`, 'the archive is kept; run setup again, or extract it manually into ' + dir, r.stderr.slice(-500));
+    for (const f of d.files ?? []) {
+      const got = await sha256(path.join(stage, f.path)).catch(() => '');
+      if (got !== f.sha256) throw new TmepError('E_DOWNLOAD', `${f.path}: checksum mismatch after extraction`, 'nothing was installed; run setup again');
+    }
+    for (const e of await fsp.readdir(stage)) {
+      const target = path.join(dir, e);
+      await fsp.rm(target, { recursive: true, force: true });
+      await fsp.rename(path.join(stage, e), target);
+    }
+    await fsp.rm(file, { force: true });
+  } finally { await fsp.rm(stage, { recursive: true, force: true }); }
 }
 
 /** Install what FRAME can install itself (after approval). Manual items are returned, not run. */

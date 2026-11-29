@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +61,7 @@ test('archives are extracted and every expected file is verified', { skip: spawn
     // A tampered file inside the archive is rejected.
     const f2 = await setup.download({ ...d, url: 'https://example.invalid/pkg2.tar.bz2' }, { fetchImpl: fakeFetch(body) });
     await assert.rejects(setup.extract(f2, { ...d, files: [{ path: 'pkg/w.onnx', bytes: 1, sha256: '1'.repeat(64) }] }), /checksum mismatch after extraction/);
+    assert.ok(!readdirSync(path.join(home, 'speech')).some((n: string) => n.startsWith('.staging')), 'staging removed');
   } finally { if (prev === undefined) delete process.env.FRAME_HOME; else process.env.FRAME_HOME = prev; rmSync(home, { recursive: true, force: true }); rmSync(src, { recursive: true, force: true }); }
 });
 
