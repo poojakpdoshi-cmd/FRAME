@@ -1031,7 +1031,7 @@ export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { ran
     }
     safeOut = await resolveSafePath(inp.out, ctx.project, ctx.outRoots, 'render output');
   }
-  const opts: RenderOptions = { preview, range, quality: inp.quality, out: safeOut, alpha: inp.alpha, parallel: inp.parallel, encoder: inp.encoder };
+  const opts: RenderOptions = { preview, range, quality: inp.quality, out: safeOut, alpha: inp.alpha, parallel: inp.parallel, encoder: inp.encoder, ...(inp.memoryBudgetMB && { memoryBudgetMB: inp.memoryBudgetMB }) };
   if (!opts.out && !opts.alpha) opts.out = p.rendersPath(`r${rev}${preview ? '-preview' : ''}${range ? `-${range.map((x) => r2(x, inp.scene !== undefined ? 3 : 1)).join('-')}` : ''}.mp4`);
   const job = await startJob(p, 'render', rev, { ...opts }, async (signal, progress) => {
     const res = await renderTimeline(p, tl, transcripts, opts, { signal, onProgress: progress });

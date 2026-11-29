@@ -46,6 +46,8 @@ export interface ProductionInput {
   /** Run through this stage (default: inspect + correct; `final` renders the full-quality output). */
   until?: Stage;
   semantic?: boolean;
+  /** Phase 9: resource budget — peak memory (MB) allowed for concurrent render units. */
+  memoryMB?: number;
   /** Phase 9: return one section of a production (status/report): ask | decisions | quality | routes | timeline | stage:<name>. */
   section?: string;
   /** Phase 9: reuse an approved profile (style, constraints, structure when the transcript is unchanged). */
@@ -188,6 +190,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   let analysis: Awaited<ReturnType<typeof api.footageAnalysis>>['analysis'] | undefined;
   let words: { w: string; s: number; e: number }[] = [];
   let approx = false, unverified: string | undefined, analysisCached = false;
+  const budget = inp.memoryMB ? { memoryBudgetMB: inp.memoryMB } : {};
   // One runner per production: a lock file with the owner pid; a dead owner's lock is reclaimed.
   const lock = file(p.root, pr.id).replace(/\.json$/, '.lock');
   if (RUNNING.has(lock)) throw new TmepError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
@@ -319,7 +322,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       }
       case 'preview': {
         const out = path.join(p.root, 'renders', `${pr.id}-preview.mp4`);
-        const r = await api.render(ctx, { out, preview: true, wait: 600 }) as { state: string; out?: string; s?: number };
+        const r = await api.render(ctx, { out, preview: true, wait: 600, ...budget }) as { state: string; out?: string; s?: number };
         if (r.state !== 'done') throw new TmepError('E_INTERNAL', `preview render ${r.state}`);
         return { file: path.relative(p.root, out), seconds: r.s };
       }
@@ -327,7 +330,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       case 'correct': return correct();
       case 'final': {
         const out = path.join(p.root, 'renders', `${pr.id}.mp4`);
-        const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600 }) as { state: string; s?: number };
+        const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600, ...budget }) as { state: string; s?: number };
         if (r.state !== 'done') throw new TmepError('E_INTERNAL', `final render ${r.state}`);
         return { file: path.relative(p.root, out), seconds: r.s };
       }
@@ -369,7 +372,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         let preview: string | undefined;
         if (f.at) {
           const out = path.join(p.root, 'renders', `${pr.id}-fix-${r.rev}.mp4`), tp = Date.now();
-          const rr = await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600 }).catch((e: Error) => ({ state: `failed: ${e.message}` })) as { state: string };
+          const rr = await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600, ...budget }).catch((e: Error) => ({ state: `failed: ${e.message}` })) as { state: string };
           previewMs += Date.now() - tp;
           if (rr.state !== 'done') { await api.edit(ctx, { checkout: base }); attempts.push({ finding: sig(f), ops, verdict: 'rejected', reason: `preview of the affected range ${rr.state}` }); continue; }
           preview = path.relative(p.root, out);
@@ -392,7 +395,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       const conflict = conflicts(f.fixOps!, pr.constraints) ?? (f.fixOps!.some((o) => o.op === 'punch' || o.op === 'zoom') && !pr.strategy?.zooms.allowed ? `zooms are off in the ${pr.genre} strategy` : undefined);
       if (conflict) { creative.push({ finding: sig(f), verdict: 'refused', reason: conflict }); continue; }
       const r = await api.edit(ctx, { ops: f.fixOps!, note: `production ${pr.id}: creative revision ${f.code}` }) as { rev: number };
-      if (f.at) { const out = path.join(p.root, 'renders', `${pr.id}-alt-${r.rev}.mp4`); await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600 }).catch(() => undefined); }
+      if (f.at) { const out = path.join(p.root, 'renders', `${pr.id}-alt-${r.rev}.mp4`); await api.render(ctx, { out, preview: true, range: [Math.max(0, f.at[0] - 0.5), f.at[1] + 0.5], wait: 600, ...budget }).catch(() => undefined); }
       const next = prioritize(await qa(null));
       const was = new Set(findings.map(sig)), introduced = next.filter((x) => !was.has(sig(x)) && x.severity !== 'info').map(sig);
       const ok = !next.some((x) => sig(x) === sig(f)) && !introduced.length;
@@ -536,7 +539,9 @@ function routesFor(pr: Production, a: FootageAnalysis, words: number, q: { appro
   rs.push(route({ task: 'footage analysis', cached: q.analysisCached, deterministic: true }));
   rs.push(route({ task: 'transcript', needsReview: !!(q.unverified || q.approx) && s?.captions.burn === true && pr.constraints.captions !== true, deterministic: words > 0 }));
   rs.push(route({ task: 'shots, silences, loudness, pacing', deterministic: true }));
-  for (const t of a.inferred.sceneTypes ?? []) if (t.evidence.some((e) => /classifier/.test(e))) rs.push(route({ task: `scene type ${t.shot}`, confidence: t.confidence, threshold: 0.4 }));
+  // Scene types are hints for the brief; abstentions need no outside answer, so they are summarized, not asked.
+  const sc = (a.inferred.sceneTypes ?? []).filter((t) => t.evidence.some((e) => /classifier/.test(e)));
+  if (sc.length) rs.push({ task: 'scene types', tier: 'local-light', reason: `${sc.filter((t) => t.label !== 'other').length} of ${sc.length} shots labelled ≥ 0.4 confidence; the rest abstained (hints only, no question needed)` });
   const sp = a.inferred.speakers;
   if (sp) rs.push(sp.abstained ? route({ task: 'active speaker', confidence: sp.coverage ?? 0, threshold: 0.25 }) : route({ task: 'active speaker', heavyAvailable: true, heavyJustified: true }));
   else rs.push(route({ task: 'framing', deterministic: true, heuristic: true }));
