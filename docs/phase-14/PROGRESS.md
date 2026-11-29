@@ -53,7 +53,7 @@ These composable primitives already exist as public ops:
 Phase 14 adds the **reasoning** that chooses among them from boundary evidence. No new hard-coded effect was added. Speed ramps, freezes, parallax and match transformations are **not yet chosen automatically** (the engine supports them; the decision rules don't exist).
 
 ## Validation
-`tsc` clean · unit RESULTS_UNIT · e2e RESULTS_E2E. New tests:
+`tsc` clean · unit 321/321 · e2e 94/94, both run with `FRAME_REQUIRE_BROWSER=1`. New tests:
 - `packages/story/test/temporal.test.ts` (roles, decisions, budget priority, opt-out, cues);
 - `packages/media/test/capture-security.test.ts` (SSRF, redirects);
 - `tests/phase14-temporal.test.ts` (public production → executed transitions and audio bridge → render → audiovisual Inspector clean → user opt-out).
