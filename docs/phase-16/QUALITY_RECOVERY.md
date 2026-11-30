@@ -32,6 +32,7 @@ A director (any capable model, or a human editor) now reads compact evidence and
 - **Persistence and selectivity:** the direction lives in the production. It is an input only of the assets, motion and fine stages, so a new direction never recomputes strategy or rough cut, and unchanged render units are reused. Unrelated revisions keep it.
 - **Per-beat accounting:** `section:"direction"` lists each beat as compiled (with its span) or refused (with the reason, e.g. "asset L2 is stock, not a genuine capture"; an unspoken phrase is reported, not guessed).
 - **Test:** `tests/phase16-direction.test.ts` covers the mechanism, on synthetic footage.
+- **Validation after this change:** `tsc` clean; unit 333/333; e2e **98/98** (`FRAME_REQUIRE_BROWSER=1`).
 
 This enables version C. It does not by itself make videos better: the improvement depends on the director's judgement and on genuine material, and must be shown on real footage.
 
