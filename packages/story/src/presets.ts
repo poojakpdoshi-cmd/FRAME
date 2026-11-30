@@ -945,41 +945,53 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     const headFloorPx = Math.max(bodyBasePx * 1.6, Math.round(px(P.scale.head)));
     const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.015 : area.y + area.h / 2;
 
-    const measured = blocks.map((blk, idx) => {
-      if (blk.kind === 'rule') return { blk, idx, h: 0.014, w: innerW * 0.35 };
-      if (blk.kind === 'icon') { const s = 0.06; return { blk, idx, h: (s * W) / H, w: s }; }
-      if (blk.kind === 'media') {
-        const mh = portrait ? 0.16 : 0.34;
-        const mw = Math.min(innerW, (mh * H * (blk.aspect ?? 16 / 9)) / W);
-        return { blk, idx, h: mh, w: mw };
-      }
-      if (blk.kind === 'stat') {
-        const val = `${blk.value ?? '100'}${blk.unit ?? ''}`;
-        const vFit = fitText(val, 'display', innerW * W, px(P.scale.hero) * 1.25, px(P.scale.hero), Math.max(38, headFloorPx), 1);
-        const lFit = blk.label ? fitText(blk.label, P.body, innerW * W, px(P.scale.sub) * 2.2, Math.round(px(P.scale.sub)), 20, 2) : undefined;
-        const vh = (vFit.lineH + 6) / H, lh = lFit ? (lFit.lines * lFit.size * 1.22 + 6) / H : 0;
-        return { blk, idx, h: vh + lh + 0.008, w: innerW, vFit, lFit, vh, lh, val };
-      }
-      if (blk.kind === 'list') {
-        const rows = blk.items ?? [];
-        const rf = fitText(rows[0] ?? 'Item', P.body, innerW * W, bodyBasePx * 1.6, bodyBasePx, 20, 1);
-        return { blk, idx, h: rows.length * ((rf.lineH + 10) / H) + 0.01, w: innerW, rf };
-      }
-      const txt = blk.text ?? '';
-      const isKicker = blk.kind === 'kicker' || blk.kind === 'badge';
-      const isHead = blk.kind === 'headline';
-      const maxPx = isHead ? (blk.sizeTier === 'hero' ? px(P.scale.hero) : headFloorPx) : isKicker ? Math.max(22, px(P.scale.label * 1.15)) : bodyBasePx;
-      const minPx = isHead ? Math.max(28, Math.round(bodyBasePx * 1.6)) : isKicker ? 20 : 20;
-      const fontRole = isHead ? P.head : P.body;
-      const f = fitText(txt, fontRole, innerW * W, maxPx * (isHead ? 3.2 : 3.5), maxPx, minPx, isHead ? 3 : isKicker ? 1 : 3);
-      const bw = Math.min(innerW, Math.max(innerW * 0.28, balancedWidth(txt, fontRole, f.size, innerW * W) / W + (blk.kind === 'badge' ? 0.05 : 0.01)));
-      return { blk, idx, h: (f.lines * f.size * 1.22 + (blk.kind === 'badge' ? 20 : 6)) / H, w: bw, f, fontRole };
-    });
+    const measureBlocks = (sc: number) => {
+      const bPx = Math.max(16, Math.round(bodyBasePx * sc));
+      const hPx = Math.max(Math.round(bPx * 1.6), Math.round(headFloorPx * sc));
+      return blocks.map((blk, idx) => {
+        if (blk.kind === 'rule') return { blk, idx, h: Math.max(0.008, 0.014 * sc), w: innerW * 0.35 };
+        if (blk.kind === 'icon') { const s = Math.max(0.036, 0.06 * sc); return { blk, idx, h: (s * W) / H, w: s }; }
+        if (blk.kind === 'media') {
+          const mh = (portrait ? 0.16 : 0.34) * sc;
+          const mw = Math.min(innerW, (mh * H * (blk.aspect ?? 16 / 9)) / W);
+          return { blk, idx, h: mh, w: mw };
+        }
+        if (blk.kind === 'stat') {
+          const val = `${blk.value ?? '100'}${blk.unit ?? ''}`;
+          const vFit = fitText(val, 'display', innerW * W, px(P.scale.hero) * 1.25 * sc, px(P.scale.hero) * sc, Math.max(28, hPx), 1);
+          const lFit = blk.label ? fitText(blk.label, P.body, innerW * W, px(P.scale.sub) * 2.2 * sc, Math.max(14, Math.round(px(P.scale.sub) * sc)), 14, 2) : undefined;
+          const vh = (vFit.lineH + 6) / H, lh = lFit ? (lFit.lines * lFit.size * 1.22 + 6) / H : 0;
+          return { blk, idx, h: vh + lh + 0.008, w: innerW, vFit, lFit, vh, lh, val };
+        }
+        if (blk.kind === 'list') {
+          const rows = blk.items ?? [];
+          const rf = fitText(rows[0] ?? 'Item', P.body, innerW * W, bPx * 1.6, bPx, 14, 1);
+          return { blk, idx, h: rows.length * ((rf.lineH + 8) / H) + 0.008, w: innerW, rf };
+        }
+        const txt = blk.text ?? '';
+        const isKicker = blk.kind === 'kicker' || blk.kind === 'badge';
+        const isHead = blk.kind === 'headline';
+        const maxPx = isHead ? (blk.sizeTier === 'hero' ? Math.round(px(P.scale.hero) * sc) : hPx) : isKicker ? Math.max(18, Math.round(px(P.scale.label * 1.15) * sc)) : bPx;
+        const minPx = isHead ? Math.max(24, Math.round(bPx * 1.6)) : 16;
+        const fontRole = isHead ? P.head : P.body;
+        const f = fitText(txt, fontRole, innerW * W, maxPx * (isHead ? 3.2 : 3.5), maxPx, minPx, isHead ? 3 : isKicker ? 1 : 3);
+        const bw = Math.min(innerW, Math.max(innerW * 0.28, balancedWidth(txt, fontRole, f.size, innerW * W) / W + (blk.kind === 'badge' ? 0.06 : 0.015)));
+        return { blk, idx, h: (f.lines * f.size * 1.24 + (blk.kind === 'badge' ? 24 : 8)) / H, w: bw, f, fontRole };
+      });
+    };
 
-    const gap = 0.012;
+    let gap = 0.012;
+    let measured = measureBlocks(1);
+    const maxAvailH = (cap === 'lower' ? Math.max(0.4, capTop - (area.y - area.h / 2) - 0.02) : area.h) * 0.88;
+    const rawTotal = (ms: typeof measured, g: number) => ms.reduce((s, x) => s + x.h, 0) + Math.max(0, ms.length - 1) * g + padY * 2;
+    if (!isCols && rawTotal(measured, gap) > maxAvailH) {
+      gap = 0.006;
+      const ratioFit = Math.max(0.5, Math.min(0.95, (maxAvailH - padY * 2) / Math.max(1e-6, measured.reduce((s, x) => s + x.h, 0))));
+      measured = measureBlocks(ratioFit);
+    }
     const totalH = isCols
-      ? Math.min(area.h * 0.72, Math.max(0.28, measured.reduce((m, x) => Math.max(m, x.h), 0)) + padY * 2)
-      : Math.min(area.h * 0.85, measured.reduce((s, x) => s + x.h, 0) + Math.max(0, measured.length - 1) * gap + padY * 2);
+      ? Math.min(maxAvailH, Math.max(0.28, measured.reduce((m, x) => Math.max(m, x.h), 0)) + padY * 2)
+      : Math.max(rawTotal(measured, gap), Math.min(maxAvailH, rawTotal(measured, gap)));
     const defaultPrefer = isBandTop ? { x: area.x, y: area.y - area.h / 2 + totalH / 2 + 0.01 }
       : isBandLower ? { x: area.x, y: capTop - totalH / 2 - 0.01 }
       : { x: area.x, y: portrait ? Math.min(0.30, area.y - area.h / 2 + totalH / 2 + 0.01) : 0.42 };
