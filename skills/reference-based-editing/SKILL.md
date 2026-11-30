@@ -1,24 +1,33 @@
 ---
 name: reference-based-editing
-description: Extract reference cut pacing, shot-scale distribution, palette, and typography cues to guide FRAME productions.
+description: Analyze a reference video's cut cadence, shot-scale distribution, extracted k-means palette, and typography cues, and translate them into FRAME tokens without copying flaws.
 ---
 
 # Reference-Based Editing
 
 ## When & Why
-Use when the user supplies a reference clip/reel (`reference` asset) to inform pacing, shot variety, and visual colour/typography direction (`video_reference` + `video_plan`).
+Use when the user provides a benchmark clip, competitor reel, or stylistic reference (`reference` asset) to guide rhythm, colour mood, framing scale, and typography treatment (`video_reference` + `video_plan`).
 
-## Supported Capabilities (`reference.ts`, `style.ts`, `director.ts`, `production.ts`)
-- **Pacing & Cuts**: `video_reference {asset}` extracts `cutCount`, `cuts[]`, `meanShotSec`, `medianShotSec`, `cutsPerMinute`, and `pacing`.
-- **Visual Style Profile (`style: true`)**: extracts:
-  - `shotDistribution`: proportion of `wide`, `medium`, and `close` framings across shots.
-  - `palette`: 5-cluster RGB k-means colour palette (`extractReferencePalette`: dominant background/panel tones + accent hues).
-  - Typography hints (`typography.position` / contrast) filtered safely against presenter & safe-zone constraints.
-- **Production Integration**: pass `reference: "<assetId>"` to `video_plan {mode:"produce"}` — `production.ts` merges the extracted palette accent (`constraints.brand`) and pacing rhythm without forcing cuts mid-word.
+## Professional Craft Rules
+- **Distill principles, never copy blindly**: Extract what makes the reference effective—shot scale mix (`wide`/`medium`/`close`), transition restraint, colour temperature/accent energy, and caption/graphic band density—while adapting cleanly to your footage resolution and presenter faces.
+- **Run full visual style extraction (`style: true`)**:
+  - `pacing`: `cutsPerMinute`, `meanShotSec`, `medianShotSec`.
+  - `shotDistribution`: proportion of wide, medium, and close framings to mirror shot variety.
+  - `palette`: 5-swatch k-means colour extraction (`extractReferencePalette`: dark surface, highlight, dominant accent, secondary hue).
+  - `typography`: vertical caption/headline zone placement.
+- **Filter through readability & legibility gates**: Always verify WCAG contrast (`>= 4.5:1` body, `>= 3:1` display) when importing reference accents onto brighter or darker raw footage.
 
-## Common Mistakes & Prohibitions
-- **Never override safety/legibility blindly**: adopt reference palette accents and pacing only while keeping text contrast `>= 3:1/4.5:1` and presenter boxes clear.
-- **No mid-word slicing**: shot durations follow pause/sentence boundaries (`>= 0.35s`) even when reference pacing is fast.
+## Common Failure Patterns
+- Extracting pacing only (`style` omitted) and missing the colour palette and shot-size distribution.
+- Forcing rapid 1-second jump cuts from a music montage onto slow complex speech (`clipped-word` / `frantic-pacing`).
+- Applying a reference accent blindly onto low-contrast footage without a translucent backing plate.
 
-## Required Validation
-Run `video_inspect {what:"review"}` and `video_inspect {what:"timeline"}` to verify shot cadence, colour harmony, and unclipped speech.
+## Executable FRAME Operations
+- Full style inspection before planning:
+  `video_reference { asset: "vref", style: true }`.
+- Wire reference directly into a production:
+  `video_plan { mode: "produce", action: "start", asset: "v1", reference: "vref", genre: "informative", goal: "..." }`.
+- Look replication (saturation adjustments bounded cleanly): add `allowLook: true` in `constraints` only when the user authorizes grading.
+
+## Expected Result & Verification
+The edited production echoes the reference's tonal palette, visual density, and shot scale rhythm while keeping speech whole, faces clear, and contrast legible. Inspect `section: "decisions"` and compare rendered frames via `video_inspect { what: "review" }`.

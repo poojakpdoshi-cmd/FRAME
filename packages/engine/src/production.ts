@@ -812,8 +812,11 @@ export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input';
     const kind = /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour|\bshot scale\b/i.test(q) ? 'creative' as const : 'input' as const;
     const see = /caption|transcript|subtitles/i.test(q) ? 'typography-and-captions'
       : /colour|look|grade/i.test(q) ? 'colour-grading'
-      : /music|audio|loud|duck/i.test(q) ? 'audio-post-production'
-      : /capture|asset|library|screen|product/i.test(q) ? 'visual-asset-selection'
+      : /music|bpm|track/i.test(q) ? 'music-intelligence'
+      : /audio|loud|duck|sfx/i.test(q) ? 'sound-design'
+      : /shot scale|headroom|eyeline|split screen|framing/i.test(q) ? 'subject-framing'
+      : /hook|pacing|structure|cta/i.test(q) ? 'narrative-pacing'
+      : /capture|asset|library|screen|product|ui/i.test(q) ? 'interface-animation'
       : kind === 'creative' ? 'creative-direction'
       : 'frame-production';
     return { kind, q: q.length > 160 ? `${q.slice(0, 157)}…` : q, see };

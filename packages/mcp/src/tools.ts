@@ -69,8 +69,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'video_help',
-    description: 'Reference: workflow|production|direction|design|motion|ops|anchors|presets|templates|sfx|icons|captions|storyboard|scene.',
-    schema: obj({ topic: str().optional(), schema: bool().optional() }),
+    description: 'Reference & selective skill router: workflow|skills|production|direction|design|motion|ops|anchors|presets|templates|sfx|icons|captions|storyboard|scene. Pass topic="skills" with need/genre/stage/beat to retrieve only the 2-4 most relevant frame://skills/<slug> resources.',
+    schema: obj({ topic: str().optional(), schema: bool().optional(), need: str().optional(), genre: str().optional(), stage: str().optional(), beat: str().optional(), max: num({ int: true, min: 1, max: 6 }).optional() }),
     annotations: { readOnlyHint: true },
   },
   {

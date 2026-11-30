@@ -21,10 +21,15 @@ test('all skills and INDEX.md are accurate: no Planned claims and only real MCP 
   assert.match(indexText, /FRAME Skills Index/);
   for (const tool of VALID_TOOLS) assert.ok(indexText.includes(tool), `INDEX.md missing tool ${tool}`);
 
-  const dirs = (await fsp.readdir(SKILLS_DIR, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
-  assert.ok(dirs.length >= 21, `expected >= 21 skills (16 updated + 5 new), got ${dirs.length}`);
-  for (const name of ['product-demo', 'podcast', 'documentary', 'commercial', 'vlog', 'creative-direction', 'quality-control']) {
+  const dirs = (await fsp.readdir(SKILLS_DIR, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  assert.ok(dirs.length >= 37, `expected >= 37 specialized skills (21 base + 16 deep craft skills), got ${dirs.length}`);
+  for (const name of ['product-demo', 'podcast', 'documentary', 'commercial', 'vlog', 'creative-direction', 'quality-control', 'graphic-design', 'visual-hierarchy', 'font-pairing', 'kinetic-typography', 'motion-choreography', 'animation-principles', 'layered-compositions', 'cinematography', 'subject-framing', 'contextual-broll', 'interface-animation', 'creative-transitions', 'sound-design', 'music-intelligence', 'narrative-pacing', 'creative-criticism']) {
     assert.ok(dirs.includes(name), `missing expected skill directory ${name}`);
+  }
+  const manifest = JSON.parse(await fsp.readFile(path.join(SKILLS_DIR, 'manifest.json'), 'utf8')) as { slug: string; triggers: string[]; summary: string }[];
+  assert.deepEqual(manifest.map((x) => x.slug).sort(), dirs, 'skills/manifest.json must match skills/ directories 1-to-1');
+  for (const entry of manifest) {
+    assert.ok(entry.triggers.length >= 3 && entry.summary.length >= 20, `manifest entry ${entry.slug} lacks triggers or summary`);
   }
 
   for (const file of [path.join(SKILLS_DIR, 'INDEX.md'), ...dirs.map((d) => path.join(SKILLS_DIR, d, 'SKILL.md'))]) {
@@ -67,7 +72,7 @@ test('MCP resources (frame://skills/*), prompts, and extended video_help topics 
     assert.match(pGet.result.messages[0].content.text, /Stitch/);
     assert.match(pGet.result.messages[0].content.text, /what:"review"/);
 
-    for (const topic of ['workflow', 'production', 'direction', 'design', 'motion', 'presets', 'scene']) {
+    for (const topic of ['workflow', 'skills', 'production', 'direction', 'design', 'motion', 'presets', 'scene']) {
       const h = (await srv.handle({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'video_help', arguments: { topic } } })) as any;
       assert.equal(h.result.isError, undefined, `video_help ${topic} errored`);
       assert.ok(estimateTokens(h.result.content[0].text) < 900, `video_help ${topic} unexpectedly large`);
@@ -75,6 +80,27 @@ test('MCP resources (frame://skills/*), prompts, and extended video_help topics 
     const dirHelp = JSON.parse(((await srv.handle({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'video_help', arguments: { topic: 'direction' } } })) as any).result.content[0].text);
     assert.equal(dirHelp.schema, 'frame.direction/2');
     assert.ok(dirHelp.beatKinds.includes('end_card'));
+
+    // Selective skill routing on unfamiliar creative tasks retrieves top 2-3 pertinent skills without loading full library
+    const queries: [Record<string, unknown>, string[]][] = [
+      [{ need: 'dark mode SaaS changelog kinetic typography reveal with zoomed UI cursor click', max: 3 }, ['interface-animation', 'kinetic-typography', 'product-demo']],
+      [{ need: 'sparse observational architectural documentary J-cuts and dialogue room tone', genre: 'documentary', max: 3 }, ['creative-transitions', 'sound-design', 'documentary']],
+      [{ need: 'bright minimal founders interview with editorial serif font pairing and negative space', max: 3 }, ['font-pairing', 'graphic-design']],
+      [{ need: 'beat-synced commercial highlight edit with speed ramp and music ducking', max: 3 }, ['music-intelligence', 'sound-design', 'commercial']],
+    ];
+    for (const [args, expectedAny] of queries) {
+      const resp = (await srv.handle({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'video_help', arguments: { topic: 'skills', ...args } } })) as any;
+      const body = resp.result.content[0].text;
+      assert.ok(estimateTokens(body) < 850, `selective routing response too large (${body.length} chars)`);
+      const parsed = JSON.parse(body) as { totalAvailable: number; recommended: { slug: string; uri: string }[] };
+      assert.ok(parsed.totalAvailable >= 37);
+      assert.ok(parsed.recommended.length <= 3 && parsed.recommended.length >= 1);
+      assert.ok(expectedAny.some((slug) => parsed.recommended.some((r) => r.slug === slug)), `query ${JSON.stringify(args)} missed expected skills (${parsed.recommended.map((r) => r.slug).join(', ')})`);
+    }
+    const sceneHelp = JSON.parse(((await srv.handle({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'video_help', arguments: { topic: 'scene' } } })) as any).result.content[0].text);
+    assert.match(sceneHelp.fields, /\bduration\b/);
+    assert.match(sceneHelp.fields, /\bellipse\b/);
+    assert.ok(!/\bd\b.*bg/.test(sceneHelp.fields), 'scene help should not carry stale d/bg schema names');
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });
   }

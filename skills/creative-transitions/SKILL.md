@@ -1,0 +1,32 @@
+---
+name: creative-transitions
+description: Choose and craft cuts, J/L audio bridges, cut-in framing changes, scene wipes, and masked transitions based on timeline evidence and audio handles.
+---
+
+# Creative Transitions
+
+## When & Why
+Apply when connecting clips across scene boundaries, time skips, speaker switches, or section transitions. Default to straight cuts for continuous talking-head sentences; reserve dissolves, J/L-cuts, wipes, and `wipe-circle` iris transitions for intentional shifts in time, location, or narrative act.
+
+## Professional Craft Rules
+- **Match transition to boundary type (`section: "temporal"`)**:
+  - *Continuous speech without silent handles (`< 0.15 s` on both sides)*: Never force FFmpeg `xfade` across mid-word audio (it swallows syllables or refuses). Instead mark the section turn via **J/L audio lead**, a **held `shot` cut-in** (`1.15–1.3x`), or a **section `chapter` bumper**.
+  - *Time/location jump with handles*: Use crisp `fade`, `wipe-circle`, or directional `wipeleft`/`smoothleft` (`0.25–0.45 s`), avoiding repeating identical gimmick transitions three cuts running (`transition-repetition`).
+  - *J-cut (`jcut`)*: Let the next speaker or room/B-roll atmosphere lead `0.3–0.6 s` before the video cut so edits glide seamlessly without abrupt audio cliffs.
+- **Snap beat transitions when underscored**: Align section dissolves or scene bumpers to nearest downbeat (`b:N` anchor or `snap: true`) when music carries strong pulse.
+
+## Common Failure Patterns
+- Dropping `dissolve` or `wipe` onto every single pause cut across one monologue (`repetitive-pattern`, `transition-density`).
+- Trying to insert `0.5 s` cross-dissolves across clips with zero tail/head audio handle, triggering runtime clamp/skip or clipping dialogue.
+- Using slow 1.5 s fades in fast-paced product reels.
+
+## Executable FRAME Operations
+- Inspect measured boundary evidence & alternatives first: `video_plan { mode: "produce", section: "temporal" }`.
+- Explicit director transition (`transitions: "director"` protects manual choices):
+  `{ "at": "c:c3", "kind": "transition", "type": "wipe-circle", "d": 0.4 }`.
+- J-cut audio lead & stabilized scene cut via `video_edit`:
+  `{ "op": "jcut", "clip": "c2", "lead": 0.35 }`.
+- Continuous-speech section pivot (no `xfade`): pair `{ "kind": "shot", "shot": "close", "at": "@section" }` with `{ "kind": "chapter", "title": "Part 2", "at": "@section", "d": 1.8 }`.
+
+## Expected Result & Verification
+Edits flow invisibly during dialogue, signal clear act transitions without flashy clichés, and never clip spoken syllables at cut boundaries. Verify zero `clipped-word` or `transition-repetition` findings in `video_inspect { what: "qa" }` and audit cut edges (`±0.3 s`) via `video_inspect { what: "review" }`.

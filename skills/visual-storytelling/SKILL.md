@@ -1,22 +1,31 @@
 ---
 name: visual-storytelling
-description: Turn transcripts, scripts, multi-source footage, or storyboards into structured visual narratives in FRAME.
+description: Turn transcripts, scripts, multi-source footage, or storyboards into clear visual narratives with show-don't-tell proof and narrative arcs.
 ---
 
 # Visual Storytelling
 
 ## When & Why
-Use when turning raw narration, multi-clip footage, or written scripts into clear narrative arcs with purposeful visual beats.
+Apply when turning raw narration, multi-clip footage, or written scripts into clear narrative arcs with purposeful visual beats. Never force visual gimmicks onto calm reflective statements where direct eye contact carries emotional weight.
 
-## Narrative Entry Points (Exact MCP Surface)
-- **Production pipeline (`video_plan {mode:"produce"}`)**: supply `understanding` (`frame.understanding/1`), inspect `section:"script"` (each sentence labeled with editorial `role`: `hook|setup|proof|payoff|cta`), and author a `frame.direction/2` beat sheet linking spoken ideas to visual proof, comparisons, chapters, and payoffs.
-- **Multi-source / Long-form (`assets:[...]`)**: automatic clip selection, chapter detection, take deduping, and narrative reordering (`constraints.chapters`).
-- **Script / Storyboard / Intent**: `video_plan {script: "..."}`, `video_plan {storyboard: {...}}`, or `video_plan {intent: {...}}` (`process`, `explanation`, `comparison`, `custom`, plus all 17 `PRESET_KINDS`).
+## Professional Craft Rules
+- **Show don't tell**: Whenever speech asserts a benchmark, UI behavior, transformation, or step flow, pair it with observable visual evidence (`stat_counter`, `compare`, `ui_demo`, `media_focus`, `animated_diagram`, `broll`) rather than passive lower-thirds.
+- **Structure every narrative in clear visual acts**:
+  1. *Hook (`0–2 s`)*: Open immediately on the sharpest viewer problem, payoff promise, or genuine result (`hook` beat or crisp spoken line).
+  2. *Setup / Context*: Orient quickly without meandering greetings.
+  3. *Proof / Mechanism (`3–7 s` change cadence in shorts)*: Alternate shot framing, concrete visuals, `compare` contrasts, and step-by-step progressive `list` reveals.
+  4. *CTA (`final 15–20%`)*: Close decisively with one clear next action (`end_card`).
+- **Preserve authentic source moments**: Leave poignant reactions, physical demonstrations, or dramatic pauses un-cluttered (`preserve` beat).
 
-## Story & Pacing Standards
-- **Hook within `0-2s`**: open with the strongest claim, outcome, or visual intrigue (`weak-hook` QA gate) — never waste the opener on throat-clearing ("So today guys...").
-- **Earn every cut and graphic**: avoid mid-video CTAs (`cta-misplaced`), duplicate caption+title text (`caption-duplicates-title`), and unillustrated product mentions (`product-not-demonstrated`).
-- **Rhythm**: vary pacing across acts (`setup` breathing room -> tight `proof` with visuals/UI -> clean `end_card` CTA in final 20%).
+## Common Failure Patterns
+- Decorating generic filler phrases with noisy plates while leaving concrete product claims invisible (`product-not-demonstrated`).
+- Duplicating the exact words spoken in captions inside a competing mid-screen title (`caption-duplicates-title`).
+- Placing a call-to-action mid-video before delivering proof (`cta-misplaced`).
 
-## Required Validation
-Review `section:"chapters"` / `section:"script"` flow and verify every beat visually with `video_inspect {what:"review"}` before final export.
+## Executable FRAME Operations
+- Inspect sentence roles first: `video_plan { mode: "produce", action: "status", id: "...", section: "script" }` (labels: `hook`, `setup`, `point`, `example`, `payoff`, `cta`).
+- Author structural sequence + creative direction in `frame.direction/2` alongside semantic overrides via `frame.understanding/1`.
+- Script / Storyboard entry points: `video_plan { script: "..." }`, `video_plan { storyboard: { ... } }`, or `video_plan { intent: { ... } }`.
+
+## Expected Result & Verification
+Every narrative beat flows logically from hook through proof to closing CTA without redundant overlays or unillustrated product claims. Review `section: "script"` and `section: "opportunities"` and verify rendered frames via `video_inspect { what: "review" }`.
