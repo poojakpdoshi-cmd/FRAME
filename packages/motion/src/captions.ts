@@ -3,7 +3,7 @@
  * Uses measured glyph widths, phrase-aware line breaking, safe-zone clamping,
  * and zero-reflow active-word highlighting.
  */
-import type { Captions, TlWord } from '../../core/src/index.ts';
+import type { Captions, Timeline, TlWord } from '../../core/src/index.ts';
 import { AssDoc, tagColor, escapeText, ms } from './ass.ts';
 import { canvasModule } from './vector.ts';
 import { transliterateWord, hasDevanagari } from '../../speech/src/hinglish.ts';
@@ -26,6 +26,16 @@ export interface CaptionLayoutOptions {
   safeTop?: number;
   safeBottom?: number;
   reservePresenter?: { x: number; y: number; w: number; h: number };
+  avoidZones?: { x: number; y: number; w: number; h: number }[];
+}
+
+/** Collect foreground graphic boxes from timeline scenes so captions never relocate on top of upper graphics. */
+export function sceneCaptionAvoidZones(tl: Timeline): { x: number; y: number; w: number; h: number }[] {
+  return (tl.scenes ?? []).flatMap((s) =>
+    s.spec.layers
+      .filter((l) => l.kind !== 'video' && (l.w < 0.96 || l.h < 0.96))
+      .map((l) => ({ x: l.x, y: l.y, w: l.w, h: l.h })),
+  );
 }
 
 export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLayoutOptions = {}): CaptionLayout {
@@ -47,7 +57,14 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
   // Clamp within platform safe zones
   y = Math.max(safeTop + halfH, Math.min(h - safeBottom - halfH, y));
 
-  // Avoid reserved presenter region if provided
+  const hitsZone = (cy: number) =>
+    (opts.avoidZones ?? []).some((z) => {
+      const zTop = (z.y - z.h / 2) * h;
+      const zBot = (z.y + z.h / 2) * h;
+      return cy + halfH > zTop && cy - halfH < zBot;
+    });
+
+  // Avoid reserved presenter region if provided (without jumping over active graphic overlays)
   if (opts.reservePresenter) {
     const rp = opts.reservePresenter;
     const rpTop = (rp.y - rp.h / 2) * h;
@@ -55,8 +72,16 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
     if (y + halfH > rpTop && y - halfH < rpBot) {
       const above = rpTop - halfH - 12;
       const below = rpBot + halfH + 12;
-      if (above >= safeTop + halfH) y = above;
-      else if (below <= h - safeBottom - halfH) y = below;
+      const aboveOk = above >= safeTop + halfH && !hitsZone(above);
+      const belowLimit = opts.avoidZones?.length && c.pos === 'lower' ? Math.max(h - safeBottom - halfH, h * 0.84 - halfH) : h - safeBottom - halfH;
+      const belowOk = below <= belowLimit && !hitsZone(below);
+      if (c.pos === 'lower') {
+        if (belowOk && (!aboveOk || opts.avoidZones?.length)) y = below;
+        else if (aboveOk) y = above;
+      } else {
+        if (aboveOk) y = above;
+        else if (belowOk) y = below;
+      }
     }
   }
 

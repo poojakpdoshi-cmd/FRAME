@@ -155,12 +155,14 @@ export type ShotSize = keyof typeof SHOT_SCALE;
  * subject keeps professional headroom (~12 % of the frame) and the subject stays horizontally centred on itself.
  * Upscaling a low-resolution source costs sharpness: callers should prefer medium/close on sources ≥ 720 px wide.
  */
-export function shotFraming(subject: Box | undefined, size: ShotSize): { base: number; focus: { x: number; y: number } } {
-  const z = SHOT_SCALE[size];
-  if (!subject || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 } };
+export function shotFraming(subject: Box | undefined, size: ShotSize, srcW?: number): { base: number; focus: { x: number; y: number }; clamped?: boolean } {
+  const rawZ = SHOT_SCALE[size];
+  const clamped = Boolean(srcW && srcW < 720 && rawZ > 1.25);
+  const z = clamped ? 1.25 : rawZ;
+  if (!subject || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 }, ...(clamped && { clamped: true }) };
   const top = subject.y - subject.h / 2, headroom = 0.12;
   const clamp = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
-  return { base: z, focus: { x: clamp(subject.x), y: clamp((top * z - headroom) / (z - 1)) } };
+  return { base: z, focus: { x: clamp(subject.x), y: clamp((top * z - headroom) / (z - 1)) }, ...(clamped && { clamped: true }) };
 }
 
 /** Measured mean luma of the footage at source time t (its shot), or of the whole asset: the backdrop of overlaid type. */

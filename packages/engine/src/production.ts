@@ -16,12 +16,13 @@ import { promises as fsp } from 'node:fs';
 import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
-import { compileDirection, opSpan, script, validateDirection, type BeatResult, type Direction } from './direction.ts';
+import { compileDirection, opSpan, script, sentenceSegments, validateDirection, type BeatResult, type Direction } from './direction.ts';
 import { understandSources, combinedUnderstanding, creativeSourcePlan } from './creative-sources.ts';
 import type { LongformPlan } from '../../story/src/longform.ts';
 import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, type Acquisition, type Requirement } from './acquire.ts';
 import { describeAsset } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
+import { beatGrid } from '../../media/src/sync.ts';
 import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
@@ -29,6 +30,7 @@ import { route, routeSummary, type Route } from './router.ts';
 import { editingBrief } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
 import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy } from '../../story/src/director.ts';
+import { presenterBox } from '../../story/src/treatments.ts';
 import { understand, mergeUnderstanding, type ExternalUnderstanding, type StructuredGoal } from '../../story/src/understanding.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { captureUrl } from '../../media/src/capture.ts';
@@ -228,10 +230,59 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     if (!prev) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
     pr = prev;
     if ((action === 'status' || action === 'report') && inp.section === 'script') {
-      // The director's evidence: every sentence with a stable id, its source time and where it is in the current edit.
+      // The director's evidence: every sentence with a stable id, its source time, overlapping opportunities, and visual context.
       const tl = await p.timeline().catch(() => undefined);
       if (!tl) throw new TmepError('E_STATE', 'no edit yet: run the production at least to roughcut');
-      return { ok: 1, id: pr.id, script: script(tl, await api.transcriptsFor(p, pr.assets ?? [pr.asset]) as never) };
+      const trs = await api.transcriptsFor(p, pr.assets ?? [pr.asset]);
+      const lib = (await api.readLibrary(p)).entries;
+      const opps = [
+        ...(pr.strategy?.understanding?.opportunities ?? []),
+        ...(pr.externalUnderstanding?.opportunities ?? []),
+      ];
+      const segMap = new Map(sentenceSegments(trs as never).map((s) => [s.id, s]));
+      const ans = new Map<string, FootageAnalysis>();
+      for (const sid of pr.assets ?? [pr.asset]) {
+        const as = await p.asset(sid).catch(() => undefined);
+        if (as?.kind === 'video') {
+          const fa = await api.footageAnalysis(p, { asset: sid, faces: true }).catch(() => undefined);
+          if (fa) ans.set(sid, fa.analysis);
+        }
+      }
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      const ratio = pr.strategy?.ratio ?? '9:16';
+      const rows = script(tl, trs as never).map((row) => {
+        const seg = segMap.get(row.id);
+        const s0 = seg?.s0 ?? row.src_t, s1 = seg?.s1 ?? row.src_t;
+        const matching = opps.filter((o) => (!o.source || o.source === row.src || (row.src === pr.asset && !o.source)) && Array.isArray(o.at) && o.at[1] > s0 - 0.5 && o.at[0] < s1 + 0.5);
+        const oppIds = matching.map((o) => o.id).filter((x): x is string => typeof x === 'string' && x.length > 0);
+        const hasGenuineAsset = matching.length
+          ? matching.some((o) => !!(o.need?.found?.asset || (o.need?.query && lib.some((e) => e.genuine && e.tags.some((t) => o.need!.query.toLowerCase().includes(t))))))
+          : undefined;
+        const an = ans.get(row.src);
+        let visual: { luma?: number; presenterBox?: [number, number, number, number]; topQuiet?: boolean } | undefined;
+        if (an) {
+          const sh = an.observed.shots.find((q) => q.t1 > s0 && q.t0 < s1) ?? an.observed.shots[0];
+          const mid = (s0 + s1) / 2;
+          const fs = an.observed.faces ?? [];
+          const fNear = fs.length ? fs.reduce((a, b) => Math.abs(b.t - mid) < Math.abs(a.t - mid) ? b : a) : undefined;
+          const pb = fNear?.boxes?.[0] ?? presenterBox(an, ratio);
+          visual = {
+            ...(sh?.luma !== undefined && { luma: Math.round(sh.luma) }),
+            ...(pb && {
+              presenterBox: [r2(pb.x), r2(pb.y), r2(pb.w), r2(pb.h)] as [number, number, number, number],
+              topQuiet: (pb.y - pb.h / 2) >= 0.22,
+            }),
+          };
+        }
+        return {
+          ...row,
+          ...(seg && { srcEnd: r2(seg.s1), dur: Math.max(0.1, r2(seg.s1 - seg.s0)) }),
+          ...(oppIds.length && { opportunityIds: oppIds }),
+          ...(hasGenuineAsset !== undefined && { hasGenuineAsset }),
+          ...(visual && Object.keys(visual).length && { visual }),
+        };
+      });
+      return { ok: 1, id: pr.id, script: rows };
     }
     if (action === 'status' || action === 'report') return view(pr, ctx.detail, inp.section);
     if (action === 'approve') return approve(p.root, pr, inp.name);
@@ -505,6 +556,44 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           ? { op: 'captions', style: dirCap?.style ?? 'kinetic', pos: dirCap?.pos ?? s.captions.position, ...(dirCap?.emphasisWords && { emphasisWords: dirCap.emphasisWords }) }
           : { op: 'captions', style: 'none' };
         if ((await p.manifest()).head === 0 || !(await p.timeline().catch(() => undefined))) await api.edit(ctx, { ratio: s.ratio as never, ops: [] }).catch(() => undefined);
+        const dirStruct = Array.isArray(pr.direction?.structure) && pr.direction.structure.length ? pr.direction.structure : undefined;
+        if (dirStruct) {
+          // Compile explicit director sentence-order array into contiguous keep segments (with optional holds).
+          const lib = (await api.readLibrary(p)).entries;
+          const wb = (pr.assets ? wordsBy : { [pr.asset]: words }) as Record<string, { w: string; s: number; e: number }[]>;
+          const segMap = new Map(sentenceSegments(wb).map((seg) => [seg.id, seg]));
+          const assetDur = new Map((await p.assets()).map((x) => [x.id, x.dur]));
+          const chunks: { src: string; range: [number, number]; hold: number }[] = [];
+          for (const item of dirStruct) {
+            const sid = typeof item === 'string' ? item : item.sentence;
+            const hold = typeof item === 'object' && item.hold !== undefined ? item.hold : 0;
+            const seg = segMap.get(sid);
+            if (!seg) throw new TmepError('E_ANCHOR', `direction.structure sentence ${sid} not found`, 'see action:"status", section:"script" for valid "<src>:<n>" ids');
+            const maxDur = assetDur.get(seg.src) ?? analyses.get(seg.src)?.asset.dur ?? 3600;
+            const t0 = Math.max(0, Math.round((seg.s0 - 0.12) * 1000) / 1000);
+            const t1 = Math.min(maxDur, Math.round((seg.s1 + 0.15 + hold) * 1000) / 1000);
+            const prev = chunks[chunks.length - 1];
+            if (prev && prev.src === seg.src && prev.hold === 0 && t0 >= prev.range[0] && t0 <= prev.range[1] + 0.08) {
+              prev.range = [prev.range[0], Math.max(prev.range[1], t1)];
+              prev.hold = hold;
+            } else chunks.push({ src: seg.src, range: [t0, t1], hold });
+          }
+          const keepOps = chunks.map((ch, idx) => ({ op: 'keep', src: ch.src, ranges: [ch.range], ...(idx > 0 && { append: true }) }));
+          const prevTl = await p.timeline().catch(() => undefined);
+          const clear = prevTl ? [...prevTl.broll, ...prevTl.gfx, ...prevTl.sfx, ...(prevTl.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id })) : [];
+          const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...keepOps, ...clear, captionSetup, ...fixOpsList], 'director structure rough cut');
+          if (pr.assets) {
+            pr.plan = creativeSourcePlan(await p.timeline(), analyses, wordsBy, pr.sourceUnderstanding ?? {}, s, lib, (await p.manifest()).head, pr.genre);
+          } else {
+            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities }), ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+            pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
+            const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
+            const keptRanges = chunks.filter((c) => c.src === pr.asset).map((c) => c.range);
+            retain.ops[0]!.ranges = keptRanges.length ? keptRanges : [[0, 0]];
+          }
+          const total = chunks.reduce((x, ch) => x + ch.range[1] - ch.range[0], 0);
+          return { ...res, sentences: dirStruct.length, ranges: keepOps.length, seconds: Math.round(total * 10) / 10, structure: 'director' };
+        }
         if (pr.longform && pr.longformOps) {
           // Phase 15: the multi-source rough cut — chapters in narrative order, each paced by its own strategy, then
           // cutaways from synced angles placed on the timeline where their sentence landed.
@@ -552,9 +641,34 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         if (pr.direction && (st === 'assets' || st === 'motion' || st === 'fine')) {
           const tl0 = await p.timeline();
           const wb = (pr.assets ? wordsBy : { [pr.asset]: words }) as Record<string, { w: string; s: number; e: number }[]>;
+          const assetMap = new Map((await p.assets()).map((x) => [x.id, x]));
+          // Extract and cache tempo/beat grid if a music asset is attached by the direction or strategy.
+          const musicBeatRef = pr.direction.beats.find((b) => b.kind === 'music' && b.asset)?.asset;
+          const musicRefId = musicBeatRef ?? s.audio.music ?? tl0.music?.src;
+          let musicBeats: { beats: number[]; downbeats: number[] } | undefined;
+          if (musicRefId) {
+            const cleanRef = musicRefId.replace(/^library:/, '');
+            const libMusic = lib.find((e) => e.id === cleanRef);
+            const projMusic = assetMap.get(cleanRef);
+            const mPath = libMusic?.file ?? projMusic?.path;
+            const mHash = libMusic?.sha256 ?? projMusic?.hash;
+            if (mPath && mHash) {
+              const bf = p.cachePath('an', `${mHash}-beats.json`);
+              const cachedGrid = await readJsonOr<{ beats: number[]; downbeats: number[] } | undefined>(bf, undefined);
+              if (cachedGrid?.beats?.length) musicBeats = cachedGrid;
+              else {
+                const bg = await beatGrid((await ffmpegInfo()).ffmpeg, mPath).catch(() => undefined);
+                if (bg) {
+                  await writeJson(bf, bg, false);
+                  if (bg.beats.length) musicBeats = { beats: bg.beats, downbeats: bg.downbeats };
+                }
+              }
+            }
+          }
           directed = await compileDirection(pr.direction, {
             tl: tl0, words: timelineWords(tl0, wb as never), wordsBy: wb, ratio: s.ratio, captionPos: s.captions.position as never, ...(s.design && { design: s.design }), zooms: s.zooms.allowed,
-            analyses: pr.assets ? analyses : new Map([[pr.asset, a]]), library: lib, assets: new Map((await p.assets()).map((x) => [x.id, x])),
+            ...(musicBeats && { musicBeats }),
+            analyses: pr.assets ? analyses : new Map([[pr.asset, a]]), library: lib, assets: assetMap,
             importLibrary: async (id) => { if (!imported.has(id)) { const e = lib.find((x) => x.id === id)!; imported.set(id, ((await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] }).assets[0]!.id); } return imported.get(id)!; },
           });
           if (st !== 'fine') {
@@ -812,8 +926,11 @@ export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input';
     const kind = /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour|\bshot scale\b/i.test(q) ? 'creative' as const : 'input' as const;
     const see = /caption|transcript|subtitles/i.test(q) ? 'typography-and-captions'
       : /colour|look|grade/i.test(q) ? 'colour-grading'
-      : /music|audio|loud|duck/i.test(q) ? 'audio-post-production'
-      : /capture|asset|library|screen|product/i.test(q) ? 'visual-asset-selection'
+      : /music|bpm|track/i.test(q) ? 'music-intelligence'
+      : /audio|loud|duck|sfx/i.test(q) ? 'sound-design'
+      : /shot scale|headroom|eyeline|split screen|framing/i.test(q) ? 'subject-framing'
+      : /hook|pacing|structure|cta/i.test(q) ? 'narrative-pacing'
+      : /capture|asset|library|screen|product|ui/i.test(q) ? 'interface-animation'
       : kind === 'creative' ? 'creative-direction'
       : 'frame-production';
     return { kind, q: q.length > 160 ? `${q.slice(0, 157)}…` : q, see };

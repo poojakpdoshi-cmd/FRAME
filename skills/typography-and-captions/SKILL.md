@@ -1,26 +1,37 @@
 ---
 name: typography-and-captions
-description: Produce accurate, readable captions with measured wrapping, emphasis styling, glossary ASR hints, and fix ops.
+description: Engineer readable word-timed captions with measured wrapping, emphasis highlighting, glossary Whisper biasing, fix ops, and ASR review gating.
 ---
 
 # Typography and Captions
 
 ## When & Why
-Use whenever speech captions (`captions` op / `direction.captions`) or transcript-driven overlays are enabled.
+Apply whenever speech captions (`captions` op / `direction.captions`) are active or raw ASR transcripts include brand nouns, technical jargon, or accented terms (`Stitch Skills`, `ffmpeg`, `API`).
 
-## Capabilities (`captions.ts`, `fonts.ts`, `api.ts`)
-- **Styles & Placement**: `kinetic`, `karaoke`, `clean`, `boxed`, `none`; `pos`: `lower | middle | upper`; `upper`, `maxWords`, `color`, `accent`, `size`, `font`, `emphasis`, `emphasisWords`, `script` (`latin | native`).
-- **Measured Layout**: width-measured line wrapping (`measureTextWidth`), clause-boundary breaks, hyphenated compound preservation (`AI-generated`), non-jittering word highlights, and emphasis scaling.
-- **OpenType Font Stacks (`FONT_ROLES`)**: `regular`, `bold`, `heavy`, `display`, `serif`, `mono`, `condensed`, `devanagari` — staged directly into the render's `fontsdir`.
-- **Domain Accuracy (`glossary` + `fix` op)**:
-  - Pass `glossary: [...]` to `video_transcribe` so Whisper receives proper nouns via `--prompt`.
-  - Apply deterministic transcript corrections via `{op:"fix", find, replace}` (`constraints.fixes`) — patches caption words without modifying source audio.
-  - `reviewGate()` flags small local models (`whisper.cpp` / `faster-whisper` `tiny | base | small` and `sherpa-onnx`) as `unverified-captions`; `large-v3` and `parakeet` are caption-grade when glossary checks pass.
+## Professional Craft Rules
+- **Glossary first at transcription time**: Never wait until render to catch misheard proper nouns (`Stitch Skins`). Pass `glossary: [...]` to `video_transcribe` so Whisper biases decoding, and declare deterministic multi-word/hyphenated repairs (`fixes: [["stitch skins", "Stitch Skills"]]`).
+- **Design captions to harmonize with the visual family**: Match `captions` font, accent colour, and clean/boxed/kinetic mode to `Design` tokens (`minimal` / `documentary` -> `clean`, `bold` -> `kinetic`, `editorial` -> `boxed` or `clean`) rather than leaving hard-coded yellow Arial Black over refined typography.
+- **Enforce phone legibility & clearance**:
+  - Keep `maxWords: 3–4` (<= 2 wrapped lines) using measured glyph widths (`makeWidthMeasurer`).
+  - Place `pos: "lower"` cleanly above platform UI (`>= 21%` bottom reserve on `reels`/`tiktok`) and clear `presenterBox` (`reservePresenter` shifts upward automatically when faces sit low).
+  - Highlight key spoken nouns via `emphasis: true` + `emphasisWords` (`design` accent color).
+- **Avoid visual echoing (`caption-duplicates-title`)**: When displaying an on-screen statement word-for-word, show a concise 3-word graphic headline instead of duplicating full subtitle sentences verbatim.
 
-## Craft Standards & Prohibitions
-- **9:16 Safe Zones**: keep `lower` captions above the bottom 21% UI zone (`>= 380px` clearance from bottom on 1920h) and away from presenter faces (`captions-over-presenter` check).
-- **2-line limit**: keep `maxWords` at `3-5` (`<= 2` lines); never burn `title` + `caption` duplicating identical wording (`caption-duplicates-title`).
-- **No fabricated timings**: mark SRT/VTT without word timestamps `approx: true`.
+## Common Failure Patterns
+- Treating unreviewed `whisper.cpp` / `faster-whisper` `small`/`base`/`tiny` outputs as caption-grade without checking proper nouns.
+- Broken word fixes failing on trailing punctuation or multi-word / hyphenated misrecognitions (`age-generated`).
+- Yellow uppercase captions overlapping chins or large title plates.
 
-## Required Validation
-Inspect `video_inspect {what:"review"}` PNGs for caption spelling of brand/product names (`likely-misrecognition` check), line breaks, contrast outline/plate, and presenter clearance.
+## Executable FRAME Operations
+- Domain-biased ASR: `video_transcribe { asset: "v1", glossary: ["Stitch Skills", "Antigravity"], lang: "en" }`.
+- Multi-word & hyphenated repairs + cohesive styling in `frame.direction/2`:
+  ```json
+  {
+    "fixes": [["stitch skins", "Stitch Skills"], ["age-generated", "AI-generated"]],
+    "captions": { "style": "clean", "pos": "lower", "emphasisWords": ["Stitch Skills", "contrast"] }
+  }
+  ```
+- Standalone edit op: `{ "op": "fix", "find": "stitch skins", "replace": "Stitch Skills" }`.
+
+## Expected Result & Verification
+Proper nouns spell accurately on screen, captions wrap smoothly on clause boundaries without overlapping faces or UI chrome, and colours belong to the production's typographic system. Verify zero `likely-misrecognition`, `caption-flash`, `captions-over-presenter`, and `caption-duplicates-title` findings via `video_inspect { what: "qa" }` + frame review.

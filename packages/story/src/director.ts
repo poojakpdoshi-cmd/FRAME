@@ -29,9 +29,11 @@ export interface Constraints {
   zooms?: boolean;
   graphics?: boolean;
   transitions?: boolean;
+  /** Intentional stripped-back/minimal style (suppresses hyperactive graphic, framing, and music advisories). */
+  minimal?: boolean;
   /** Sound effects on graphic entrances (Phase 7; default by genre). */
   sfx?: boolean;
-  music?: string;
+  music?: string | boolean;
   /** 'source' keeps the spoken order; 'any' (default for talk genres) lets a stronger hook open the edit. */
   order?: 'source' | 'any';
   /** Phase 11: the product being discussed (helps match genuine screenshots and recordings). */
@@ -175,8 +177,9 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   // Music (Phase 8): only authorized library tracks; applied only when the user asked for automatic music.
   const tracks = opts.music ?? [];
   let autoMusic: string | undefined;
-  if (c.music === 'auto') { autoMusic = tracks[0]?.id; if (autoMusic) say(`music: ${autoMusic}`, 'music:auto requested; first authorized track in the library', 'user'); else open.push('music: auto requested but the library has no track with a verified licence'); }
-  else if (!c.music && tracks.length && g !== 'cinematic') open.push(`music: ${tracks.length} authorized track(s) available (${tracks.slice(0, 3).map((t) => t.id).join(', ')}); not applied without a choice`);
+  if (c.music === false) say('no music', 'music explicitly declined by user', 'user');
+  else if (c.music === 'auto') { autoMusic = tracks[0]?.id; if (autoMusic) say(`music: ${autoMusic}`, 'music:auto requested; first authorized track in the library', 'user'); else open.push('music: auto requested but the library has no track with a verified licence'); }
+  else if (!c.music && tracks.length && g !== 'cinematic' && !c.minimal) open.push(`music: ${tracks.length} authorized track(s) available (${tracks.slice(0, 3).map((t) => t.id).join(', ')}); not applied without a choice`);
   // Phase 11: what each segment needs; missing genuine assets become questions, never substitutes.
   if (u) {
     say(`content: ${u.summary.segments} segments (${Object.entries(u.summary.purposes).map(([k, v]) => `${k} ${v}`).join(', ')})${u.products.length ? `; product ${u.products.join(', ')}` : ''}`, 'segment-level purposes from speech and what is visible (heuristic, evidence in section "opportunities")', 'footage');
@@ -200,7 +203,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   if (c.min) say(`minimum length ${c.min} s`, 'explicit user instruction: if speech is shorter, motivated beats (moments with motion or audio evidence) are kept, never silence', 'user');
   if (!c.allowBackgroundChange) say('no background change', 'never without an explicit instruction', 'policy');
   if (P.graphics.length && graphicsAllowed) open.push('graphic wording beyond spoken figures/lists (titles, names) needs the user');
-  if (!c.music && !tracks.length && g !== 'cinematic') open.push('music: none chosen (selection is a creative decision)');
+  if (c.music !== false && !c.music && !tracks.length && g !== 'cinematic' && !c.minimal) open.push('music: none chosen (selection is a creative decision)');
   return {
     schema: STRATEGY_SCHEMA, genre: g, ...(goalVal && { goal: goalVal }), ...(c.target && { target: c.target }), ratio: c.ratio ?? '9:16',
     ...(c.glossary?.length && { glossary: c.glossary }),
@@ -215,7 +218,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     design,
     ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, opportunities: u.opportunities.slice(0, 60) } }),
     colour: { corrective: true, ...(look && { look }) },
-    audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? c.music }) },
+    audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (typeof c.music === 'string' && c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? (c.music as string) }) },
     ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),
     assets: { allowed: P.assets && graphicsAllowed !== false },
     effectBudgetPerMinute: budget, decisions, open,

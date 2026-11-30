@@ -239,3 +239,49 @@ test('reviewGate flags small whisper models and production critique + final prov
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Inspector avoids creative-enforcement false positives on restrained minimal edits, strong spoken hooks, deliberate brand style, and casual goal words', async () => {
+  const tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 22));
+
+  // Strong spoken hook without graphics ("Stop guessing UI coords...") + calm explainer with goal capitalization
+  const hookWords = wordsFrom('Stop guessing layout coordinates by hand when you can ship clean video explanations with Developers in half the time today.', 0.2, 0.85);
+  const calmRes = await editorialFindings(tl, timelineWords(tl, { v1: hookWords }), new Map(), {
+    genre: 'informative',
+    goal: 'Explain how Developers communicate clearly',
+    constraints: { music: false, minimal: true },
+    sources: { v1: hookWords },
+  });
+  const calmCodes = new Set(calmRes.findings.map((f) => f.code));
+  assert.ok(!calmCodes.has('weak-hook'), `strong spoken hook flagged weak-hook: ${[...calmCodes]}`);
+  assert.ok(!calmCodes.has('empty-hook-frame'), `strong spoken hook flagged empty-hook-frame: ${[...calmCodes]}`);
+  assert.ok(!calmCodes.has('no-music-bed'), `declined music:false still flagged no-music-bed: ${[...calmCodes]}`);
+  assert.ok(!calmCodes.has('under-designed'), `minimal restraint flagged under-designed: ${[...calmCodes]}`);
+  assert.ok(!calmCodes.has('product-not-demonstrated'), `casual goal capitalization ("Explain"/"Developers") falsely demanded UI interruption: ${[...calmCodes]}`);
+  assert.equal(calmRes.summary.objective, 0, 'restrained minimal edit should have 0 objective defects');
+
+  // Deliberate brand consistency on scenes does not falsely fail template-repetition
+  const mkBranded = (id: string, at: number) => makeScene(id, {
+    at,
+    duration: 2.5,
+    styles: [{ id: 's1', color: '#FFFFFF', font: 'Inter', size: 44 }],
+    layers: [
+      { id: 'bg', kind: 'rrect', x: 0.5, y: 0.3, w: 0.8, h: 0.14, fill: '#0F172A' },
+      { id: 'tx', kind: 'text', x: 0.5, y: 0.3, w: 0.75, h: 0.12, text: 'Consistent brand label', style: 's1' },
+    ],
+  });
+  tl.scenes = [mkBranded('b1', 2), mkBranded('b2', 5), mkBranded('b3', 8), mkBranded('b4', 11)];
+  const brandDesign = await designFindings(tl, timelineWords(tl, { v1: hookWords }), new Map(), {
+    genre: 'informative',
+    constraints: { brand: { colors: ['#38BDF8'] }, design: { profile: 'editorial' } },
+  });
+  assert.ok(!brandDesign.some((f) => f.code === 'template-repetition'), 'deliberate brand system should not trigger template-repetition');
+
+  // Deliberate minimal/cinematic negative space & rule-of-thirds headroom (top <= 0.35) is respected
+  const cleanHeadroom = makeAnalysis(
+    { shots: [{ id: 's1', t0: 0, t1: 24, cutScore: 0, luma: 120, motion: 0.3, detail: 10, signature: [], keyframe: 0 }] },
+    { presenter: { x: 0.5, y: 0.52, w: 0.4, h: 0.42, confidence: 0.9, basis: 'test' }, quietRegions: [{ x: 0.5, y: 0.15, w: 0.7, h: 0.25, activity: 0.05 }] },
+  );
+  const ftMin = footageFindings(tl, new Map([['v1', cleanHeadroom]]), { genre: 'cinematic', constraints: { zooms: false } });
+  assert.ok(!ftMin.some((f) => f.code === 'unused-frame-space'), 'deliberate negative space / balanced headroom in cinematic genre respected');
+});

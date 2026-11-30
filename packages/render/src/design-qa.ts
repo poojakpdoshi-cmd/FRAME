@@ -13,6 +13,7 @@ import { sceneRange } from '../../motion/src/scene.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { cropCentre, sourceToOutput } from './footage-qa.ts';
+import { hasStrongSpokenHook, isRestrainedIntent } from './creative-qa.ts';
 import type { EditorialFinding } from './editorial-qa.ts';
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -59,17 +60,20 @@ export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { te
   return worst;
 }
 
-export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }>; genre?: string } = {}): Promise<EditorialFinding[]> {
+export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }>; genre?: string; goal?: string | { tone?: string }; constraints?: { minimal?: boolean; graphics?: boolean; design?: { profile?: string; plate?: string }; brand?: { colors?: string[]; fonts?: unknown } } } = {}): Promise<EditorialFinding[]> {
   const out: EditorialFinding[] = [];
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const scenes = tl.scenes ?? [];
   const placed = layout(tl);
   const dur = placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0);
+  const restrained = isRestrainedIntent(o);
   const when = scenes.flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [{ e, t0: a, d: b - a, layers: e.spec.layers as unknown as L[] }]; } catch { return []; } });
-  // Empty first frame check (hook/cover frame at t = 0) when no graphic/title/broll covers opening 1.5s.
-  if (o.genre && ['product', 'informative', 'educational'].includes(o.genre) && dur >= 10) {
+  // Empty first frame check (hook/cover frame at t = 0) when no graphic/title/broll opens AND speech doesn't already carry a strong spoken hook.
+  if (o.genre && ['product', 'informative', 'educational'].includes(o.genre) && dur >= 10 && !restrained) {
+    const first4s = words.filter((w) => w.s < 4).map((w) => w.w).join(' ');
+    const strongSpeech = hasStrongSpokenHook(first4s) && o.constraints?.graphics !== true;
     const hasOpen = when.some((x) => x.t0 <= 1.5) || tl.gfx.some((g) => (resolveRef(placed, g.ref as never) ?? 99) <= 1.5) || tl.broll.some((b) => (resolveRef(placed, b.ref as never) ?? 99) <= 1.5);
-    if (!hasOpen) add({ code: 'empty-hook-frame', class: 'advisory', msg: 'frame 0–1.5 s has no title, hook graphic or b-roll cover: opening frame may read unedited', evidence: ['first 1.5 s contains raw video only'], at: [0, 1.5] });
+    if (!hasOpen && !strongSpeech) add({ code: 'empty-hook-frame', class: 'advisory', msg: 'frame 0–1.5 s has no visual hook and speech does not establish an immediate tension/question; review visually', evidence: ['first 1.5 s contains unillustrated opening speech'], at: [0, 1.5], detail: { reviewRequired: true } });
   }
   if (!scenes.length) return out;
   const [OW, OH] = RATIOS[tl.settings.ratio];
@@ -135,6 +139,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
   const textSizes: number[] = [];
   const signatures: string[] = [];
   const portrait = OH > OW;
+  const lockedBrandDesign = Boolean(o.constraints?.design || o.constraints?.brand?.colors?.length || o.constraints?.minimal);
   for (const x of when) {
     const fills: string[] = [];
     for (const l of x.layers as (L & { fill?: string; bg?: string; gradient?: { stops?: { color: string }[] }; style?: string })[]) {
@@ -152,18 +157,21 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       }
     }
     fills.forEach((f) => plateFills.add(f));
-    const sig = `${x.layers.map((l) => l.kind).join('+')}:${fills.slice(0, 2).join(',')}`;
-    signatures.push(sig);
+    const isSpeakerLowerThird = x.layers.some((l) => l.id === 'bar' || l.id === 'name') && x.layers.every((l) => l.y >= 0.65);
+    const sig = isSpeakerLowerThird ? `lt:${x.layers.map((l) => l.kind).join('+')}` : `${x.layers.map((l) => l.kind).join('+')}:${fills.slice(0, 2).join(',')}`;
+    if (!isSpeakerLowerThird) signatures.push(sig);
   }
   if (plateFills.size >= 5) add({ code: 'design-system', class: 'advisory', msg: `${plateFills.size} distinct panel/surface colours across scenes; consolidate to 1–2 surface + 1 accent tokens`, evidence: [...plateFills] });
   if (textSizes.length >= 3) {
     const mx = Math.max(...textSizes), mn = Math.min(...textSizes);
-    if (mn > 0 && mx / mn < 1.35) add({ code: 'flat-hierarchy', class: 'advisory', msg: `text size range is narrow (${mn}–${mx}px, ratio ${r2(mx / mn)} < 1.35): establish clearer head vs body hierarchy`, evidence: [`sizes ${mn}..${mx}px`] });
+    if (mn > 0 && mx / mn < 1.35 && !restrained) add({ code: 'flat-hierarchy', class: 'advisory', msg: `text size range is narrow (${mn}–${mx}px, ratio ${r2(mx / mn)} < 1.35): confirm typographic hierarchy visually`, evidence: [`sizes ${mn}..${mx}px`], detail: { reviewRequired: true } });
   }
-  for (let i = 0; i + 3 < signatures.length; i++) {
-    if (signatures[i] === signatures[i + 1] && signatures[i] === signatures[i + 2] && signatures[i] === signatures[i + 3]) {
-      add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); vary treatments/profiles (editorial, bold, minimal, warm, mono, tech)`, evidence: [signatures[i]!] });
-      break;
+  if (!lockedBrandDesign && !restrained) {
+    for (let i = 0; i + 3 < signatures.length; i++) {
+      if (signatures[i] === signatures[i + 1] && signatures[i] === signatures[i + 2] && signatures[i] === signatures[i + 3]) {
+        add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); vary treatments/profiles unless deliberate brand consistency`, evidence: [signatures[i]!], detail: { reviewRequired: true } });
+        break;
+      }
     }
   }
   return out;

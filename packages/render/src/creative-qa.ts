@@ -3,6 +3,41 @@ import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/i
 import { sceneRange } from '../../motion/src/scene.ts';
 import type { EditorialFinding, EditorialOptions } from './editorial-qa.ts';
 
+/** Subjective craft advisories that require multimodal human/agent visual review rather than rigid hardcodes. */
+export const SUBJECTIVE_REVIEW_CODES = new Set([
+  'under-designed',
+  'repetitive-framing',
+  'unused-frame-space',
+  'weak-hook',
+  'empty-hook-frame',
+  'no-music-bed',
+  'template-repetition',
+  'flat-hierarchy',
+  'flat-static-source',
+]);
+
+/** True when user constraints, tone, design profile, or genre express intentional calm/minimal restraint. */
+export function isRestrainedIntent(o: { constraints?: { minimal?: boolean; graphics?: boolean; design?: { profile?: string; plate?: string } }; genre?: string; goal?: string | { tone?: string } }): boolean {
+  const c = o.constraints;
+  if (c?.minimal === true || c?.graphics === false) return true;
+  if (c?.design?.profile && ['minimal', 'documentary'].includes(c.design.profile)) return true;
+  if (c?.design?.plate === 'never') return true;
+  const tone = typeof o.goal === 'object' ? o.goal?.tone : undefined;
+  if (tone && /^(calm|minimal|restrained|stripped|sparse|quiet)$/i.test(tone.trim())) return true;
+  if (typeof o.goal === 'string' && /\b(minimal|restrained|calm explainer|stripped-back|no graphics)\b/i.test(o.goal)) return true;
+  if (o.genre && ['documentary', 'cinematic', 'podcast'].includes(o.genre)) return true;
+  return false;
+}
+
+/** True when opening spoken speech already contains strong hook tension, viewer address, figures, or questions. */
+export function hasStrongSpokenHook(openingText: string): boolean {
+  const s = openingText.trim();
+  if (!s) return false;
+  if (/[?]/.test(s) || /\d/.test(s)) return true;
+  if (/\b(you|your|you're|stop|never|don't|imagine|if you|most |why |how to|mistake|secret|wrong|watch|here's why|before you|nobody tells)\b/i.test(s)) return true;
+  return false;
+}
+
 const CRITERIA: [string, RegExp, string][] = [
   ['narrative coherence', /clipped-word|unfulfilled|narrative/, 'word boundaries and explicit requirements; causal meaning and emotional arc need review'],
   ['visual storytelling', /supporting-visual|unmotivated|preserve/, 'source-scoped visual opportunities; no scene-level event recognition'],
@@ -48,7 +83,7 @@ export function creativeCritique(findings: { code: string; msg: string; evidence
       const matched = findings.filter((f) => codes.test(f.code));
       const notMeasured = (!opts.rendered && /audio|colour|image quality|contrast|repetitive-framing/.test(name)) || (opts.hasPresenter === false && /subject visibility/.test(name));
       const status = matched.length ? 'findings' : notMeasured ? 'not-measured' : 'measured';
-      return { name, status, findings: matched.map((f) => ({ code: f.code, purpose: f.msg, ...(f.at && { affected: f.at }), evidence: f.evidence ?? f.detail ?? ['existing Inspector measurement'] })), limitation };
+      return { name, status, findings: matched.map((f) => ({ code: f.code, ...(SUBJECTIVE_REVIEW_CODES.has(f.code) && { reviewRequired: true }), purpose: f.msg, ...(f.at && { affected: f.at }), evidence: f.evidence ?? f.detail ?? ['existing Inspector measurement'] })), limitation };
     }),
     reviewRequired: ['complete video and audio playback', 'narrative meaning and factual context', 'audience comprehension', 'subjective alternatives and approved choices'],
     note: 'measured means no defect found by current checks (not aesthetic proof); not-measured means required input/preview was absent.' };

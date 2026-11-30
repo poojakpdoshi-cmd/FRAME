@@ -67,5 +67,51 @@ test('direction: beats anchored to speech compile, override heuristics, persist 
     await produce(ctx, { action: 'revise', id: 'p', constraints: { captions: false } as never, until: 'fine' });
     const tl2 = await (await api.openProject(dir, false)).timeline();
     assert.ok((tl2.scenes ?? []).some((e) => JSON.stringify(e).includes('Hours lost before the first cut')), 'directed title survives revisions');
+
+    // Enriched section:"script" + sentence-list Direction.structure + compose + section styles + raw $token scene + music beat b:2.
+    const scEnriched = await produce(ctx, { action: 'status', id: 'p', section: 'script' }) as any;
+    assert.ok(scEnriched.script.every((s: any) => typeof s.dur === 'number' && typeof s.srcEnd === 'number' && s.visual?.luma !== undefined));
+    const musicPath = path.join(dir, 'bed.wav');
+    await ffmpeg({ args: ['-f', 'lavfi', '-i', 'sine=frequency=220:sample_rate=44100:duration=12', '-af', 'tremolo=f=2:d=0.8', musicPath] });
+    const impM = await api.importMedia(ctx, { paths: [musicPath] }) as { assets: { id: string }[] };
+    const mid = impM.assets[0]!.id;
+    const rev2 = await produce(ctx, {
+      action: 'revise',
+      id: 'p',
+      constraints: { music: mid, captions: true } as never,
+      direction: {
+        schema: 'frame.direction/2',
+        structure: [{ sentence: 'v1:3', hold: 0.3 }, 'v1:1', 'v1:4'],
+        sections: [
+          { id: 'proof', startSentence: 'v1:3', profile: 'tech', accent: '#22C55E' },
+          { id: 'why', startSentence: 'v1:1', profile: 'editorial', accent: '#3B82F6' },
+        ],
+        beats: [
+          {
+            at: { sentence: 'v1:3' }, kind: 'compose', section: 'proof', d: 2.8,
+            layout: 'stack',
+            blocks: [{ kind: 'headline', text: '3.3x Faster' }, { kind: 'stat', value: 12, unit: 'min', label: 'Render time' }],
+          },
+          {
+            at: { sentence: 'v1:1' }, kind: 'scene', section: 'why', d: 2.2,
+            spec: {
+              styles: [{ id: 'h', font: '$head', size: 64, color: '$text' }],
+              layers: [
+                { id: 'card', kind: 'rrect', x: 0.5, y: 0.3, w: 0.55, h: 0.14, fill: '$panel', strokeColor: '$accent', strokeWidth: 3, overlap: true },
+                { id: 'txt', kind: 'text', text: 'Why FRAME Checks First', style: 'h', x: 0.5, y: 0.3, w: 0.5, h: 0.1 },
+              ],
+            },
+          },
+        ],
+      },
+      until: 'final',
+    } as never) as any;
+    assert.ok(rev2.recomputed.includes('roughcut'), 'sentence structure revision recomputes roughcut');
+    const scReordered = await produce(ctx, { action: 'status', id: 'p', section: 'script' }) as any;
+    const keptInOrder = scReordered.script.filter((s: any) => s.t !== null).sort((a: any, b: any) => a.t - b.t);
+    assert.equal(keptInOrder[0].id, 'v1:3', 'sentence v1:3 reordered to open the edit');
+    const tl3 = await (await api.openProject(dir, false)).timeline();
+    assert.ok(JSON.stringify(tl3.scenes).includes('#22C55E') && JSON.stringify(tl3.scenes).includes('#3B82F6'), 'per-section accent differentiation compiled to timeline');
+    assert.ok((await stat(path.join(dir, 'renders', 'p.mp4'))).size > 50_000);
   } finally { if (prev === undefined) delete process.env.FRAME_MODELS; else process.env.FRAME_MODELS = prev; await rm(dir, { recursive: true, force: true }); }
 });

@@ -642,7 +642,7 @@ export async function reviewFrames(video: string, outDir: string, timestamps: nu
   const cleanTimes = [...new Set(timestamps.map((t) => Math.max(0, Math.min(Math.max(0, v.dur - 0.05), Math.round(t * 100) / 100))))].sort((a, b) => a - b).slice(0, 16);
   const frames: { t: number; file: string }[] = [];
   for (const [i, t] of cleanTimes.entries()) {
-    const f = path.join(outDir, `beat-${String(i + 1).padStart(2, '0')}-${Math.round(t * 100)}ms.png`);
+    const f = path.join(outDir, `beat-${String(i + 1).padStart(2, '0')}-${Math.round(t * 1000)}ms.png`);
     await ffmpeg({ args: ['-ss', String(t), '-i', video, '-frames:v', '1', '-vf', `scale=${w}:-2`, '-update', '1', f] }).catch(() => undefined);
     if (await exists(f)) frames.push({ t, file: f });
   }

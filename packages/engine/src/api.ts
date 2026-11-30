@@ -4,6 +4,7 @@
  * results to the project, and returns a compact, detail-shaped object.
  */
 import { creativeCritique } from '../../render/src/creative-qa.ts';
+import { loadSkillManifest, recommendSkills } from './skills-router.ts';
 import path from 'node:path';
 import { retryTransient } from '../../core/src/util.ts';
 import { randomUUID } from 'node:crypto';
@@ -1009,7 +1010,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
       // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
       const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
-      const extra = footageFindings(tl, analyses);
+      const extra = footageFindings(tl, analyses, { constraints: inp.constraints as never, genre: inp.genre, goal: inp.goal as never });
       // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
       const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
       const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
@@ -1139,9 +1140,27 @@ export async function status(ctx: Ctx, inp: { job: string; cancel?: boolean; wai
   return jobView(j, ctx.detail);
 }
 
+export { recommendSkills, loadSkillManifest };
 // ---------------------------------------------------------------- help (on-demand docs keep tool schemas tiny)
-export function help(topic = 'workflow', includeSchema = false): Record<string, unknown> {
+export function help(
+  topic = 'workflow',
+  includeSchema = false,
+  opts: { need?: string; genre?: string; stage?: string; beat?: string; max?: number } = {},
+): Record<string, unknown> {
   switch (topic) {
+    case 'skills': {
+      if (opts.need || opts.genre || opts.stage || opts.beat) {
+        return recommendSkills({ need: opts.need, genre: opts.genre, stage: opts.stage, beat: opts.beat, max: opts.max });
+      }
+      const entries = loadSkillManifest();
+      return {
+        total: entries.length,
+        pipeline: entries.filter((x) => x.category === 'pipeline').map((x) => `${x.slug}: ${x.summary}`),
+        craft: entries.filter((x) => x.category === 'craft').map((x) => x.slug),
+        playbooks: entries.filter((x) => x.category === 'playbook').map((x) => x.slug),
+        usage: 'Pass need:"<creative challenge>" (plus optional genre/stage/beat/max) to retrieve top 2-4 matching frame://skills/<slug> URIs instead of loading all skills.',
+      };
+    }
     case 'storyboard':
       return includeSchema
         ? { schema: storyboardSchema.json, doc: 'docs/STORYBOARD.md' }
@@ -1157,8 +1176,10 @@ export function help(topic = 'workflow', includeSchema = false): Record<string, 
         ? { op: { op: 'scene', spec: visualSceneSchema.json }, doc: 'docs/VISUAL_SCENE.md' }
         : {
             op: 'scene',
-            fields: 'id?,at|anchor?,d,bg?,safe?,cameraTarget?,layers[{kind:text|rect|rrect|ellipse|polygon|image|video|chart|icon|path,id?,x,y,w?,h?,fx?,crop?,blend?,clip?,anim?,motionPath?,reveal?,depth?,z?}]',
-            note: 'pass schema:true for full JSON Schema',
+            fields: 'id?,at,offset?,duration,ratio?,z?,safe?,mblur?,camera:[{t,x?,y?,s?,r?,e?}],groups:[{id,parent?,x?,y?,s?,r?,opacity?,stagger?,keys?}],styles:[{id,color,font,size,tracking?,upper?,italic?,strokeColor?,strokeWidth?}],layers:[{kind:text|rect|rrect|ellipse|polygon|image|video|chart|icon|path,id?,x,y,w,h,keys?,crop?,clip?,blend?,shadow?,reveal?,depth?,motionPath?,anim?,spans?,overlap?,bleed?}]',
+            tokens: ['$panel', '$panelEnd', '$accent', '$accent2', '$text', '$muted', '$head', '$body'],
+            example: { op: 'scene', spec: { v: 1, at: '@key phrase', duration: 2.8, ratio: '9:16', styles: [{ id: 'hd', color: '$text', font: '$head', size: 68 }], layers: [{ id: 'bg', kind: 'rrect', x: 0.5, y: 0.28, w: 0.86, h: 0.14, fill: '$panel', overlap: true }, { id: 'tx', kind: 'text', text: 'Ship *Clean* Edits', style: 'hd', accentColor: '$accent', x: 0.5, y: 0.28, w: 0.8, h: 0.11, overlap: true, anim: { by: 'spoken', d: 0.3, from: { o: 0, y: 0.3 } } }] } },
+            note: 'pass schema:true for full JSON Schema; use kind:"compose" in direction for automatic layout without coordinates',
             doc: 'docs/VISUAL_SCENE.md',
           };
     case 'workflow':
@@ -1228,7 +1249,7 @@ export function help(topic = 'workflow', includeSchema = false): Record<string, 
     case 'captions':
       return { styles: 'kinetic|karaoke|clean|boxed|none', fields: 'style,pos(lower|middle|upper),maxWords,upper,color,accent,size,font,emphasis,script(latin|native)', fix: 'op fix {find,replace} corrects transcript words in captions' };
     default:
-      throw new TmepError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,production,direction,design,motion,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
+      throw new TmepError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,skills,production,direction,design,motion,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
   }
 }
 

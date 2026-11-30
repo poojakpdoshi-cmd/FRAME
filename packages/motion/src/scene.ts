@@ -4,7 +4,7 @@ import {
   type BRoll, type Effect, type Key, type Timeline, type TlWord, type VisualScene,
 } from '../../core/src/index.ts';
 import { AssDoc, escapeText, tagColor } from './ass.ts';
-import { captionLayout, makeWidthMeasurer, paginate, type CaptionLayoutOptions } from './captions.ts';
+import { captionLayout, makeWidthMeasurer, paginate, sceneCaptionAvoidZones, type CaptionLayoutOptions } from './captions.ts';
 import { resolveFont, type ResolvedFont } from './fonts.ts';
 import { iconSvgPath, poly, rect, signedArea } from './icons.ts';
 import { parseAccentMarkup, pathBounds, wrapMeasuredText, progressAt, type DrawKey, type VectorLayer, type VectorRun } from './vector.ts';
@@ -199,7 +199,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
   if (!tl.scenes?.length) return out;
   const { w, h, fps, ratio } = tl.settings;
   const reservePresenter = tl.meta?.presenter as CaptionLayoutOptions['reservePresenter'];
-  const cap = captionLayout(tl.captions, w, h, reservePresenter ? { reservePresenter } : {});
+  const avoidZones = sceneCaptionAvoidZones(tl);
+  const cap = captionLayout(tl.captions, w, h, { ...(reservePresenter && { reservePresenter }), ...(avoidZones.length && { avoidZones }) });
   const capFont = resolveFont(tl.captions.font ?? 'heavy').name;
   const pages = tl.captions.style === 'none' ? [] : paginate(words, tl.captions, cap.maxChars, makeWidthMeasurer(capFont, cap.size), cap.maxWidthPx);
   const captionHalf = cap.size * (tl.captions.style === 'kinetic' ? 1.6 : 1.4);
@@ -442,7 +443,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                   stroke: 0, glow: 0, color: style?.color ?? '#FFFFFF', cap: 'round',
                   ...(layer.gradient && { gradient: layer.gradient }),
                   ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
-                  ...(layer.anim && { textAnim: { ...layer.anim, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes }) } }),
+                  ...(layer.anim && { textAnim: { ...layer.anim, from: layer.anim.from ?? { o: 0, y: 0.35 }, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes }) } }),
                   textSpec: {
                     text: layer.text, fontName: font.name, fontFile: font.file, fontSize,
                     bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper,

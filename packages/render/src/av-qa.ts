@@ -17,6 +17,7 @@ import { runBinary } from '../../media/src/exec.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
 import { pcm, fineOffset, SYNC_RATE } from '../../media/src/sync.ts';
 import { sourceToOutput, cropCentre } from './footage-qa.ts';
+import { isRestrainedIntent } from './creative-qa.ts';
 import type { EditorialFinding } from './editorial-qa.ts';
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -56,8 +57,10 @@ export function frozenRuns(frames: Uint8Array[], minSec = 1.2, eps = 0.25): [num
   return out;
 }
 
-export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string } = {}): Promise<EditorialFinding[]> {
+export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; constraints?: { minimal?: boolean; zooms?: boolean; graphics?: boolean; design?: { profile?: string; plate?: string } }; genre?: string; goal?: string | { tone?: string } } = {}): Promise<EditorialFinding[]> {
   const out: EditorialFinding[] = [];
+  const restrained = isRestrainedIntent(o);
+  const zoomsDisabled = o.constraints?.zooms === false;
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const placed = layout(tl);
   const dur = placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0);
@@ -126,7 +129,7 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
     }
     const totScale = scaleSec.wide + scaleSec.medium + scaleSec.close;
     const domBand = totScale > 0 ? (Object.entries(scaleSec).sort((x, y) => y[1] - x[1])[0] as ['wide' | 'medium' | 'close', number]) : undefined;
-    if (repCuts.length >= 2 || (domBand && totScale >= 12 && domBand[1] / totScale >= 0.7 && placed.length >= 3)) {
+    if (!restrained && !zoomsDisabled && (repCuts.length >= 2 || (domBand && totScale >= 12 && domBand[1] / totScale >= 0.7 && placed.length >= 3))) {
       const fixOps = repCuts.filter((_, idx) => idx % 2 === 0).map((c) => {
         const a = analyses.get(c.src);
         const pres = a?.inferred.presenter;
@@ -134,10 +137,11 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
       });
       add({
         code: 'repetitive-framing',
-        class: repCuts.length >= 3 && totScale >= 18 ? 'objective' : 'advisory',
-        msg: `${repCuts.length} cut(s) share nearly identical framing${domBand ? ` (${Math.round((domBand[1] / Math.max(1e-6, totScale)) * 100)}% ${domBand[0]} shot)` : ''}; vary shot scale with frame ops`,
+        class: 'advisory',
+        msg: `${repCuts.length} cut(s) share nearly identical framing${domBand ? ` (${Math.round((domBand[1] / Math.max(1e-6, totScale)) * 100)}% ${domBand[0]} shot)` : ''}; review visually whether intentional single-camera continuity is preferred over alternating shot scale`,
         evidence: [repCuts.map((c) => `${r2(c.start)}s`).join(', ') || 'homogeneous shot scale across clips'],
         at: [r2(origin), r2(end)],
+        detail: { reviewRequired: true },
         ...(fixOps.length && { fixOps }),
       });
     }

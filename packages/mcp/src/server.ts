@@ -75,6 +75,8 @@ async function listSkillResources(): Promise<{ uri: string; name: string; mimeTy
     if (e.isFile() && e.name === 'INDEX.md') {
       const md = await fsp.readFile(path.join(SKILLS_DIR, 'INDEX.md'), 'utf8').catch(() => '');
       out.push({ uri: 'frame://skills/index', name: 'index', mimeType: 'text/markdown', description: parseDesc(md) ?? 'FRAME skill router index' });
+    } else if (e.isFile() && e.name === 'manifest.json') {
+      out.push({ uri: 'frame://skills/manifest', name: 'manifest', mimeType: 'application/json', description: 'Structured skill metadata manifest for selective routing' });
     } else if (e.isDirectory() && /^[a-z0-9-]+$/i.test(e.name)) {
       const p = path.join(SKILLS_DIR, e.name, 'SKILL.md');
       const md = await fsp.readFile(p, 'utf8').catch(() => undefined);
@@ -88,10 +90,11 @@ async function readSkillResource(uri: string): Promise<{ contents: [{ uri: strin
   const m = /^frame:\/\/skills\/([a-z0-9-]+)$/i.exec(uri);
   if (!m) throw new RpcError(-32602, `Invalid skill resource URI: ${uri}`);
   const slug = m[1]!;
-  const file = slug === 'index' ? path.join(SKILLS_DIR, 'INDEX.md') : path.join(SKILLS_DIR, slug, 'SKILL.md');
+  const file = slug === 'index' ? path.join(SKILLS_DIR, 'INDEX.md') : slug === 'manifest' ? path.join(SKILLS_DIR, 'manifest.json') : path.join(SKILLS_DIR, slug, 'SKILL.md');
+  const mimeType = slug === 'manifest' ? 'application/json' : 'text/markdown';
   const text = await fsp.readFile(file, 'utf8').catch(() => undefined);
   if (text === undefined) throw new RpcError(-32602, `Skill resource not found: ${uri}`);
-  return { contents: [{ uri, mimeType: 'text/markdown', text }] };
+  return { contents: [{ uri, mimeType, text }] };
 }
 
 function buildPrompt(name: string, args: Json): { description: string; messages: { role: string; content: { type: string; text: string } }[] } {
@@ -319,7 +322,13 @@ export class McpServer {
       case 'video_status':
         return api.status(ctx, { job: a.job as string, cancel: a.cancel as boolean, wait: a.wait as number });
       case 'video_help':
-        return api.help((a.topic as string) ?? 'workflow', Boolean(a.schema));
+        return api.help((a.topic as string) ?? 'workflow', Boolean(a.schema), {
+          ...(typeof a.need === 'string' && { need: a.need }),
+          ...(typeof a.genre === 'string' && { genre: a.genre }),
+          ...(typeof a.stage === 'string' && { stage: a.stage }),
+          ...(typeof a.beat === 'string' && { beat: a.beat }),
+          ...(typeof a.max === 'number' && { max: a.max }),
+        });
       case 'video_doctor':
         return api.doctor({ models: a.models as boolean, install: a.install as string[], confirm: a.confirm as boolean });
       default:

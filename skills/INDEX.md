@@ -1,33 +1,58 @@
 ---
 name: index
-description: Route FRAME editing, creative direction, post-production, and genre workflows to the right executable skill.
+description: Route FRAME editing, creative craft, direction, post-production, and genre workflows selectively to the right executable skill.
 ---
 
-# FRAME Skills Index
+# FRAME Skills Index (37 Specialized Skills)
 
-FRAME exposes **10 MCP tools**: `video_import`, `video_reference`, `video_transcribe`, `video_plan`, `video_edit`, `video_inspect`, `video_render`, `video_status`, `video_help`, `video_doctor`. Fetch on-demand references with `video_help {topic: "workflow"|"production"|"direction"|"design"|"motion"|"ops"|"anchors"|"presets"|"templates"|"sfx"|"icons"|"captions"|"scene"|"storyboard"}`.
+FRAME exposes **10 MCP tools**: `video_import`, `video_reference`, `video_transcribe`, `video_plan`, `video_edit`, `video_inspect`, `video_render`, `video_status`, `video_help`, `video_doctor`.
+Do **not** load every skill into context at once. Query selectively using:
+- `video_help { topic: "skills", need: "<your creative problem>", genre?: "...", stage?: "..." }` -> returns the top 2–4 ranked matching `frame://skills/<slug>` URIs.
+- Read individual skills via MCP resource `frame://skills/<slug>` or inspect machine metadata at `frame://skills/manifest`.
 
-## Core Pipeline
-1. **Preflight & Assets** -> `frame-production`, `visual-asset-selection`
-2. **Narrative & Directing** -> `creative-direction`, `visual-storytelling`
-3. **Editing & Shots** -> `professional-video-editing`, `reference-based-editing`
-4. **Typography, Motion & Compositing** -> `motion-graphics`, `typography-and-captions`, `advanced-compositing`
-5. **Colour & Sound** -> `colour-grading`, `audio-post-production`
-6. **QA & Efficiency** -> `quality-control`, `token-optimization`
+## 1. Pipeline & Token Discipline
+- `frame-production` — End-to-end stage lifecycle (`ingest -> final`), `understand`/`direction`, `capture`, `critique`, `approve`.
+- `token-optimization` — Compact handles, selective `video_inspect`, minimal responses, targeted skill retrieval.
 
-## Genre Playbooks
-| Genre | Skill | Default Pattern |
+## 2. Visual Design, Typography & Motion Craft
+- `graphic-design` — Grid alignment, WCAG figure-ground contrast, negative space, design tokens (`$panel`/`$accent`/`$text`).
+- `visual-hierarchy` — Focal anchors, >=1.6× head/body scale separation, scannable density budgets.
+- `font-pairing` — Display / serif / geometric sans / mono pairing and portrait mobile font floors.
+- `typography-and-captions` — Whisper glossary biasing, multi-word `fix` ops, presenter-clearing captions, emphasis words.
+- `kinetic-typography` — `mask-rise`, `typewriter`, `pop-emph`, `highlight-sweep`, `by: "spoken"` speech-locked type.
+- `motion-choreography` — Staggered group entrances, settle dwell, focal handoffs, keyframes on speech anchors.
+- `animation-principles` — Easing semantics, anticipation, overshoot/settle, follow-through lag, depth parallax, shutter motion blur.
+- `layered-compositions` — Original multi-layer `compose` layouts and token-driven custom `VisualScene` compositions.
+- `motion-graphics` — 17 story presets (`stat_counter`, `compare`, `dynamic_chart`, `animated_diagram`, `kinetic_list`, `pull_quote`, ...).
+- `advanced-compositing` — Masks, chromakey, blurs, blends, shadows, PiP, and split-screen compositing.
+
+## 3. Story, Camera, Assets & Sound Craft
+- `creative-direction` — Authoring `frame.direction/2` beat sheets, `sections`, `structure`, and beat styling.
+- `visual-storytelling` — Narrative arcs, show-don't-tell proof pairing, preserved emotional moments.
+- `narrative-pacing` — Cold opens (`<2 s`), sentence ordering/holds, section contrast, genre-calibrated cadence, CTA closing.
+- `cinematography` — Shot scale choreography, motivated pushes, exposure highlight recovery, resolution upscale caps.
+- `subject-framing` — Rule-of-thirds eyeline, 5–12% headroom, presenter avoid boxes, multi-cam speaker crops.
+- `colour-grading` — Cross-cut shot matching, temperature/tint, highlight shoulder curves, authorized LUTs.
+- `contextual-broll` — Speech-aligned cutaway selection, indexed in-points (`locate`), gesture clearance, genuine-asset guard.
+- `interface-animation` — High-DPI CDP capture/redaction, DOM region matching, zoom paths, spotlight masks, animated cursors.
+- `visual-asset-selection` — Asset requirement resolution, licence verification, verification checks, provenance records.
+- `creative-transitions` — Straight cuts, J/L audio bridges, cut-in framing shifts, circle/masked transitions, silent handle safety.
+- `professional-video-editing` — Frame-exact cuts, retake/filler trimming, speed ramps, freeze holds, stabilization.
+- `sound-design` — Dialogue HPF/EQ/de-ess/denoise chains, dB-calibrated SFX cues (`-24..-16 dB`), gap discipline.
+- `music-intelligence` — Licensed track selection, `musicLufs` normalization, look-ahead ducking, `beatGrid` downbeat snapping, sparse restraint.
+- `audio-post-production` — Two-pass loudnorm (`-14`/`-16 LUFS`), true-peak limiting, speech-vs-bed balance.
+- `reference-based-editing` — Reference pacing, shot-scale distribution, k-means palette extraction, legible adaptation.
+- `creative-criticism` — Beat/cut PNG frame inspection against 6-point rubric, separating genuine defects from intentional restraint, `action: "critique"`.
+- `quality-control` — Signal/editorial/design/AV Inspector gates, ASR review gates, verified candidate rollback loop.
+
+## 4. Genre Playbooks
+| Genre | Skill | Focus |
 | --- | --- | --- |
-| Technical explainer / reel | `informative-videos` | Hook first, 3+ designed visuals/min, clear presenter spacing |
-| Software / UI walkthrough | `product-demo` | Captured genuine UI (`action:"capture"`), `media_focus` zooms, glossary ASR |
-| Interview / multi-cam | `podcast` | Multi-source sync (`assets:[...]`), chapters, shot-ladder alternation, `-16 LUFS` |
-| Long-form story / essay | `documentary` | Narrative spine, restrained `documentary` profile, chapter cards, music bed |
-| Launch / conversion spot | `commercial` | Hook in `<2s`, proof + comparison, final-20% end-card CTA, `-14 LUFS` |
-| Film / mood piece | `cinematic-editing` | Deliberate holds, `curves`/shot match, ambient stems, no caption clutter |
-| Action / highlights | `sports-highlights` | Signal-peak briefs + OCR check, speed ramps, beat-synced risers/impacts |
-| Creator / talking-head | `vlog` | Fast tightening, punch/reframe shot variety, keyword pops, ducked music |
-
-## Universal Non-Negotiables
-- Never leave product or informative reels as raw un-designed footage (`under-designed` / missing graphics).
-- Never allow small unreviewed ASR models (`whisper` `tiny|base|small`) to publish proper nouns without `glossary` + `fix` ops.
-- Always run `video_inspect {what:"review"}`, visually critique PNG frames against the 6-point rubric, submit `action:"critique"` `findings`, and let `correct()` verify before `until:"final"`.
+| Software / UI walkthrough | `product-demo` | Captured genuine UI, region zooms + spotlights, glossary ASR |
+| Technical explainer | `informative-videos` | Clear hierarchy, calm or rhythmic pacing, diagrams/stats |
+| Interview / multi-cam | `podcast` | Multi-source sync, lower thirds, pull quotes, `-16 LUFS` |
+| Essay / mini-doc | `documentary` | Narrative spine, contextual B-roll, J/L cuts, quiet headroom |
+| Launch / promo spot | `commercial` | Hook `<2 s`, rapid proof/compare, beat sync, CTA `end_card` |
+| Creator talking-head | `vlog` | Retake cleanup, virtual second camera shots, ducked bed |
+| Atmospheric brand film | `cinematic-editing` | Deliberate holds, tonal matching, wide negative space |
+| Action highlights | `sports-highlights` | Motion peaks, scoreboard OCR, speed ramps, impact hits |
