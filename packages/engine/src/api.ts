@@ -1009,7 +1009,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
       // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
       const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
-      const extra = footageFindings(tl, analyses);
+      const extra = footageFindings(tl, analyses, { constraints: inp.constraints as never, genre: inp.genre, goal: inp.goal as never });
       // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
       const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
       const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);

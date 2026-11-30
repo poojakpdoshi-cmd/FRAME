@@ -19,7 +19,7 @@ import { cropCentre } from './footage-qa.ts';
 import { designFindings } from './design-qa.ts';
 import { avFindings } from './av-qa.ts';
 import { sceneRange } from '../../motion/src/scene.ts';
-import { creativeOpportunities } from './creative-qa.ts';
+import { creativeOpportunities, hasStrongSpokenHook, isRestrainedIntent } from './creative-qa.ts';
 
 export type EditorialClass = 'objective' | 'advisory' | 'preference';
 export interface EditorialFinding {
@@ -31,7 +31,7 @@ export interface EditorialFinding {
   detail?: Record<string, unknown>;
 }
 export interface EditorialOptions {
-  constraints?: { target?: number; ratio?: string; captions?: boolean; zooms?: boolean; graphics?: boolean; transitions?: boolean; music?: string; product?: string; glossary?: string[]; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
+  constraints?: { target?: number; ratio?: string; captions?: boolean; zooms?: boolean; graphics?: boolean; minimal?: boolean; transitions?: boolean; music?: string | boolean; product?: string; glossary?: string[]; design?: { profile?: string; plate?: string; rule?: string }; brand?: { colors?: string[]; fonts?: unknown }; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
   genre?: string;
   goal?: string | { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string };
   direction?: { beats?: { id?: string; kind?: string; title?: string; label?: string }[] };
@@ -54,10 +54,12 @@ export interface EditorialOptions {
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const norm = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}%.]+/gu, ' ').trim();
 const STOP = new Set('the a an and or of to in on for with is are was were be this that it its at by from as your you we our'.split(' '));
+const GOAL_STOP = new Set('show explain make help build create learn use watch how why what when where which who the this that these their developers users people teams founders creators customers videos reels shorts clips audio music design fast simple clean best new more better every automate automation workflow walkthrough guide tutorial tips steps demo demos calm restrained minimal'.split(' '));
 
 export async function editorialFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: EditorialOptions = {}): Promise<{ findings: EditorialFinding[]; summary: { objective: number; advisory: number; preference: number; note: string } }> {
   const out: EditorialFinding[] = [];
   const c = o.constraints ?? {};
+  const restrained = isRestrainedIntent(o);
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const placed = layout(tl);
   const dur = placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0);
@@ -243,12 +245,16 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   if (dur >= 15 && perMin > lim) add({ code: 'effects-density', class: c.maxEffectsPerMinute === undefined && (c.zooms === true || c.transitions === true || c.graphics === true) ? 'preference' : c.maxEffectsPerMinute !== undefined ? 'objective' : 'advisory', msg: `${fxCount} weighted effects in ${r2(dur)} s (${r2(perMin)}/min; limit ${lim}/min)`, evidence: [`zooms ${zooms}, transitions ${trans}, graphics ${tl.gfx.length}, scenes ${sceneSpans.length}, sfx ${looseSfx}, b-roll ${tl.broll.length}`] });
   const designedTotal = tl.gfx.length + sceneSpans.length + tl.broll.length;
   const designedPerMin = dur > 0 ? (designedTotal / dur) * 60 : 0;
-  if (dur >= 18 && c.graphics !== false && o.genre && ['product', 'informative', 'educational'].includes(o.genre) && (designedPerMin < 2 || (designedTotal === 0 && tl.captions.style === 'none' && words.length >= 10))) {
+  const calmWithCaptions = o.genre && ['informative', 'educational'].includes(o.genre) && tl.captions.style !== 'none' && (designedTotal >= 1 || restrained);
+  if (dur >= 18 && c.graphics !== false && !restrained && o.genre && ['product', 'informative', 'educational'].includes(o.genre) && !calmWithCaptions && (designedPerMin < 2 || (designedTotal === 0 && tl.captions.style === 'none' && words.length >= 10))) {
+    const rawUnedited = designedTotal === 0 && tl.captions.style === 'none' && c.captions !== false && words.length >= 10;
+    const explicitMissing = c.graphics === true && designedTotal === 0;
     add({
       code: 'under-designed',
-      class: designedTotal === 0 && ['product', 'informative'].includes(o.genre) && (tl.captions.style === 'none' || o.genre === 'product' || !!o.goal || !!o.direction) ? 'objective' : 'advisory',
-      msg: `visually unedited output: ${designedTotal} graphic/scene/b-roll moments in ${r2(dur)} s (${r2(designedPerMin)}/min, captions ${tl.captions.style})`,
-      evidence: [`genre ${o.genre} expects ≥ 2 designed visuals/min and captions`],
+      class: rawUnedited || explicitMissing ? 'objective' : 'advisory',
+      msg: `visually minimal output: ${designedTotal} graphic/scene/b-roll moments in ${r2(dur)} s (${r2(designedPerMin)}/min, captions ${tl.captions.style}); verify visually if restrained talking-head style is intended`,
+      evidence: [`genre ${o.genre}; ${designedTotal} designed visuals, captions ${tl.captions.style}`],
+      detail: { reviewRequired: true },
     });
   }
   const types = placed.filter((p) => p.clip.trans).map((p) => p.clip.trans!.type);
@@ -292,8 +298,9 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
 
   // ---- product demonstration, narrative structure (hook / CTA), and audio bed checks
   const goalText = typeof o.goal === 'string' ? o.goal : o.goal ? [o.goal.objective, o.goal.takeaway, o.goal.cta].filter(Boolean).join(' ') : '';
-  const prodTerms = [...new Set([...(c.product ? [c.product] : []), ...[...goalText.matchAll(/\b[A-Z][a-zA-Z0-9]{2,}\b/g)].map((m) => m[0]!)])];
-  if (prodTerms.length && dur >= 12) {
+  const goalProper = [...goalText.matchAll(/\b[A-Z][a-zA-Z0-9]{2,}\b/g)].map((m) => m[0]!).filter((w) => !GOAL_STOP.has(w.toLowerCase()));
+  const prodTerms = [...new Set([...(c.product ? [c.product] : []), ...goalProper])];
+  if (prodTerms.length && dur >= 12 && c.graphics !== false && !restrained) {
     const prodLower = prodTerms.map((x) => x.toLowerCase());
     const mentions = words.filter((w) => prodLower.some((pt) => norm(w.w).includes(pt))).length;
     const shownAssets = new Set([
@@ -303,8 +310,10 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const matchedShown = (o.assetTerms?.size ?? 0) > 0
       ? [...shownAssets].some((id) => (o.assetTerms?.get(id) ?? []).some((t) => prodLower.some((pt) => norm(t).includes(pt))))
       : shownAssets.size > 0;
-    if (mentions >= 2 && !matchedShown) {
-      add({ code: 'product-not-demonstrated', class: o.genre === 'product' ? 'objective' : 'advisory', msg: `product (${prodTerms.join(', ')}) named ${mentions}× in speech but no genuine interface/demo visual shows it`, evidence: [`${shownAssets.size} media overlay(s) in edit`], fixOps: [] });
+    const minMentions = c.product ? 2 : 3;
+    if (mentions >= minMentions && !matchedShown) {
+      const sustainedDemo = o.genre === 'product' && Boolean(c.product) && mentions >= 3;
+      add({ code: 'product-not-demonstrated', class: sustainedDemo ? 'objective' : 'advisory', msg: `product (${prodTerms.join(', ')}) named ${mentions}× in speech without visual demo/UI overlay; confirm via review if a casual mention was intentional`, evidence: [`${shownAssets.size} media overlay(s) in edit`], detail: { reviewRequired: !sustainedDemo }, fixOps: [] });
     }
   }
   const fullSpeech = words.map((w) => w.w).join(' ');
@@ -316,14 +325,14 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
       add({ code: 'cta-misplaced', class: 'advisory', msg: `call-to-action ("${ctaMatch[0]}") appears at ${r2(wT)}s (${Math.round((wT / dur) * 100)}% through); move CTA toward the ending`, evidence: [`CTA at ${r2(wT)}/${r2(dur)}s`], at: [r2(Math.max(0, wT - 0.5)), r2(wT + 2)] });
     }
   }
-  if (words.length >= 12 && dur >= 15 && o.genre && ['product', 'informative', 'educational'].includes(o.genre)) {
+  if (words.length >= 12 && dur >= 15 && o.genre && ['product', 'informative', 'educational'].includes(o.genre) && !restrained) {
     const first4 = words.filter((w) => w.s < 4).map((w) => w.w).join(' ');
-    const weakOpen = /^(hey|hi|hello|so |okay|um)\b/i.test(first4.trim()) && !/[?0-9]/.test(first4);
-    if (weakOpen && !sceneSpans.some((s) => s.a < 2)) {
-      add({ code: 'weak-hook', class: 'advisory', msg: 'opening 4s starts with casual greeting and no visual hook or tension question', evidence: [`opening: "${first4.slice(0, 60)}"`], at: [0, 4] });
+    const weakFillerStart = /^(?:hey|hi|hello|okay|ok|um+|uh+|welcome back|so (?:hey|today|basically|guys))\b/i.test(first4.trim());
+    if (weakFillerStart && !hasStrongSpokenHook(first4) && !sceneSpans.some((s) => s.a < 2)) {
+      add({ code: 'weak-hook', class: 'advisory', msg: 'opening 4s starts with low-tension filler/greeting and no strong spoken hook or visual hook', evidence: [`opening: "${first4.slice(0, 60)}"`], at: [0, 4], detail: { reviewRequired: true } });
     }
-    if (!tl.music && !c.music) {
-      add({ code: 'no-music-bed', class: 'advisory', msg: 'no background music bed on spoken-word edit', evidence: ['tl.music is unset'] });
+    if (!tl.music && c.music !== false && !c.music) {
+      add({ code: 'no-music-bed', class: 'advisory', msg: 'no background music bed on spoken-word edit (valid if intentional sparse style)', evidence: ['tl.music is unset'], detail: { reviewRequired: true } });
     }
   }
 
@@ -371,9 +380,9 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   }
 
   // ---- Phase 12: composition design checks (decoded-frame contrast, legibility, obstruction, density, motion)
-  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg, assets: o.assets, genre: o.genre })) out.push(f);
+  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg, assets: o.assets, genre: o.genre, goal: o.goal, constraints: c })) out.push(f);
   // ---- Phase 14: audiovisual checks on the rendered output (freezes, abrupt cuts, transition patterns, cues, loudness)
-  for (const f of await avFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg })) out.push(f);
+  for (const f of await avFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg, constraints: c, genre: o.genre, goal: o.goal })) out.push(f);
   out.push(...creativeOpportunities(tl, words, o));
 
   const n = (k: EditorialClass) => out.filter((f) => f.class === k).length;
