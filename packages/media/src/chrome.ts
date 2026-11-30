@@ -45,15 +45,33 @@ export class ChromePage {
   private userDir!: string;
   private seq = 0;
   private pending = new Map<number, Pending>();
+  private listeners = new Map<string, Set<(params: unknown) => void>>();
   readonly events: { method: string; params: unknown }[] = [];
 
-  static async launch(opts: { signal?: AbortSignal } = {}): Promise<ChromePage> {
+  on(method: string, fn: (params: unknown) => void): () => void {
+    let set = this.listeners.get(method);
+    if (!set) { set = new Set(); this.listeners.set(method, set); }
+    set.add(fn);
+    return () => { set?.delete(fn); };
+  }
+
+  static async launch(opts: { signal?: AbortSignal; allowFileAccess?: boolean } = {}): Promise<ChromePage> {
     if (opts.signal?.aborted) throw new TmepError('E_CANCELLED', 'browser launch cancelled');
     const bin = findChrome();
     if (!bin) throw new TmepError('E_ENGINE_MISSING', 'no Chromium-based browser found for the web compositor', 'install Chrome/Edge or set TMEP_CHROME; or use captions engine "ass"');
     const p = new ChromePage();
     p.userDir = mkdtempSync(path.join(os.tmpdir(), 'tmep-chrome-'));
-    p.proc = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${p.userDir}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps', '--no-pings', '--metrics-recording-only', '--disable-domain-reliability', '--disable-background-timer-throttling', '--allow-file-access-from-files', '--font-render-hinting=none', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+    const args = [
+      '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${p.userDir}`,
+      '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+      '--disable-gpu', '--disable-extensions', '--disable-background-networking',
+      '--disable-component-update', '--disable-sync', '--disable-default-apps', '--no-pings',
+      '--metrics-recording-only', '--disable-domain-reliability', '--disable-background-timer-throttling',
+      '--font-render-hinting=none',
+      ...(opts.allowFileAccess !== false ? ['--allow-file-access-from-files'] : []),
+      'about:blank',
+    ];
+    p.proc = spawn(bin, args, { stdio: 'ignore', windowsHide: true });
     try {
       let port = 0;
       for (let i = 0; i < 200 && !port; i++) {
@@ -96,6 +114,9 @@ export class ChromePage {
         } else if (d.method) {
           if (p.events.length >= 200) p.events.shift();
           p.events.push({ method: d.method, params: d.params });
+          for (const fn of p.listeners.get(d.method) ?? []) {
+            try { fn(d.params); } catch { /* ignore listener errors */ }
+          }
         }
       };
       return p;

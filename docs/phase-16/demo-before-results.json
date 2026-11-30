@@ -1,0 +1,36 @@
+{
+  "schema": "frame.phase16-demo/1",
+  "synthetic": true,
+  "audio": {
+    "intro": "flite",
+    "body": "flite",
+    "timings": "per-word generated and probed; not ASR evidence"
+  },
+  "productionMs": 51211,
+  "toolCalls": 4,
+  "providerTokens": null,
+  "stages": {
+    "ingest": 1,
+    "intelligence": 0,
+    "brief": 21,
+    "strategy": 1619,
+    "roughcut": 41,
+    "assets": 3,
+    "motion": 2,
+    "fine": 17,
+    "finish": 1,
+    "preview": 6601,
+    "inspect": 11908,
+    "correct": 8295,
+    "final": 21591
+  },
+  "timeline": {
+    "seconds": 18.69,
+    "gfx": 0,
+    "scenes": 0,
+    "broll": 0,
+    "captions": "kinetic"
+  },
+  "plan": [],
+  "requirements": []
+}

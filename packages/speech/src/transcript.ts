@@ -90,11 +90,13 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
     }
     if (segment.length && segment.every((w, i) => Number.isFinite(w.s) && Number.isFinite(w.e) &&
         w.s >= 0 && w.e >= w.s && w.s > (segment[i - 1]?.s ?? words.at(-1)?.s ?? -1))) {
-      for (const w of segment) {
-        // A quantized token can be zero-length even when its start is usable.
-        if (w.e === w.s) { w.e = w.s + .01; approx = true; }
-        words.push(w);
-      }
+      // A quantized token can be zero-length even though its start is measured: give it a short end, up to the next
+      // word. A few such tokens ("If", "you") do not make word timing approximate; more than half of a segment being
+      // zero-length does (the timing is then no better than a segment spread).
+      let zero = 0;
+      segment.forEach((w, i) => { if (w.e === w.s) { zero++; w.e = r2(Math.min(w.s + 0.12, segment[i + 1]?.s ?? w.s + 0.12), 3); if (w.e <= w.s) w.e = w.s + 0.01; } });
+      if (zero > Math.max(1, segment.length * 0.5)) approx = true;
+      words.push(...segment);
     } else if (seg.text.trim()) {
       approx = true;
       words.push(...spreadWords(seg.text, seg.offsets.from / 1000, seg.offsets.to / 1000));

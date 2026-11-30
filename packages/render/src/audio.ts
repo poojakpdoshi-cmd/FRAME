@@ -142,13 +142,13 @@ export function clipAudio(placed: Placed[], media: Record<string, MediaRef>, fps
     const hash = hashOf(
       audible
         ? {
-            h: m.hash, in: c.in, out: c.out, sp: c.speed, vol: c.vol, n, x,
-            ...(c.jcut ? { jcut: c.jcut } : {}),
-            ...(c.lcut ? { lcut: c.lcut } : {}),
-            ...(c.reverse ? { rev: true } : {}),
-            ...(c.speedRamp ? { sr: c.speedRamp } : {}),
-            ...(c.audio ? { ap: c.audio } : {}),
-          }
+          h: m.hash, in: c.in, out: c.out, sp: c.speed, vol: c.vol, n, x,
+          ...(c.jcut ? { jcut: c.jcut } : {}),
+          ...(c.lcut ? { lcut: c.lcut } : {}),
+          ...(c.reverse ? { rev: true } : {}),
+          ...(c.speedRamp ? { sr: c.speedRamp } : {}),
+          ...(c.audio ? { ap: c.audio } : {}),
+        }
         : { silent: true, n, x },
     );
     return {
@@ -490,6 +490,10 @@ export interface FinalMix {
   loudnormMeasured?: LoudnormMeasured;
   /** The programme is digital silence: skip loudness normalization (FFmpeg's loudnorm emits NaN on it). */
   silent?: boolean;
+  /** Optional measured integrated LUFS of the music track so `vol` adjusts relative to a -12 LUFS nominal bed. */
+  musicLufs?: number;
+  /** Optional look-ahead speech spans for smooth predictive music ducking (-12 dB during speech). */
+  duckEnvelope?: { t0: number; t1: number }[];
 }
 
 /**
@@ -506,8 +510,21 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
   if (tl.music && mix.music) {
     inputs.push('-stream_loop', '-1', '-i', mix.music.path);
     const f = Math.min(tl.music.fade, total / 3);
-    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(tl.music.vol)}dB,afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - f))}:d=${n3(f)}[mus]`);
-    if (tl.music.duck) {
+    const normShift = mix.musicLufs !== undefined && mix.musicLufs > -60 ? Math.max(-24, Math.min(18, -12 - mix.musicLufs)) : 0;
+    const baseDb = tl.music.vol + normShift;
+    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(baseDb)}dB,afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - f))}:d=${n3(f)}[mus]`);
+    if (tl.music.duck && mix.duckEnvelope?.length) {
+      // Look-ahead word-driven ducking envelope: dip 140 ms before speech, hold -12 dB (0.25x), recover over 400 ms in pauses >= 0.6 s.
+      const merged: { t0: number; t1: number }[] = [];
+      for (const s of [...mix.duckEnvelope].sort((a, b) => a.t0 - b.t0)) {
+        const last = merged.at(-1);
+        if (last && s.t0 - last.t1 < 0.6) last.t1 = Math.max(last.t1, s.t1);
+        else merged.push({ t0: Math.max(0, s.t0 - 0.14), t1: s.t1 });
+      }
+      const conds = merged.slice(0, 60).map((s) => `between(t,${n3(s.t0)},${n3(s.t1 + 0.25)})`).join('+');
+      g.push(`[mus]volume='if(${conds || '0'},0.25,1)':eval=frame[musd]`);
+      buses.push('musd');
+    } else if (tl.music.duck) {
       // `sidechaincompress` computes its gain envelope frame by frame, and the speech arrives
       // as a concat of stems, so its frames are as long as the stems are. Both of its inputs
       // are re-framed to a fixed size first: the ducking then depends only on the samples, not
@@ -573,7 +590,7 @@ export async function wavSamples(file: string): Promise<number> {
     if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') throw new Error(`not a WAV file: ${file}`);
     let rate = 0;
     let align = 0;
-    for (let p = 12; p + 8 <= buf.length; ) {
+    for (let p = 12; p + 8 <= buf.length;) {
       const id = buf.toString('latin1', p, p + 4);
       const len = buf.readUInt32LE(p + 4);
       if (id === 'fmt ') {

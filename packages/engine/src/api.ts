@@ -3,6 +3,7 @@
  * Every function takes a small input object, does the heavy work locally, persists
  * results to the project, and returns a compact, detail-shaped object.
  */
+import { creativeCritique } from '../../render/src/creative-qa.ts';
 import path from 'node:path';
 import { retryTransient } from '../../core/src/util.ts';
 import { randomUUID } from 'node:crypto';
@@ -47,6 +48,7 @@ import {
 } from '../../core/src/index.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
+import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { type Transcript, makeTranscript, parseSubtitles, parseTranscriptJson, transcriptText } from '../../speech/src/transcript.ts';
 import { transcribeWhisperCpp, transcribeFasterWhisper, whisperCppBatch, fasterWhisperBatch, findWhisperCpp, resolveGgmlModel, hasFasterWhisper, engineStatus, hasSherpa, transcribeSherpa, sherpaModel } from '../../speech/src/engines.ts';
 import { sentences, speechStats, keywords, searchSentences } from '../../speech/src/analyze.ts';
@@ -54,18 +56,24 @@ import { planTimeline } from '../../story/src/planner.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
 import { compileStoryboard, storyboardSchema, STORYBOARD_FPS } from '../../story/src/storyboard.ts';
 export { planScript } from '../../story/src/script.ts';
+import { EASES } from '../../core/src/effects.ts';
+import { GENRES } from '../../story/src/director.ts';
+import { PRESET_KINDS, STYLE_PROFILES } from '../../story/src/presets.ts';
 import { TEMPLATES } from '../../story/src/templates.ts';
+import { gridPresenter } from '../../story/src/treatments.ts';
+import { BEAT_KINDS, DIRECTION_SCHEMA } from './direction.ts';
+import { FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
-import { renderTimeline, contactSheet, type RenderOptions } from '../../render/src/render.ts';
+import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
 import { runInspector } from '../../render/src/inspector.ts';
 import { footageFindings, sourceToOutput } from '../../render/src/footage-qa.ts';
 import { editorialFindings, type EditorialOptions } from '../../render/src/editorial-qa.ts';
 import { analyzeFootage, FOOTAGE_VERSION, type FootageAnalysis } from '../../media/src/footage.ts';
 import { modelStatus, installModels } from '../../media/src/models.ts';
-import { LIBRARY_SCHEMA, ASSET_KINDS, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
+import { LIBRARY_SCHEMA, ASSET_KINDS, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, locateInLibrary, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
 import { embedFile } from '../../media/src/semantic.ts';
 import { editingBrief, BRIEF_TASKS, type BriefTask } from '../../story/src/brief.ts';
 import { buildPlan, refreshPlan, applyOverrides, compilePlan, type EditPlan, type Override } from '../../story/src/plan.ts';
@@ -123,8 +131,8 @@ export async function importMedia(ctx: Ctx, inp: { paths: string[] }): Promise<R
 }
 
 // ---------------------------------------------------------------- reference-reel analysis
-/** Compact, cached cut/pacing metrics; no external API or AI tokens required. */
-export async function reference(ctx: Ctx, inp: { asset: string } & ReferenceOptions): Promise<Record<string, unknown>> {
+/** Compact, cached cut/pacing metrics (plus full StyleProfile when style:true); no external API or AI tokens required. */
+export async function reference(ctx: Ctx, inp: { asset: string; style?: boolean } & ReferenceOptions): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project);
   const a = await p.asset(inp.asset);
   if (a.kind !== 'video') throw new TmepError('E_INPUT', 'reference analysis requires an imported video asset');
@@ -149,8 +157,22 @@ export async function reference(ctx: Ctx, inp: { asset: string } & ReferenceOpti
     result = await analyzeReferenceReel(a.path, options);
     await writeJson(file, result, false);
   }
+  let styleProfile: StyleProfile | undefined;
+  if (inp.style) {
+    const sFile = p.cachePath('ref', hashOf({ kind: 'reference-style-v1', media: a.hash, maxSeconds: options.maxSeconds }) + '.json');
+    styleProfile = await readJsonOr<StyleProfile | undefined>(sFile, undefined);
+    if (!styleProfile) {
+      const [{ analysis }, col, pal] = await Promise.all([
+        footageAnalysis(p, { asset: a.id, faces: true, ocr: true, maxSeconds: options.maxSeconds }),
+        colourStats(a.path, options.maxSeconds),
+        extractReferencePalette(a.path, options.maxSeconds),
+      ]);
+      styleProfile = styleFromAnalysis(analysis, col, pal);
+      await writeJson(sFile, styleProfile, false);
+    }
+  }
   return shape(ctx.detail,
-    { ok: 1, asset: a.id, cuts: result.cutCount, pacing: result.pacing, analyzedSeconds: result.analyzedSeconds, ...(cached ? { cached: true } : {}) },
+    { ok: 1, asset: a.id, cuts: result.cutCount, pacing: result.pacing, analyzedSeconds: result.analyzedSeconds, ...(cached ? { cached: true } : {}), ...(styleProfile && { style: styleProfile }) },
     { meanShotSec: result.meanShotSec, medianShotSec: result.medianShotSec, cutsPerMinute: result.cutsPerMinute,
       cutTimes: result.cuts.slice(0, 24), ...(result.cuts.length > 24 ? { remainingCuts: result.cuts.length - 24 } : {}),
       truncated: result.truncated, method: result.method },
@@ -173,12 +195,12 @@ export async function transcriptsFor(p: Project, ids: Iterable<string>): Promise
   return out;
 }
 
-interface SpeechOptions { engine?: string; lang?: string; model?: string; prompt?: string; force?: boolean; signal?: AbortSignal }
+interface SpeechOptions { engine?: string; lang?: string; model?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal }
 
 function transcriptKey(a: Asset, engine: string, inp: SpeechOptions, fileHash?: string): string {
   // sherpa-onnx models come from an environment directory: the directory is part of the key.
   const model = inp.model ?? (engine === 'sherpa-onnx' ? sherpaModel() ?? null : null);
-  return hashOf({ a: a.hash, engine, lang: inp.lang ?? 'auto', model, prompt: inp.prompt ?? null, f: fileHash ?? null });
+  return hashOf({ a: a.hash, engine, lang: inp.lang ?? 'auto', model, prompt: inp.prompt ?? null, ...(inp.glossary?.length && { glossary: inp.glossary }), f: fileHash ?? null });
 }
 
 async function speechWav(p: Project, a: Asset, signal?: AbortSignal): Promise<string> {
@@ -207,7 +229,7 @@ async function saveTranscriptText(p: Project, a: Asset, lines: ReturnType<typeof
   return txt;
 }
 
-export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string; lang?: string; model?: string; file?: string; prompt?: string; force?: boolean; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string; lang?: string; model?: string; file?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal }): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project);
   const a = await p.asset(inp.asset);
   if (a.kind === 'image') throw new TmepError('E_INPUT', `${a.id} is an image`);
@@ -229,6 +251,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
   let tr = inp.force ? undefined : await readJsonOr<Transcript | undefined>(cacheFile, undefined);
   const cached = !!tr;
   const t0 = Date.now();
+  const effectivePrompt = [inp.prompt, inp.glossary?.length ? `Vocabulary: ${inp.glossary.join(', ')}` : undefined].filter(Boolean).join('. ') || undefined;
   if (!tr) {
     if (engine === 'import') {
       if (!safeImportFile || !inp.file) throw new TmepError('E_INPUT', 'engine "import" needs file');
@@ -238,8 +261,8 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
       tr = makeTranscript('import', inp.lang && inp.lang !== 'auto' ? inp.lang : (parsed.lang ?? 'und'), parsed.words, { approx: parsed.approx });
     } else {
       const wav = await speechWav(p, a, inp.signal);
-      if (engine === 'whisper.cpp') tr = await transcribeWhisperCpp(wav, p.workPath(`wcpp-${key}`), { lang: inp.lang, model: inp.model, prompt: inp.prompt, signal: inp.signal });
-      else if (engine === 'faster-whisper') tr = await transcribeFasterWhisper(wav, { lang: inp.lang, model: inp.model, prompt: inp.prompt, signal: inp.signal });
+      if (engine === 'whisper.cpp') tr = await transcribeWhisperCpp(wav, p.workPath(`wcpp-${key}`), { lang: inp.lang, model: inp.model, prompt: effectivePrompt, signal: inp.signal });
+      else if (engine === 'faster-whisper') tr = await transcribeFasterWhisper(wav, { lang: inp.lang, model: inp.model, prompt: effectivePrompt, signal: inp.signal });
       else if (engine === 'sherpa-onnx') tr = await transcribeSherpa(wav, { lang: inp.lang, model: inp.model, signal: inp.signal });
       else throw new TmepError('E_INPUT', `unknown engine "${engine}"`, 'engines: auto, whisper.cpp, faster-whisper, sherpa-onnx, import');
     }
@@ -603,7 +626,7 @@ const libFile = (p: Project) => path.join(p.root, '.tmep', 'library.json');
 const readLib = async (p: Project) => readJsonOr<Library>(libFile(p), { schema: LIBRARY_SCHEMA, entries: [] });
 export const readLibrary = readLib;
 
-export interface LibraryInput { action?: 'list' | 'add' | 'search' | 'dups' | 'recommend' | 'licence' | 'similar' | 'verify' | 'audit'; paths?: string[]; meta?: EntryMeta; query?: string; kind?: string; max?: number; asset?: string; id?: string; minScore?: number; product?: string; like?: string; at?: number; evidence?: string }
+export interface LibraryInput { action?: 'list' | 'add' | 'search' | 'locate' | 'dups' | 'recommend' | 'licence' | 'similar' | 'verify' | 'audit'; paths?: string[]; meta?: EntryMeta; query?: string; kind?: string; max?: number; asset?: string; id?: string; minScore?: number; product?: string; like?: string; at?: number; evidence?: string }
 
 /** The project's visual asset library: add with metadata and licence, search, find duplicates, recommend. */
 export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<string, unknown>> {
@@ -682,6 +705,10 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
     if (!inp.query) throw new TmepError('E_INPUT', 'library search needs query');
     return { results: librarySearch(lib.entries, inp.query, { kind: inp.kind as AssetKind | undefined, max }) };
   }
+  if (action === 'locate') {
+    if (!inp.query) throw new TmepError('E_INPUT', 'library locate needs query');
+    return { results: locateInLibrary(lib.entries, inp.query, { max }) };
+  }
   if (action === 'recommend') {
     if (!inp.asset) throw new TmepError('E_INPUT', 'library recommend needs asset (a transcribed source)', 'e.g. {what:"library", action:"recommend", asset:"v1"}');
     const words = (await transcriptsFor(p, [inp.asset]))[inp.asset] ?? [];
@@ -694,7 +721,7 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
     const tl = (await p.manifest()).head ? await p.timeline() : undefined;
     return libraryRecommend(lib.entries, segs, { minScore: inp.minScore, max, aspect: tl?.settings.ratio, product: inp.product }) as unknown as Record<string, unknown>;
   }
-  throw new TmepError('E_INPUT', `unknown library action "${action}"`, 'action: list|add|search|dups|recommend|licence|similar|verify|audit');
+  throw new TmepError('E_INPUT', `unknown library action "${action}"`, 'action: list|add|search|locate|dups|recommend|licence|similar|verify|audit');
 }
 
 // ---------------------------------------------------------------- structured editing plan (Phase 5.4)
@@ -822,7 +849,7 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; from?: number; to?: number; find?: string; max?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; targetLufs?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities'] }): Promise<Record<string, unknown>> {
+export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; from?: number; to?: number; find?: string; max?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     if (!inp.asset) throw new TmepError('E_INPUT', `inspect ${inp.what} needs asset`, 'e.g. {what:"brief", asset:"v1", task:"informative"}');
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -978,22 +1005,73 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
       const assets = new Map((await p.assets()).map((a) => [a.id, a]));
       const renderedPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file') : undefined;
-      const report = await runInspector(tl, words, { renderedPath, targetLufs: inp.targetLufs, assets });
+      if (inp.renderedRange && (!renderedPath || inp.renderedRange.length !== 2 || !inp.renderedRange.every(Number.isFinite) || inp.renderedRange[0] < 0 || inp.renderedRange[1] <= inp.renderedRange[0] || inp.renderedRange[1] > duration(tl) + 1 / tl.settings.fps)) throw new TmepError('E_INPUT', 'renderedRange needs the actual increasing timeline span of the supplied file');
+      const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
       // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
       const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
       const extra = footageFindings(tl, analyses);
       // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
       const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
-      const lib = (tl.broll.length ? (await readLibrary(p)).entries : []);
+      const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
       const assetTerms = new Map<string, string[]>();
       for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
-      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, transcript: inp.transcript, opportunities: inp.opportunities, sources, assetTerms, renderedPath, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+      for (const sc of tl.scenes ?? []) for (const l of sc.spec.layers) {
+        if ((l.kind === 'image' || l.kind === 'video') && (l as { asset?: string }).asset) {
+          const id = (l as { asset: string }).asset;
+          const as = assets.get(id);
+          const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path));
+          if (e) assetTerms.set(id, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]);
+        }
+      }
+      const opportunities = inp.opportunities?.map((o) => {
+        const found = o.need?.found;
+        if (!found) return o;
+        const entry = lib.find((e) => e.id === found.asset);
+        const asset = entry && [...assets.values()].find((a) => path.resolve(a.path) === path.resolve(entry.file));
+        return asset ? { ...o, need: { ...o.need!, found: { ...found, asset: asset.id } } } : o;
+      });
+      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
       const findings = [...report.findings, ...extra, ...ed.findings];
       const objective = report.defects + ed.summary.objective;
-      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary };
+      const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
+      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size, ...(inp.genre && { genre: inp.genre }), hasPresenter }) };
+    }
+    case 'review': {
+      const tl = await p.timeline(inp.rev);
+      const placed = layout(tl);
+      const dur = duration(tl);
+      const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
+      const sceneMids = (tl.scenes ?? []).flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [r2((a + b) / 2)]; } catch { return []; } });
+      const cutEdges = placed.slice(1).flatMap((x) => [r2(Math.max(0, x.start - 0.3)), r2(Math.min(dur - 0.05, x.start + 0.3))]);
+      const rawTimes = [0.1, ...sceneMids, ...cutEdges, r2(dur * 0.5), r2(Math.max(0, dur - 0.5))].sort((a, b) => a - b);
+      const timestamps: number[] = [];
+      for (const t of rawTimes) if (!timestamps.some((x) => Math.abs(x - t) < 0.45)) timestamps.push(t);
+      let videoPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'review file') : undefined;
+      if (!videoPath) {
+        const tmpOut = path.join(p.root, '.tmep', 'review', `r${inp.rev ?? (await p.manifest()).head}.mp4`);
+        await fsp.mkdir(path.dirname(tmpOut), { recursive: true });
+        await render(ctx, { out: tmpOut, quality: 'draft', preview: true, wait: 300, ...(inp.rev !== undefined && { rev: inp.rev }) });
+        videoPath = tmpOut;
+      }
+      const dir = path.join(p.root, '.tmep', 'review', `frames-r${inp.rev ?? (await p.manifest()).head}`);
+      const pkg = await reviewFrames(videoPath, dir, timestamps, Math.max(540, inp.width ?? 640));
+      return {
+        ok: 1,
+        schema: 'frame.review/1',
+        video: path.relative(p.root, videoPath),
+        ...(pkg.sheet && { sheet: pkg.sheet }),
+        frames: pkg.frames.map((fr) => ({
+          t: fr.t,
+          file: fr.file,
+          caption: words.filter((w) => w.e >= fr.t - 0.8 && w.s <= fr.t + 0.8).map((w) => w.w).join(' '),
+          scenes: (tl.scenes ?? []).filter((sc) => typeof sc.spec.at === 'number' && fr.t >= sc.spec.at && fr.t <= sc.spec.at + sc.spec.duration).map((sc) => sc.id),
+        })),
+        rubric: ['composition & framing variety', 'headroom / unused negative space', 'caption accuracy & placement', 'typography legibility & hierarchy', 'product interface clarity', 'color consistency across cuts'],
+        next: 'Inspect the PNG frames visually, then submit issues via video_plan {mode:"produce", action:"critique", id:"<prodId>", findings:[{code, class:"advisory"|"objective", at:[t0,t1], msg, fixOps:[...]}]}',
+      };
     }
     default:
-      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|footage|brief|library');
+      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|review|footage|brief|library');
   }
 }
 
@@ -1031,7 +1109,12 @@ export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { ran
     }
     safeOut = await resolveSafePath(inp.out, ctx.project, ctx.outRoots, 'render output');
   }
-  const opts: RenderOptions = { preview, range, quality: inp.quality, out: safeOut, alpha: inp.alpha, parallel: inp.parallel, encoder: inp.encoder, ...(inp.memoryBudgetMB && { memoryBudgetMB: inp.memoryBudgetMB }) };
+  const cachedAnalyses = tl.captions.style !== 'none' ? await cachedFootage(p, tl.clips.map((c) => c.src)) : new Map();
+  const mainAnalysis = tl.clips[0] ? cachedAnalyses.get(tl.clips[0].src) : undefined;
+  const pres = mainAnalysis?.inferred.presenter;
+  const measuredPresenter = pres && pres.confidence >= 0.4 ? (pres.headBox ?? pres) : (mainAnalysis ? gridPresenter(mainAnalysis) : undefined);
+  const reservePresenter = inp.reservePresenter ?? measuredPresenter;
+  const opts: RenderOptions = { preview, range, quality: inp.quality, out: safeOut, alpha: inp.alpha, parallel: inp.parallel, encoder: inp.encoder, ...(reservePresenter && { reservePresenter }), ...(inp.memoryBudgetMB && { memoryBudgetMB: inp.memoryBudgetMB }) };
   if (!opts.out && !opts.alpha) opts.out = p.rendersPath(`r${rev}${preview ? '-preview' : ''}${range ? `-${range.map((x) => r2(x, inp.scene !== undefined ? 3 : 1)).join('-')}` : ''}.mp4`);
   const job = await startJob(p, 'render', rev, { ...opts }, async (signal, progress) => {
     const res = await renderTimeline(p, tl, transcripts, opts, { signal, onProgress: progress });
@@ -1074,13 +1157,14 @@ export function help(topic = 'workflow', includeSchema = false): Record<string, 
         ? { op: { op: 'scene', spec: visualSceneSchema.json }, doc: 'docs/VISUAL_SCENE.md' }
         : {
             op: 'scene',
-            fields: 'id?,at|anchor?,d,bg?,safe?,layers[{kind:text|rect|polygon|circle|path|media,id?,x,y,w?,h?,fx?,z?}]',
+            fields: 'id?,at|anchor?,d,bg?,safe?,cameraTarget?,layers[{kind:text|rect|rrect|ellipse|polygon|image|video|chart|icon|path,id?,x,y,w?,h?,fx?,crop?,blend?,clip?,anim?,motionPath?,reveal?,depth?,z?}]',
             note: 'pass schema:true for full JSON Schema',
             doc: 'docs/VISUAL_SCENE.md',
           };
     case 'workflow':
       return {
-        steps: ['video_import {paths}', 'video_transcribe {asset}', 'video_plan {template, target?, title?}', 'video_render {preview:true}', 'video_edit {ops} (iterate)', 'video_render {}'],
+        steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}'],
+        directEdit: ['video_plan {template|script|storyboard|intent}', 'video_render {preview:true}', 'video_edit {ops}', 'video_render {}'],
         tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end"', 'Inspect selectively: video_inspect {what:"transcript", find:"..."}', 'Ops can be compact strings: "zoom @key phrase to=1.2"'],
       };
     case 'ops':
@@ -1092,7 +1176,49 @@ export function help(topic = 'workflow', includeSchema = false): Record<string, 
     case 'anchors':
       return { anchors: { '12.5': 'timeline seconds', '@phrase': 'first occurrence in timeline transcript', '@phrase#2': 'nth occurrence', '@phrase^end': 'end of phrase', 'w:42': 'timeline word 42', 'c:c7': 'clip start', 'c:c7^end': 'clip end', end: 'timeline end' }, note: 'anchored items follow their words through later cuts' };
     case 'presets':
-      return { presets: presetCatalog() };
+      return { presets: presetCatalog(), storyPresets: PRESET_KINDS, profiles: Object.keys(STYLE_PROFILES) };
+    case 'direction':
+      return {
+        schema: DIRECTION_SCHEMA,
+        versions: ['frame.direction/1', 'frame.direction/2'],
+        beatKinds: BEAT_KINDS,
+        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', '{x,y}'],
+        variants: ['auto', 'plate', 'bare', 'band', 'fullscreen', 'zoom'],
+        rules: ['auto', 'none', 'underline', 'bar'],
+        sizeTiers: ['auto', 'hero', 'headline', 'sub'],
+        textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
+        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"}',
+        note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture".',
+      };
+    case 'design':
+      return includeSchema
+        ? {
+            profiles: Object.fromEntries(Object.entries(STYLE_PROFILES).map(([k, v]) => [k, { palette: v.palette, head: v.head, body: v.body, scale: v.scale, textMotion: v.textMotion }])),
+            fontRoles: FONT_ROLES,
+            fontStacks: Object.fromEntries(Object.entries(FONT_STACKS).map(([k, v]) => [k, v.slice(0, 4)])),
+            ratios: RATIOS,
+          }
+        : {
+            profiles: Object.fromEntries(Object.entries(STYLE_PROFILES).map(([k, v]) => [k, `${v.head}/${v.body} accent:${v.palette.accent} ${v.textMotion}`])),
+            fontRoles: FONT_ROLES,
+            ratios: Object.keys(RATIOS),
+            note: 'pass schema:true for full palettes & font stacks',
+          };
+    case 'motion':
+      return {
+        easings: EASES,
+        transitions: TRANSITIONS,
+        textBy: ['char', 'word', 'line', 'spoken'],
+        chartTypes: ['bar', 'hbar', 'line', 'ring'],
+        presetKinds: PRESET_KINDS,
+      };
+    case 'production':
+      return {
+        actions: ['start', 'resume', 'status', 'revise', 'report', 'approve', 'fulfill', 'capture', 'critique'],
+        stages: ['ingest', 'intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'preview', 'inspect', 'correct', 'final'],
+        genres: GENRES,
+        sections: ['ask', 'decisions', 'quality', 'critique', 'routes', 'timeline', 'opportunities', 'requirements', 'temporal', 'chapters', 'selection', 'sources', 'longform', 'script', 'direction', 'stage:<name>'],
+      };
     case 'templates':
       return { templates: Object.fromEntries(Object.values(TEMPLATES).map((t) => [t.name, t.desc])) };
     case 'sfx':
@@ -1102,7 +1228,7 @@ export function help(topic = 'workflow', includeSchema = false): Record<string, 
     case 'captions':
       return { styles: 'kinetic|karaoke|clean|boxed|none', fields: 'style,pos(lower|middle|upper),maxWords,upper,color,accent,size,font,emphasis,script(latin|native)', fix: 'op fix {find,replace} corrects transcript words in captions' };
     default:
-      throw new TmepError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
+      throw new TmepError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,production,direction,design,motion,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
   }
 }
 

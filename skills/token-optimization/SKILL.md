@@ -1,25 +1,24 @@
 ---
 name: token-optimization
-description: Minimize token and compute overhead when operating FRAME via MCP or CLI.
+description: Keep MCP calls compact via selective inspection, batched ops, summary helps, and cached stages.
 ---
 
 # Token Optimization
 
 ## When & Why
-Use on every multi-step agent session to preserve the ~83.8x TMEP output-token advantage and avoid context bloat.
+Use in every agent loop to keep context clean and fast while preserving FRAME's full visual quality.
 
-## How (Supported Operations)
-- Pass `detail: "minimal"` on `video_inspect` and `video_edit` unless full payloads are needed.
-- Batch related timeline changes into a single `video_edit` `ops` array instead of one tool call per op.
-- Use `video_help` with a specific topic (`ops`, `anchors`, `presets`, etc.) and avoid `schema: true` unless you need the raw JSON Schema.
-- Iterate with `video_render({ quality: "preview" })` before `quality: "final"`.
-
-## Limitations & Future Capabilities
-- Phase 1 replaces oversized `help('storyboard')` (~7k tokens) and `help('scene')` (~6k tokens) raw schema dumps with compact summaries.
+## Best Practices
+- Use `video_plan {mode:"produce"}` **stage caching** and `section` reads (`section:"script"|"opportunities"|"quality"|"ask"|"direction"`) instead of dumping full state JSON (`detail:"minimal"` on status/edit/inspect).
+- **Inspect selectively**: `video_inspect {what:"transcript", find:"..."}` or `from`/`to` windows rather than pulling full raw word arrays.
+- **Batch `video_edit`** `ops` into one atomic revision instead of one call per adjustment.
+- **Compact `video_help`**: request specific topics (`direction`, `design`, `motion`, `ops`, `presets`, `production`) without `schema:true` unless writing raw specs.
+- **Fast iteration**: use `video_inspect {what:"review"}` (fast draft PNGs) and `preview:true` before `until:"final"`.
 
 ## Common Mistakes & Prohibitions
-- Writing raw FFmpeg filtergraphs or ASS scripts in agent output instead of using TMEP ops.
-- Polling `video_status` in tight loops (use `wait` on `video_render` or `notifications/cancelled`).
+- Writing raw FFmpeg filtergraphs or ASS text by hand instead of TMEP ops / `frame.direction/2`.
+- Polling `video_status` in tight loops (use `wait` on `video_render` / `video_transcribe`).
+- Passing `detail:"debug"` by default.
 
 ## Required Validation
-Keep `video_edit` calls batched and confirm final state via a single `video_inspect` summary.
+Confirm stage cache hits (`unitsCached`) and keep production loops bounded to minimal tool turns.

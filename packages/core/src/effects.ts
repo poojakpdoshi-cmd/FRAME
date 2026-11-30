@@ -177,6 +177,8 @@ export const TRANSITION_PRESETS: Record<string, TransitionPreset> = {
   'luma-fade': { type: 'luma', d: 0.45, luma: true },
   'flash-cut': { type: 'fadewhite', d: 0.25 },
   'iris-open': { type: 'circleopen', d: 0.45 },
+  'wipe-circle': { type: 'wipe-circle', d: 0.45 },
+  'wipe-diagonal': { type: 'wipe-diagonal', d: 0.45 },
 };
 
 /** Easing curve on p in [0,1] (JS). Must match easeExpr in the renderer. */

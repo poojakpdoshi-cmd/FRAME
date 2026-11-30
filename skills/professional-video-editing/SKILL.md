@@ -1,27 +1,25 @@
 ---
 name: professional-video-editing
-description: Execute frame-exact cuts, trims, pacing, transitions, and timeline manipulation in FRAME.
+description: Execute frame-exact cuts, J/L-cuts, speed ramps, freeze frames, stabilization, and shot-scale variety in FRAME.
 ---
 
 # Professional Video Editing
 
 ## When & Why
-Use during rough-cut and fine-cut stages to assemble, tighten, reorder, and transition clips cleanly.
+Use for rough-cut assembly, tightening pauses/fillers, split audio/video transitions, speed control, stabilization, and preventing jump-cut monotony.
 
-## How (Supported Operations)
-- `cut`, `delete`, `tighten`, `keep` for transcript-driven and time-driven trims.
-- `add`, `trim`, `move`, `remove`, `speed`, `frame` (`cover`/`contain`/`blur`) for clip assembly.
-- `transition` (`xfade` types) between adjacent clips; `zoom` for intentional punch-ins.
-- `undo`, `redo`, `checkout`, and `expectedRev` for safe revisioned editing.
+## Supported Operations (`video_edit` & `frame.direction/2`)
+- **Transcript & Time Cutting**: `cut`, `delete` (`text`, `fillers`), `tighten` (`max`, `pad`), `keep` (`ranges`), `add`, `trim`, `move`, `remove`.
+- **Audio-Visual Splits & Timing**: `jcut {clip, d}` (audio leads picture), `lcut {clip, d}` (audio trails over next shot), `freeze {at, d}` (hold frame cleanly), `speed {clip, x}`, `ramp {clip, keys}` (bezier/keyframed speed ramps), `reverse {clip}`.
+- **Camera, Punch & Framing**: `frame {clip, fit, cx, cy, base, push, focus}` (`cover|contain|blur`), `reframe {clip, cx, cy, keys, follow}`, `punch {at, to, d}` (held crop/scale shift — ideal for breaking same-framing jump cuts), `zoom {at, d, to, mode:"punch"|"smooth"}`, `matchcut {fromClip, toClip, scale, d}`, `stabilize {clip, smoothing, shakiness, accuracy}`.
+- **Transitions**: `transition` (`fade`, `dissolve`, `wipeleft`, `wiperight`, `slideleft`, `smoothleft`, `circleopen`, `wipe-circle`, `wipe-diagonal`, `zoomin`, `radial`, `luma`, plus `TRANSITION_PRESETS`).
+- **Safe Versioning**: `undo`, `redo`, `checkout`, `expectedRev`, `dryRun`.
 
-## Limitations & Future Capabilities
-- **Planned (Phase 3)**: J-cuts, L-cuts (split audio/video offsets), bezier speed ramps, freeze frames, video stabilization, and multicamera sync are not yet implemented.
-- `transition` requires sufficient silence/handle room and is refused inside continuous speech.
-
-## Common Mistakes & Prohibitions
-- Cutting mid-word or ignoring pause boundaries.
-- Applying excessive zooms or transitions that break continuity.
-- Running concurrent edits without `expectedRev`.
+## Craft Standards & Prohibitions
+- **Break jump-cut sameness**: never stitch consecutive same-camera talking-head clips at identical framing; alternate `wide` / `medium` / `close` (`base: 1.0` -> `1.22` with eye-line `cy` adjustment) or cut via `broll`/`ui` overlays.
+- **Mind headroom**: in 9:16 portrait frames, place eye-line around the upper third (`y ~ 0.30-0.38`) rather than leaving >35% dead wall above the head.
+- **No mid-word cuts**: trim only at pause/sentence boundaries (`>= 0.35s` handle for `transition`); transitions inside dense speech fail cleanly.
+- **Concurrency safety**: pass `expectedRev` when iterating sequentially.
 
 ## Required Validation
-Inspect `video_inspect({ what: "timeline" })`, verify duration and cut boundaries, and review transition frames from `video_render`.
+Run `video_inspect {what:"timeline"}` + `video_inspect {what:"review"}` to verify cut edges (`+-0.3s`), shot-scale alternation (`repetitive-framing` clear), and transition smoothness.

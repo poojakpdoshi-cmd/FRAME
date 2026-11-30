@@ -106,13 +106,15 @@ export function readFontFace(file: string, faceOffset = 0): FontFace | undefined
 
 export function fontDirs(): string[] {
   const home = os.homedir();
+  const frameHome = process.env.FRAME_HOME || path.join(home, '.frame');
+  const frameFonts = path.join(frameHome, 'fonts');
   const extra = ((process.env.FRAME_FONTS_DIR ?? process.env.TMEP_FONTS_DIR) ?? '').split(path.delimiter).filter(Boolean);
   if (process.platform === 'win32') {
     const win = process.env.WINDIR ?? 'C:\\Windows';
-    return [...extra, path.join(win, 'Fonts'), path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Microsoft', 'Windows', 'Fonts')];
+    return [...extra, frameFonts, path.join(win, 'Fonts'), path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Microsoft', 'Windows', 'Fonts')];
   }
-  if (process.platform === 'darwin') return [...extra, '/System/Library/Fonts', '/Library/Fonts', path.join(home, 'Library', 'Fonts')];
-  return [...extra, '/usr/share/fonts', '/usr/local/share/fonts', path.join(home, '.local', 'share', 'fonts'), path.join(home, '.fonts')];
+  if (process.platform === 'darwin') return [...extra, frameFonts, '/System/Library/Fonts', '/Library/Fonts', path.join(home, 'Library', 'Fonts')];
+  return [...extra, frameFonts, '/usr/share/fonts', '/usr/local/share/fonts', path.join(home, '.local', 'share', 'fonts'), path.join(home, '.fonts')];
 }
 
 let index: FontFace[] | undefined;
@@ -149,10 +151,16 @@ export function fontIndex(): FontFace[] {
 }
 
 /** Font stacks per typographic role. First installed match wins. */
+export const FONT_ROLES = ['regular', 'bold', 'heavy', 'display', 'serif', 'mono', 'condensed', 'devanagari'] as const;
+export type FontRole = (typeof FONT_ROLES)[number];
 export const FONT_STACKS: Record<string, string[]> = {
   heavy: ['Montserrat ExtraBold', 'Montserrat Black', 'Poppins ExtraBold', 'Poppins Bold', 'Inter Black', 'Inter ExtraBold', 'Arial Black', 'Segoe UI Black', 'Helvetica Neue Bold', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold', 'FreeSans Bold'],
   bold: ['Montserrat Bold', 'Poppins SemiBold', 'Inter Bold', 'Inter SemiBold', 'Segoe UI Bold', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold', 'FreeSans Bold'],
   regular: ['Inter', 'Inter Regular', 'Montserrat Regular', 'Poppins Regular', 'Segoe UI', 'Arial', 'Liberation Sans', 'DejaVu Sans', 'FreeSans'],
+  display: ['Bebas Neue', 'Anton', 'Oswald Bold', 'Montserrat Black', 'Impact', 'Arial Black', 'Segoe UI Black', 'Liberation Sans Bold'],
+  serif: ['Fraunces', 'Playfair Display', 'Merriweather', 'Georgia Bold', 'Georgia', 'Times New Roman Bold', 'Times New Roman', 'DejaVu Serif'],
+  mono: ['JetBrains Mono', 'Fira Code', 'Cascadia Mono', 'Consolas', 'Courier New', 'DejaVu Sans Mono', 'Liberation Mono'],
+  condensed: ['Oswald', 'Barlow Condensed', 'Bebas Neue', 'Arial Narrow Bold', 'Arial Narrow', 'DejaVu Sans Condensed'],
   devanagari: ['Noto Sans Devanagari Bold', 'Mukta Bold', 'Hind Bold', 'Nirmala UI Bold', 'Mangal Bold', 'Mangal', 'Lohit Devanagari', 'Noto Sans Devanagari'],
 };
 

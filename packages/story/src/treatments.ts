@@ -16,7 +16,23 @@ import type { Opportunity } from './understanding.ts';
 import { detectList, splitSentences } from './rules.ts';
 import { mapToTimeline } from './plan.ts';
 
-export interface Design { profile: keyof typeof STYLE_PROFILES & string; accent?: string; reason: string; maxPerTenSeconds: number }
+export interface Design {
+  profile: keyof typeof STYLE_PROFILES & string;
+  accent?: string;
+  accent2?: string;
+  panel?: string;
+  text?: string;
+  muted?: string;
+  headFamily?: string;
+  bodyFamily?: string;
+  textMotion?: string;
+  captionStyle?: string;
+  plate?: 'auto' | 'always' | 'never';
+  rule?: 'auto' | 'none' | 'underline' | 'bar';
+  brand?: { logo?: string; colors?: string[]; fonts?: { head?: string; body?: string } };
+  reason: string;
+  maxPerTenSeconds: number;
+}
 export interface Treatment {
   opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'media-pip' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'none';
   score: number; reasons: string[]; ops: Record<string, unknown>[]; alternatives: { kind: string; score: number; why: string }[];
@@ -31,31 +47,129 @@ export const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(
  * the footage is (bright footage → light panels), and a user reference when present. Every profile's text/panel and
  * accent/accent-text pairs are checked for contrast (WCAG AA 4.5:1).
  */
-export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: { genre?: string; referenceAccent?: string } = {}): Design {
+export interface DesignOptions {
+  genre?: string;
+  tone?: string;
+  referenceAccent?: string;
+  designOverride?: {
+    profile?: string; accent?: string; accent2?: string; panel?: string;
+    rule?: 'auto' | 'none' | 'underline' | 'bar'; plate?: 'auto' | 'always' | 'never';
+    fonts?: { head?: string; body?: string }; captionStyle?: string;
+  };
+  brand?: { logo?: string; colors?: string[]; fonts?: { head?: string; body?: string } };
+}
+
+/**
+ * One design system per production, from evidence: user overrides / brand first, then tone, content,
+ * footage brightness, and reference palette. Every profile's text/panel and accent pairs are checked for WCAG AA 4.5:1.
+ */
+export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: DesignOptions = {}): Design {
   const luma = a.observed.shots.length ? a.observed.shots.reduce((s, q) => s + q.luma * (q.t1 - q.t0), 0) / Math.max(1e-6, a.observed.shots.reduce((s, q) => s + q.t1 - q.t0, 0)) : 100;
   const product = opps.some((o) => o.kind === 'supporting-visual');
+  const ov = opts.designOverride;
   let profile: Design['profile'] = 'editorial', why = 'neutral editorial palette';
-  if (opts.genre === 'sports') { profile = 'sports'; why = 'sports content'; }
-  else if (product) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
+  if (ov?.profile && STYLE_PROFILES[ov.profile]) { profile = ov.profile; why = `user-selected ${profile} profile`; }
+  else if (opts.genre === 'sports') { profile = 'sports'; why = 'sports content'; }
+  else if (opts.tone === 'energetic' || opts.tone === 'playful') { profile = 'bold'; why = `${opts.tone} tone: bold display contrast`; }
+  else if (opts.tone === 'calm' && luma > 150) { profile = 'minimal'; why = `calm bright footage (luma ${Math.round(luma)}): light minimal panels`; }
+  else if (product && luma <= 165) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
   else if (luma > 150) { profile = 'minimal'; why = `bright footage (mean luma ${Math.round(luma)}): light panels`; }
   else if (opts.genre === 'cinematic') { profile = 'documentary'; why = 'cinematic footage: muted, low-saturation graphics'; }
-  const P = STYLE_PROFILES[profile]!.palette;
-  const accent = opts.referenceAccent && contrast(opts.referenceAccent, P.accentText.slice(0, 7)) >= 4.5 ? opts.referenceAccent : undefined;
-  if (contrast(P.text.slice(0, 7), P.panel.slice(0, 7)) < 4.5) profile = 'editorial';
-  return { profile, ...(accent && { accent }), reason: `${why}${accent ? '; accent from the reference' : ''}`, maxPerTenSeconds: 2 };
+  const P = STYLE_PROFILES[profile]!;
+  const pal = P.palette;
+  const candAccent = ov?.accent ?? opts.brand?.colors?.[0] ?? opts.referenceAccent;
+  const accent = candAccent && contrast(candAccent.slice(0, 7), pal.accentText.slice(0, 7)) >= 3.5 ? candAccent : undefined;
+  const accent2 = ov?.accent2 ?? opts.brand?.colors?.[1] ?? pal.accent2;
+  if (contrast(pal.text.slice(0, 7), pal.panel.slice(0, 7)) < 4.5) profile = 'editorial';
+  const headFamily = ov?.fonts?.head ?? opts.brand?.fonts?.head ?? STYLE_PROFILES[profile]!.head;
+  const bodyFamily = ov?.fonts?.body ?? opts.brand?.fonts?.body ?? STYLE_PROFILES[profile]!.body;
+  return {
+    profile,
+    ...(accent && { accent }),
+    accent2,
+    panel: ov?.panel ?? pal.panel,
+    text: pal.text,
+    muted: pal.muted,
+    headFamily,
+    bodyFamily,
+    textMotion: STYLE_PROFILES[profile]!.textMotion,
+    captionStyle: ov?.captionStyle ?? (profile === 'minimal' || profile === 'documentary' ? 'clean' : 'kinetic'),
+    ...(ov?.plate && { plate: ov.plate }),
+    ...(ov?.rule && { rule: ov.rule }),
+    ...(opts.brand && { brand: opts.brand }),
+    reason: `${why}${accent ? `; accent ${accent}` : ''}`,
+    maxPerTenSeconds: 2,
+  };
 }
 
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
 const boxOf = (l: { x: number; y: number; w: number; h: number }) => ({ x: l.x, y: l.y, w: l.w, h: l.h });
 
 /** Regions to keep clear: the presenter / primary subject (from analysis). */
-function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
+export function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
   const p = a.inferred.presenter;
   const out: Box[] = [];
   if (p && p.confidence >= 0.4) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+  else {
+    const g = gridPresenter(a);
+    if (g) out.push(g);
+    if (p) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+  }
   // In a vertical crop of landscape footage the subject sits in the centre column.
   if (!out.length && ratio === '9:16' && a.asset.w > a.asset.h) out.push({ x: 0.5, y: 0.6, w: 0.5, h: 0.45 });
   return out;
+}
+
+/** Unified presenter region (high-confidence face/semantic presenter, else grid activity or union). */
+export function presenterBox(a: FootageAnalysis, ratio = '9:16'): Box | undefined {
+  const boxes = subjectBoxes(a, ratio);
+  if (!boxes.length) return undefined;
+  if (boxes.length === 1) return boxes[0];
+  const x0 = Math.min(...boxes.map((b) => b.x - b.w / 2)), x1 = Math.max(...boxes.map((b) => b.x + b.w / 2));
+  const y0 = Math.min(...boxes.map((b) => b.y - b.h / 2)), y1 = Math.max(...boxes.map((b) => b.y + b.h / 2));
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * Presenter estimate when no face model ran: a talking head is the one moving, detailed thing in a static frame, so
+ * the 3×3 activity grid shows it as a dominant centre column with a quiet top row. The head is the busiest cell of
+ * the centre column's upper two rows; the box covers it with a margin for hair and gestures. Without that pattern
+ * (screen recordings, landscapes, busy scenes) nothing is assumed.
+ */
+export function gridPresenter(a: FootageAnalysis): Box | undefined {
+  const g = a.observed.gridActivity;
+  if (!g || g.length !== 9 || (a.inferred.presenter && a.inferred.presenter.confidence >= 0.4)) return undefined;
+  const col = [g[1]!, g[4]!, g[7]!], side = [g[0]!, g[2]!, g[3]!, g[5]!];
+  const peak = Math.max(...col), sideMean = side.reduce((x, y) => x + y, 0) / side.length;
+  if (peak < 0.5 || col[0]! > 0.45 || sideMean > peak * 0.5) return undefined;
+  const row = col[1]! >= col[0]! ? 1 : 0;
+  return { x: 0.5, y: row === 1 ? 0.5 : 0.2, w: 0.46, h: 0.36 };
+}
+
+/** Named shot sizes as scale over the source framing (a talking-head source is usually a medium-wide). */
+export const SHOT_SCALE = { wide: 1, medium: 1.12, close: 1.34, extreme: 1.62 } as const;
+export type ShotSize = keyof typeof SHOT_SCALE;
+
+/**
+ * Framing for a shot size around a subject box: the scale, and the zoom's fixed point chosen so the top of the
+ * subject keeps professional headroom (~12 % of the frame) and the subject stays horizontally centred on itself.
+ * Upscaling a low-resolution source costs sharpness: callers should prefer medium/close on sources ≥ 720 px wide.
+ */
+export function shotFraming(subject: Box | undefined, size: ShotSize): { base: number; focus: { x: number; y: number } } {
+  const z = SHOT_SCALE[size];
+  if (!subject || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 } };
+  const top = subject.y - subject.h / 2, headroom = 0.12;
+  const clamp = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
+  return { base: z, focus: { x: clamp(subject.x), y: clamp((top * z - headroom) / (z - 1)) } };
+}
+
+/** Measured mean luma of the footage at source time t (its shot), or of the whole asset: the backdrop of overlaid type. */
+export function backdropLuma(a: FootageAnalysis, t?: number): number | undefined {
+  const shots = a.observed.shots ?? [];
+  const s = t === undefined ? undefined : shots.find((x) => t >= x.t0 && t < x.t1);
+  if (s && Number.isFinite(s.luma)) return s.luma;
+  const q = a.observed.quality ?? [];
+  return q.length ? q.reduce((m, x) => m + x.luma, 0) / q.length : undefined;
 }
 
 const MARK = /^(first(ly)?|then|next|after(wards)?|finally|lastly|second(ly)?|third(ly)?)$/i;
@@ -77,17 +191,24 @@ export function steps(ws: { w: string; s: number }[]): { label: string; t: numbe
 export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design: Design, ctx: { ratio: string; captionPos: 'lower' | 'upper' | 'middle'; library: LibraryEntry[]; words: { w: string; s: number; e: number }[]; source?: string; ranges?: [number, number][] }): Treatment[] {
   const out: Treatment[] = [];
   const avoid = subjectBoxes(a, ctx.ratio);
+  const backdrop = backdropLuma(a);
   const used: [number, number][] = [];
   // Density: at most `maxPerTenSeconds` compositions in any 10 s, with at least 1.5 s of clean footage between two.
   const budgetOk = (at: [number, number]) => !used.some(([x, y]) => at[0] < y + 1.5 && at[1] + 1.5 > x) && used.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
   // Presets validate asset ids; library references are compiled under a placeholder id and restored afterwards.
   const relib = (ops: Record<string, unknown>[], id: string) => JSON.parse(JSON.stringify(ops).replaceAll(`"LIBREF_${id}"`, JSON.stringify(`library:${id}`))) as Record<string, unknown>[];
-  const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
+  const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...(backdrop !== undefined && { backdrop }), ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
   const sentences = splitSentences(ctx.words.map((w, k) => ({ ...w, src: 'v1', i: k, k })) as never);
-  for (const o of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
+  for (const original of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
+    // A figure becomes useful when it is spoken, not at the start of its introductory sentence.
+    // This also preserves the clean interval after an earlier supporting visual.
+    const figure = original.kind === 'motion-graphic' && original.evidence.includes('figure')
+      ? ctx.words.find((w) => w.s >= original.at[0] && w.s < original.at[1] && /\d/.test(w.w)) : undefined;
+    const o: Opportunity = figure ? { ...original, at: [figure.s, original.at[1]] } : original;
     // Fit inside the edit: a composition may not run past the end of the retained footage.
     const tlAt = ctx.ranges ? mapToTimeline(ctx.ranges, o.at[0]) : undefined;
-    const room = ctx.ranges && tlAt !== undefined ? ctx.ranges.reduce((sum, [x, y]) => sum + y - x, 0) - tlAt - 0.1 : Infinity;
+    const containing = ctx.ranges?.find(([a, b]) => o.at[0] >= a && o.at[0] < b);
+    const room = ctx.ranges && tlAt !== undefined ? Math.min(ctx.ranges.reduce((sum, [x, y]) => sum + y - x, 0) - tlAt, containing ? containing[1] - o.at[0] : 0) - 0.1 : Infinity;
     const dur = r2(Math.min(5, room, Math.max(2, o.at[1] - o.at[0] + 0.4)));
     if (dur < 1.5 && o.kind !== 'preserve' && o.kind !== 'emphasis') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: [`only ${r2(Math.max(0, room))} s of the edit remain after this point`], ops: [], alternatives: [] }); continue; }
     if (o.kind === 'preserve' || o.kind === 'emphasis') continue; // nothing is added (preserve) or it stays a creative revision
@@ -145,7 +266,8 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
       if (nums.length >= 2 && nums[0]!.unit === nums[1]!.unit) {
         // A comparison of two spoken figures with the same unit: a bar chart makes the difference visible.
         const labels = /\bfrom\b.*\bto\b/i.test(text) ? ['before', 'after'] : nums.slice(0, 2).map((n, i) => n.label || `value ${i + 1}`);
-        const r = preset({ kind: 'dynamic_chart', at: o.at[0], duration: dur, title: text.replace(/[.!?]$/, '').slice(0, 60), chart: { chartType: 'bar', data: nums.slice(0, 2).map((n, i) => ({ label: labels[i]!.slice(0, 20), value: n.v })), unit: nums[0]!.unit === '%' ? '%' : '', ...(labels[1] === 'after' && { highlight: 'after' }) } });
+        const title = labels[1] === 'after' ? `Before and after${nums[0]!.unit ? ` (${nums[0]!.unit})` : ''}` : text.replace(/[.!?]$/, '').slice(0, 60);
+        const r = preset({ kind: 'dynamic_chart', at: o.at[0], duration: dur, title, chart: { chartType: 'bar', data: nums.slice(0, 2).map((n, i) => ({ label: labels[i]!.slice(0, 20), value: n.v })), unit: nums[0]!.unit === '%' ? '%' : '', ...(labels[1] === 'after' && { highlight: 'after' }) } });
         out.push({ opportunity: o.id, at: o.at, kind: 'comparison-chart', score: 0.7, reasons: [...(labels[1] === 'after' ? ['a change over time: the result carries the accent'] : []), `two spoken figures with one unit (${nums.slice(0, 2).map((n) => `${n.v} ${n.unit}`.trim()).join(' vs ')})`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'stat', score: 0.5, why: 'single number card loses the comparison' }] });
         used.push(o.at); continue;
       }

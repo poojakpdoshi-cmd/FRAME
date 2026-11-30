@@ -1,0 +1,101 @@
+{
+  "schema": "frame.phase16-demo/1",
+  "synthetic": true,
+  "audio": {
+    "intro": "flite",
+    "body": "flite",
+    "timings": "per-word generated and probed; not ASR evidence"
+  },
+  "productionMs": 151193,
+  "toolCalls": 4,
+  "providerTokens": null,
+  "stages": {
+    "ingest": 66,
+    "intelligence": 0,
+    "brief": 12,
+    "strategy": 12197,
+    "roughcut": 2412,
+    "assets": 486,
+    "motion": 122,
+    "fine": 123,
+    "finish": 50,
+    "preview": 30109,
+    "inspect": 7507,
+    "correct": 12869,
+    "final": 79638
+  },
+  "timeline": {
+    "seconds": 18.69,
+    "gfx": 0,
+    "scenes": 1,
+    "broll": 1,
+    "captions": "kinetic"
+  },
+  "verification": {
+    "findings": [
+      {
+        "code": "colour-clipping",
+        "severity": "advisory",
+        "msg": "full-range luma extremes detected (YMIN=0, YMAX=255)"
+      },
+      {
+        "code": "av-sync-measured",
+        "class": "advisory",
+        "severity": "advisory",
+        "msg": "audio sync measured on the output: c1: 0 ms (r 0.981); c2: 0 ms (r 0.986)",
+        "evidence": [
+          "informational: within tolerance unless audio-out-of-sync is reported"
+        ],
+        "detail": {
+          "measurements": [
+            "c1: 0 ms (r 0.981)",
+            "c2: 0 ms (r 0.986)"
+          ]
+        }
+      }
+    ],
+    "metrics": {
+      "expectedDur": 18.7,
+      "videoDur": 18.7,
+      "audioDur": 18.7,
+      "maxVolumeDb": -1.5,
+      "integratedLufs": -14.26,
+      "truePeakDbtp": -1.5,
+      "lra": 1.5,
+      "silentSegments": 0,
+      "blackSegments": 0,
+      "yMin": 0,
+      "yMax": 255
+    },
+    "ok": 1
+  },
+  "plan": [
+    {
+      "source": "v1",
+      "kind": "graphic-zone",
+      "reason": "regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)"
+    },
+    {
+      "source": "v2",
+      "kind": "graphic-zone",
+      "reason": "regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)"
+    },
+    {
+      "source": "v2",
+      "kind": "asset",
+      "reason": "essential: show FRAME (dashboard, button) while it is being described \u2192 full-frame (score 1)"
+    },
+    {
+      "source": "v2",
+      "kind": "graphic",
+      "reason": "recommended: make the spoken figure readable \u2192 comparison-chart (score 0.7)"
+    }
+  ],
+  "requirements": [
+    {
+      "source": "v2",
+      "status": "acquired",
+      "describe": "a genuine screenshot or screen recording of FRAME showing dashboard, button"
+    }
+  ]
+}

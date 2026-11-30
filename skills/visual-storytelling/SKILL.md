@@ -1,25 +1,22 @@
 ---
 name: visual-storytelling
-description: Structure scripts, storyboards, and B-roll/graphic pacing to clarify ideas visually.
+description: Turn transcripts, scripts, multi-source footage, or storyboards into structured visual narratives in FRAME.
 ---
 
 # Visual Storytelling
 
 ## When & Why
-Use when turning a script, narration, or raw clips into a coherent visual narrative (`video_script`, `video_storyboard`, `broll`, `scene`).
+Use when turning raw narration, multi-clip footage, or written scripts into clear narrative arcs with purposeful visual beats.
 
-## How (Supported Operations)
-- `video_script` / `video_storyboard` for `process`, `explanation`, `comparison`, or `custom` `VisualScene` layouts.
-- `broll` with explicit `z` ordering and `fx` (`kf`/`mask`) to layer supporting footage over the main track.
-- `scene` op in `video_edit` for declarative `VisualScene` compositions.
+## Narrative Entry Points (Exact MCP Surface)
+- **Production pipeline (`video_plan {mode:"produce"}`)**: supply `understanding` (`frame.understanding/1`), inspect `section:"script"` (each sentence labeled with editorial `role`: `hook|setup|proof|payoff|cta`), and author a `frame.direction/2` beat sheet linking spoken ideas to visual proof, comparisons, chapters, and payoffs.
+- **Multi-source / Long-form (`assets:[...]`)**: automatic clip selection, chapter detection, take deduping, and narrative reordering (`constraints.chapters`).
+- **Script / Storyboard / Intent**: `video_plan {script: "..."}`, `video_plan {storyboard: {...}}`, or `video_plan {intent: {...}}` (`process`, `explanation`, `comparison`, `custom`, plus all 17 `PRESET_KINDS`).
 
-## Limitations & Future Capabilities
-- `planScript` is English-only and estimates timing at `wpm` (default 150) without forced alignment.
-- Generalized `CanvasRun` cards/charts/diagrams are planned for Phase 2; current `VectorRun` supports `path` layers.
-
-## Common Mistakes & Prohibitions
-- **No fabricated visual evidence**: Never present conceptual illustrations as real product demos or events.
-- **No sparse/empty frames** or overcrowded scenes; ensure graphics directly reinforce the spoken point.
+## Story & Pacing Standards
+- **Hook within `0-2s`**: open with the strongest claim, outcome, or visual intrigue (`weak-hook` QA gate) — never waste the opener on throat-clearing ("So today guys...").
+- **Earn every cut and graphic**: avoid mid-video CTAs (`cta-misplaced`), duplicate caption+title text (`caption-duplicates-title`), and unillustrated product mentions (`product-not-demonstrated`).
+- **Rhythm**: vary pacing across acts (`setup` breathing room -> tight `proof` with visuals/UI -> clean `end_card` CTA in final 20%).
 
 ## Required Validation
-Verify that every scene transitions cleanly without double-exposed text and fits inside `QUALITY_STANDARDS.md` safe zones.
+Review `section:"chapters"` / `section:"script"` flow and verify every beat visually with `video_inspect {what:"review"}` before final export.

@@ -82,20 +82,20 @@ export function followExpr(keys: { t: number; v: number }[], T: string): string 
 }
 
 function fitChain(fit: Clip['fit'], W: number, H: number, cx: number, cy: number, bg: string, id: string, follow?: { c: Clip }): string {
-  if (fit === 'contain') return `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=${bg.replace('#', '0x')},setsar=1`;
+  if (fit === 'contain') return `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=${bg.replace('#', '0x')},setsar=1`;
   if (fit === 'blur') {
     const bw = even(W / 4);
     const bh = even(H / 4);
-    return `split=2[bg0${id}][fg0${id}];[bg0${id}]scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},boxblur=8:2,eq=brightness=-0.06:saturation=1.1,scale=${W}:${H}[bg1${id}];[fg0${id}]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg1${id}];[bg1${id}][fg1${id}]overlay=(W-w)/2:(H-h)/2,setsar=1`;
+    return `split=2[bg0${id}][fg0${id}];[bg0${id}]scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},boxblur=8:2,eq=brightness=-0.06:saturation=1.1,scale=${W}:${H}[bg1${id}];[fg0${id}]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[fg1${id}];[bg1${id}][fg1${id}]overlay=(W-w)/2:(H-h)/2,setsar=1`;
   }
   const f = follow?.c.follow?.filter((k) => k.t >= follow.c.in - 2 && k.t <= follow.c.out + 2);
   if (f?.length) {
     // Source time of the frame: clip in-point + output time × speed (ramps use their mean speed).
     const T = `(${n3(follow!.c.in)}+t*${n3(follow!.c.speed)})`;
     const ex = followExpr(f.map((k) => ({ t: k.t, v: k.cx })), T), ey = followExpr(f.map((k) => ({ t: k.t, v: k.cy })), T);
-    return `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${W}:${H}:'(iw-${W})*(${ex})':'(ih-${H})*(${ey})',setsar=1`;
+    return `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${W}:${H}:'(iw-${W})*(${ex})':'(ih-${H})*(${ey})',setsar=1`;
   }
-  return `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${W}:${H}:(iw-${W})*${n3(cx)}:(ih-${H})*${n3(cy)},setsar=1`;
+  return `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${W}:${H}:(iw-${W})*${n3(cx)}:(ih-${H})*${n3(cy)},setsar=1`;
 }
 
 /**
@@ -125,9 +125,9 @@ export function zoomExpr(c: Clip, frames: number, fps: number): string | undefin
   return [base, push, env ? `(1+${env})` : ''].filter(Boolean).join('*');
 }
 
-function perspective(z: string, fy = 0.45): string {
+function perspective(z: string, fy = 0.45, fx = 0.5): string {
   const Z = `(${z})`;
-  const x0 = `W/2*(1-1/${Z})`;
+  const x0 = `W*${n3(fx)}*(1-1/${Z})`;
   const y0 = `H*${fy}*(1-1/${Z})`;
   const x1 = `${x0}+W/${Z}`;
   const y1 = `${y0}+H/${Z}`;
@@ -187,7 +187,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     }
     chain.push(fitChain(c.fit, W, H, c.cx, c.cy, tl.settings.bg, `c${j}`, { c }));
     const z = zoomExpr(c, p.frames, fps);
-    if (z) chain.push(perspective(z));
+    if (z) chain.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
     const fx = compileFx(c, W, H, fps, tl.settings.bg, p.frames, `c${j}`, maskFiles);
     if (fx) chain.push(fx);
     const detectedCS = m.colorSpace && m.colorSpace !== 'bt709' ? m.colorSpace : undefined;
@@ -195,7 +195,9 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     if (clipCol) chain.push(clipCol);
     const globalCol = colorFilterChain(tl.color, undefined, enc.zscale);
     if (globalCol) chain.push(globalCol);
-    chain.push('format=yuv420p', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS');
+    // Some effects (notably masked blends) clear the link frame-rate in FFmpeg 7.
+    // Reassert CFR after compositing, before xfade validates its inputs.
+    chain.push('format=yuv420p', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS', `fps=${fps}`, 'settb=AVTB');
     const body = chain.join(',');
     g.push(`[${k}:v]${body}[v${j}]`);
     k++;
@@ -206,8 +208,14 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const off = (p.startFrame - unit.startFrame) / fps;
     const d = p.transFrames / fps;
     const rawTr = p.clip.trans?.type ?? 'fade';
-    const tr = rawTr === 'luma' ? 'fadegrays' : rawTr;
-    g.push(`[${cur}][v${j}]xfade=transition=${tr}:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    if (rawTr === 'wipe-circle') {
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='if(lt(hypot(X-W/2,Y-H/2),P*hypot(W/2,H/2)),B,A)':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else if (rawTr === 'wipe-diagonal') {
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='if(lt(X/W+Y/H,2*P),B,A)':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else {
+      const tr = rawTr === 'luma' ? 'fadegrays' : rawTr;
+      g.push(`[${cur}][v${j}]xfade=transition=${tr}:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    }
     cur = `x${j}`;
   }
   // Render in explicit z-order (low to high). Legacy defaults: b-roll 0,
@@ -230,8 +238,18 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     if (!b.scene && T + b.d <= U1 + 1e-6) fades.push(`fade=t=out:st=${n3(Math.max(0, len - 0.12))}:d=0.12:alpha=1`);
     const overlayFx = compileOverlayFx(b.fx, W, H, fps, frames, `b${bi}`, s - T, maskFiles);
     const sw = b.scene && even(W * b.scene.w), sh = b.scene && even(H * b.scene.h);
-    const sceneFit = sw && sh ? [`scale=${sw}:${sh}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
-      `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0`, 'setsar=1'] : undefined;
+    const rad = b.scene?.radius && sw && sh ? Math.min(Math.round(b.scene.radius), Math.floor(Math.min(sw, sh) / 2)) : 0;
+    const sc = b.scene?.crop;
+    const cropF = sc ? `crop=w='max(2,trunc(iw*${n3(sc.w)}/2)*2)':h='max(2,trunc(ih*${n3(sc.h)}/2)*2)':x='max(0,min(iw-ow,trunc(iw*${n3(sc.x)}-ow/2)))':y='max(0,min(ih-oh,trunc(ih*${n3(sc.y)}-oh/2)))'` : undefined;
+    const sceneFit = sw && sh ? [
+      ...(cropF ? [cropF] : []),
+      b.scene?.fit === 'cover'
+        ? `scale=${sw}:${sh}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${sw}:${sh}`
+        : `scale=${sw}:${sh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`,
+      ...(rad > 0 ? [`format=yuva420p,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${rad}+0.5-hypot(max(${rad}-min(X,W-1-X),0),max(${rad}-min(Y,H-1-Y),0)),0,1)'`] : []),
+      `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
+      'setsar=1',
+    ] : undefined;
     const camera = b.scene?.camera && transformFilter(b.scene.camera, W, H, fps, 'black', s - T, true);
     // B-roll video is converted to BT.709 like main clips (it was composited unconverted before).
     const brollConv = m.kind === 'video' && m.colorSpace && m.colorSpace !== 'bt709' ? inputConversion(m.colorSpace, !!enc.zscale) : undefined;

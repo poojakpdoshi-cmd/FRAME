@@ -30,7 +30,11 @@ export interface CompiledAss {
   layers: GraphicLayer[];
 }
 
-export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = layout(tl)): CompiledAss {
+export interface CompileAssOptions {
+  reservePresenter?: { x: number; y: number; w: number; h: number };
+}
+
+export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = layout(tl), opts: CompileAssOptions = {}): CompiledAss {
   const { w, h } = tl.settings;
   const dur = duration(tl);
   const native = tl.captions.script !== 'latin' && words.some((x) => hasDevanagari(x.w));
@@ -45,7 +49,8 @@ export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = lay
     return doc;
   };
   const doc = newDoc();
-  const captions = compileCaptions(doc, words, tl.captions, heavy.name, dur);
+  const reservePresenter = opts.reservePresenter ?? (tl.meta?.presenter as CompileAssOptions['reservePresenter']);
+  const captions = compileCaptions(doc, words, tl.captions, heavy.name, dur, reservePresenter ? { reservePresenter } : {});
   const layers: GraphicLayer[] = [];
   let gfx = 0;
   const skipped: string[] = [];

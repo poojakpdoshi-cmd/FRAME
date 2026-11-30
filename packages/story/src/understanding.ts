@@ -18,7 +18,7 @@ import { search, type LibraryEntry } from '../../media/src/library.ts';
 import { sentences } from '../../speech/src/analyze.ts';
 
 type W = { w: string; s: number; e: number };
-export type Purpose = 'demonstrate' | 'explain' | 'claim' | 'list' | 'hook' | 'cta' | 'narrative' | 'statement' | 'ambient';
+export type Purpose = 'demonstrate' | 'explain' | 'claim' | 'list' | 'hook' | 'cta' | 'narrative' | 'statement' | 'ambient' | 'concept' | 'identity' | 'proof' | 'comparison';
 export interface Referent { kind: 'product' | 'ui' | 'action' | 'figure' | 'step'; text: string; t: number }
 export interface Segment {
   id: string; t0: number; t1: number; text: string;
@@ -27,19 +27,32 @@ export interface Segment {
   visible: { scene?: string; screenText: number; presenter: boolean; motion: number; showsScreen: boolean };
   density: { wps: number; figures: number };
 }
-export type OpportunityKind = 'supporting-visual' | 'motion-graphic' | 'preserve' | 'captions' | 'emphasis' | 'restructure';
+export type OpportunityKind = 'supporting-visual' | 'motion-graphic' | 'preserve' | 'captions' | 'emphasis' | 'restructure' | 'layout' | 'cta';
 export interface Opportunity {
   id: string; segment: string; at: [number, number]; kind: OpportunityKind; purpose: string;
+  source?: string;
   priority: 'essential' | 'recommended' | 'optional'; confidence: number; evidence: string[];
   /** What the audience needs to see; genuine = must be a real capture of the product (never generated). */
   need?: { describe: string; query: string; genuine: boolean; found?: { asset: string; score: number; kind: string; matched: string[] } };
   treatment: string; alternatives: string[];
 }
+export interface StructuredGoal { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string }
 export interface Understanding {
   segments: Segment[]; opportunities: Opportunity[];
   captions: { needed: boolean; reason: string };
   products: string[];
+  glossary?: string[];
+  goal?: string | StructuredGoal;
   summary: { segments: number; purposes: Partial<Record<Purpose, number>>; essential: number; unresolvedAssets: number };
+}
+export interface ExternalUnderstanding {
+  schema: 'frame.understanding/1';
+  products?: string[];
+  glossary?: string[];
+  goal?: string | StructuredGoal;
+  captions?: { needed: boolean; reason: string };
+  segments?: Partial<Segment>[];
+  opportunities?: Partial<Opportunity>[];
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -48,6 +61,10 @@ const ACTION = /\b(click|clicking|tap|type|typing|drag|drop|select|open|upload|g
 const DEICTIC = /\b(here|look|see|watch|this (button|screen|page|panel|tab|one|app|tool)|right here|as you can see|let me show|i'll show|showing|shows)\b/i;
 const EXPLAIN = /\b(because|how|works|means|so that|which is|that's why|why|the reason|in other words)\b/i;
 const CTA = /\b(follow (me|us|for|along)|subscribe|comment below|link in|share this|save this|try it|let me know|check out|dm me)\b/i;
+const COMPARE = /\b(vs\.?|versus|compared to|instead of|rather than|on one hand|difference between)\b/i;
+const IDENTITY = /\b(my name is|i'm |i am |welcome to|founder of|we build)\b/i;
+const CONCEPT = /\b(think of|like a|pipeline|architecture|under the hood|works by|workflow)\b/i;
+const PROOF = /\b(benchmark|latency|faster|slower|saved|reduced|doubled|tripled|tested|measured)\b/i;
 const STOPCAPS = new Set(['I', 'The', 'A', 'An', 'And', 'But', 'So', 'This', 'That', 'It', 'You', 'We', 'They', 'He', 'She', 'If', 'Then', 'Now', 'Here', 'There', 'What', 'Why', 'How', 'When', 'Look', 'Okay', 'OK', 'Yes', 'No', 'Hey', 'Hi', 'Today', 'Tomorrow', 'Yesterday', 'Also', 'Just', 'Every', 'All', 'My', 'Our', 'Your']);
 
 /** Product / proper names: capitalized runs not at a sentence start (plus names the user gave). */
@@ -57,7 +74,8 @@ export function productNames(words: W[], hint?: string): string[] {
     const startOfSentence = k === 0 || /[.!?]$/.test(words[k - 1]!.w);
     const tok = words[k]!.w.replace(/[^\p{L}\p{N}'-]/gu, '');
     const clean = (x: string) => x.replace(/[^\p{L}\p{N}'-]/gu, '');
-    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
+    // A capitalized compound with a lowercase head ("AI-generated", "AI-powered") is an adjective, not a name.
+    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || /^[\p{L}\p{N}]+-\p{Ll}+$/u.test(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
     let run = tok, j = k + 1;
     while (j < words.length && /^\p{Lu}/u.test(words[j]!.w) && !STOPCAPS.has(clean(words[j]!.w)) && !/[.!?,]$/.test(words[j - 1]!.w)) { run += ` ${words[j]!.w.replace(/[^\p{L}\p{N}'-]/gu, '')}`; j++; }
     found.set(run, (found.get(run) ?? 0) + 1); k = j - 1;
@@ -110,9 +128,13 @@ export function segmentContent(words: W[], a: FootageAnalysis, opts: { products?
     if (!text) { label = 'ambient'; conf = 0.8; ev.push('no speech'); }
     else if (CTA.test(text)) { label = 'cta'; conf = 0.75; ev.push('call-to-action wording'); }
     else if ((has('ui') || has('product')) && (has('action') || DEICTIC.test(text))) { label = 'demonstrate'; conf = 0.55 + (DEICTIC.test(text) ? 0.15 : 0) + (has('action') ? 0.1 : 0) + (has('product') ? 0.1 : 0); ev.push(`interface/product terms (${refs.filter((r) => r.kind === 'ui' || r.kind === 'product').map((r) => r.text).slice(0, 3).join(', ')})`, ...(has('action') ? ['action verb'] : []), ...(DEICTIC.test(text) ? ['points at something ("here", "look", "see")'] : [])); }
+    else if (COMPARE.test(text)) { label = 'comparison'; conf = 0.62; ev.push('comparison language'); }
+    else if (has('figure') && PROOF.test(text)) { label = 'proof'; conf = 0.65; ev.push('measured proof/benchmark'); }
     else if (has('figure')) { label = 'claim'; conf = 0.6; ev.push('figure'); }
     else if (/\b(first|second|third|next|then|finally|step)\b/i.test(text) && text.split(',').length >= 2) { label = 'list'; conf = 0.55; ev.push('enumeration'); }
     else if (k === 0 && /\?/.test(text)) { label = 'hook'; conf = 0.6; ev.push('opening question'); }
+    else if (k <= 1 && IDENTITY.test(text)) { label = 'identity'; conf = 0.6; ev.push('presenter/brand introduction'); }
+    else if (CONCEPT.test(text)) { label = 'concept'; conf = 0.55; ev.push('conceptual/workflow explanation'); }
     else if (EXPLAIN.test(text)) { label = 'explain'; conf = 0.5; ev.push('explanatory connective'); }
     else if (has('product')) { label = 'statement'; conf = 0.5; ev.push('mentions a product'); }
     const dur = Math.max(0.1, g.t1 - g.t0);
@@ -147,9 +169,27 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
         treatment: hit ? (hit.e.kind === 'image' || hit.e.kind === 'svg' ? 'cutaway: full-frame screenshot, contained (readable), presenter audio continues' : 'cutaway: screen recording over the presenter audio') : 'request the genuine asset; do not substitute stock or generated images',
         alternatives: ['picture-in-picture with the presenter', 'split screen presenter + interface', 'keep the presenter if the interface is not essential'] });
     }
-    // 2. Figures and enumerations benefit from a graphic (built by the existing stat/list presets).
-    if ((s.purpose.label === 'claim' || s.purpose.label === 'list') && s.purpose.confidence >= 0.55 && !s.visible.showsScreen)
-      add({ segment: s.id, at, kind: 'motion-graphic', purpose: s.purpose.label === 'claim' ? 'make the spoken figure readable' : 'show the enumerated items', priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, treatment: s.purpose.label === 'claim' ? 'stat graphic' : 'icon/list graphic', alternatives: ['caption emphasis only', 'no graphic'] });
+    // 2. Figures, comparisons, proofs, concepts, identities and enumerations benefit from a graphic.
+    if ((s.purpose.label === 'claim' || s.purpose.label === 'list' || s.purpose.label === 'comparison' || s.purpose.label === 'proof' || s.purpose.label === 'concept' || s.purpose.label === 'identity') && s.purpose.confidence >= 0.55 && !s.visible.showsScreen) {
+      const trMap: Partial<Record<Purpose, { purpose: string; treatment: string }>> = {
+        claim: { purpose: 'make the spoken figure readable', treatment: 'stat graphic' },
+        proof: { purpose: 'highlight measured evidence/benchmark', treatment: 'stat_counter or chart graphic' },
+        list: { purpose: 'show the enumerated items', treatment: 'icon/list graphic' },
+        comparison: { purpose: 'contrast two alternatives clearly', treatment: 'compare side-by-side graphic' },
+        concept: { purpose: 'visualize the conceptual flow', treatment: 'animated_diagram or workflow graphic' },
+        identity: { purpose: 'introduce the presenter or brand', treatment: 'lower_third name card' },
+      };
+      const entry = trMap[s.purpose.label]!;
+      add({ segment: s.id, at, kind: 'motion-graphic', purpose: entry.purpose, priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, treatment: entry.treatment, alternatives: ['caption emphasis only', 'no graphic'] });
+    }
+    if (s.purpose.label === 'cta') {
+      const idx = segs.indexOf(s);
+      if (idx < segs.length - 1 && segs.length >= 3 && idx < Math.floor(segs.length * 0.75)) {
+        add({ segment: s.id, at, kind: 'restructure', priority: 'recommended', confidence: 0.72, evidence: ['CTA appears mid-video instead of near the ending'], purpose: 'move call-to-action to the closing beat', treatment: 'reorder segment to finale or place end_card at the end', alternatives: ['keep order if intentional'] });
+      } else {
+        add({ segment: s.id, at, kind: 'cta', priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, purpose: 'close with a clear action card', treatment: 'end_card closing CTA', alternatives: ['caption emphasis'] });
+      }
+    }
     // 3. What is already on screen, or speech-free visual moments, should stay uncovered and unmoved.
     if (s.visible.showsScreen) add({ segment: s.id, at, kind: 'preserve', purpose: 'the footage already shows the information: do not cover it with graphics or zooms', priority: 'essential', confidence: 0.75, evidence: [`scene ${s.visible.scene ?? '?'}, ${s.visible.screenText} OCR words`], treatment: 'no overlays; captions only outside the text area', alternatives: ['zoom into the relevant region'] });
     else if (s.purpose.label === 'ambient' && (s.visible.motion >= 6 || ['scenery', 'performance', 'sports'].includes(s.visible.scene ?? ''))) add({ segment: s.id, at, kind: 'preserve', purpose: 'a speech-free visual moment carries itself: keep it uninterrupted', priority: 'recommended', confidence: 0.6, evidence: [`no speech, motion ${s.visible.motion}, scene ${s.visible.scene ?? '?'}`], treatment: 'no graphics, captions or punch-ins', alternatives: ['music cue', 'trim if pacing demands'] });
@@ -170,7 +210,55 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
   return { segments: segs, opportunities: ops, captions, products, summary: { segments: segs.length, purposes, essential: ops.filter((o) => o.priority === 'essential').length, unresolvedAssets: ops.filter((o) => o.need && !o.need.found).length } };
 }
 
-export function understand(words: W[], a: FootageAnalysis, library: LibraryEntry[], opts: { product?: string; captions?: boolean; genre?: string } = {}): Understanding {
+export function understand(words: W[], a: FootageAnalysis, library: LibraryEntry[], opts: { product?: string; captions?: boolean; genre?: string; glossary?: string[]; goal?: string | StructuredGoal } = {}): Understanding {
   const products = productNames(words, opts.product);
-  return discoverOpportunities(segmentContent(words, a, { products }), a, library, { products, captions: opts.captions, genre: opts.genre });
+  const u = discoverOpportunities(segmentContent(words, a, { products }), a, library, { products, captions: opts.captions, genre: opts.genre });
+  return { ...u, ...(opts.glossary?.length && { glossary: opts.glossary }), ...(opts.goal && { goal: opts.goal }) };
+}
+
+/** Merge an agent-supplied `frame.understanding/1` document over local heuristic understanding. */
+export function mergeUnderstanding(base: Understanding, ext?: ExternalUnderstanding): Understanding {
+  if (!ext || ext.schema !== 'frame.understanding/1') return base;
+  const segments = ext.segments?.length
+    ? ext.segments.map((s, idx): Segment => {
+        const ref = (s.id ? base.segments.find((b) => b.id === s.id) : undefined) ?? base.segments[idx];
+        return {
+          id: s.id ?? ref?.id ?? `g${idx + 1}`,
+          t0: s.t0 ?? ref?.t0 ?? 0,
+          t1: s.t1 ?? ref?.t1 ?? 0,
+          text: s.text ?? ref?.text ?? '',
+          purpose: s.purpose ?? ref?.purpose ?? { label: 'statement', confidence: 0.7, evidence: ['external understanding'] },
+          referents: s.referents ?? ref?.referents ?? [],
+          visible: s.visible ?? ref?.visible ?? { screenText: 0, presenter: false, motion: 0, showsScreen: false },
+          density: s.density ?? ref?.density ?? { wps: 0, figures: 0 },
+        };
+      })
+    : base.segments;
+  const extOps: Opportunity[] = (ext.opportunities ?? []).map((o, idx): Opportunity => ({
+    id: o.id ?? `eo${idx + 1}`,
+    segment: o.segment ?? segments[0]?.id ?? 'g1',
+    at: o.at ?? [0, 3],
+    kind: o.kind ?? 'motion-graphic',
+    purpose: o.purpose ?? 'agent-identified opportunity',
+    ...(o.source && { source: o.source }),
+    priority: o.priority ?? 'recommended',
+    confidence: o.confidence ?? 0.85,
+    evidence: o.evidence?.length ? o.evidence : ['frame.understanding/1'],
+    ...(o.need && { need: o.need }),
+    treatment: o.treatment ?? 'directed visual treatment',
+    alternatives: o.alternatives ?? [],
+  }));
+  const opportunities = extOps.length ? [...extOps, ...base.opportunities] : base.opportunities;
+  const products = [...new Set([...(ext.products ?? []), ...base.products])];
+  const purposes: Partial<Record<Purpose, number>> = {};
+  for (const s of segments) purposes[s.purpose.label] = (purposes[s.purpose.label] ?? 0) + 1;
+  return {
+    segments,
+    opportunities,
+    captions: ext.captions ?? base.captions,
+    products,
+    glossary: [...new Set([...(base.glossary ?? []), ...(ext.glossary ?? [])])],
+    goal: ext.goal ?? base.goal,
+    summary: { segments: segments.length, purposes, essential: opportunities.filter((o) => o.priority === 'essential').length, unresolvedAssets: opportunities.filter((o) => o.need && !o.need.found).length },
+  };
 }

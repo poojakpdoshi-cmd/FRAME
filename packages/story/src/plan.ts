@@ -8,10 +8,10 @@
  * for identical inputs.
  */
 import { createHash } from 'node:crypto';
-import type { Word } from '../../core/src/index.ts';
+import { layout, type Timeline, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
-import { chooseTreatments, designSystem } from './treatments.ts';
+import { chooseTreatments, designSystem, presenterBox, shotFraming } from './treatments.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { captionBand } from './director.ts';
 import { detectList, detectStat, splitSentences } from './rules.ts';
@@ -23,6 +23,8 @@ export type Dep = 'footage' | 'transcript' | 'library' | 'format';
 
 export interface PlanItem {
   id: string; kind: PlanKind;
+  /** Source identity for multi-source placements and clip-scoped treatments. */
+  source?: string;
   /** Phase 11: communication priority from the opportunity analysis (essential items survive genre policy). */
   priority?: 'essential' | 'recommended' | 'optional';
   /** Source-time span the item concerns. */
@@ -40,7 +42,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
+export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -113,7 +115,7 @@ export function smoothFollow(keys: { t: number; cx: number; cy: number }[], maxS
 export function buildPlan(i: PlanInputs): EditPlan {
   const a = i.analysis, inf = a.inferred, items: PlanItem[] = [];
   const add = (it: Omit<PlanItem, 'id' | 'status'>) => items.push({ ...it, id: `${it.kind}-${it.at ? it.at[0].toFixed(2) : items.filter((x) => x.kind === it.kind).length}`, status: 'proposed' });
-  const ret = retainedRanges(i, i.pad ?? 0.15, i.pause ?? 0.8);
+  const ret = i.retained ? { ranges: i.retained, basis: 'already selected source ranges' } : retainedRanges(i, i.pad ?? 0.15, i.pause ?? 0.8);
   add({ kind: 'retain', at: [0, r2(i.dur)], ops: [{ op: 'keep', src: i.asset, ranges: ret.ranges }], reason: `keep ${ret.ranges.length} ranges (${r2(ret.ranges.reduce((s, [x, y]) => s + y - x, 0))} of ${r2(i.dur)} s)`, evidence: [ret.basis], confidence: i.words.length ? 0.9 : 0.6, deps: i.words.length ? ['transcript'] : ['footage'] });
 
   const talky = ['informative', 'podcast', 'educational', 'generic', 'product'].includes(i.task);
@@ -124,12 +126,18 @@ export function buildPlan(i: PlanInputs): EditPlan {
     // Phase 7: only where the jump shows (≥ 0.4 s removed) and at most one every 4 s, so the punches
     // follow the speech instead of a fixed alternation on every removed pause.
     let lastJump = -Infinity;
+    const srcW = a.asset.w || 1080;
+    const pres = presenterBox(a, i.ratio);
+    const shotAlt = shotFraming(pres, srcW < 720 ? 'medium' : 'close');
     for (let k = 1; k < ret.ranges.length; k++) {
       const t = ret.ranges[k]![0], prev = ret.ranges[k - 1]![1];
       if (t - prev < 0.4 || t - lastJump < 4) continue;
       const shot = a.observed.shots.find((s) => s.t0 <= prev && s.t1 >= t);
       const type = shot && inf.sceneTypes?.find((x) => x.shot === shot.id)?.label;
-      if (shot && (type === 'talking-head' || inf.presenter) && (lastJump = t)) add({ kind: 'jump-cut', at: [r2(prev), r2(t)], ops: [{ op: 'punch', at: `tl:${t}`, to: k % 2 ? 1.08 : 1.0, d: 0 }], reason: 'a pause was removed inside one shot; alternate framing hides the jump', evidence: [`shot ${shot.id}${type ? ` (${type})` : ''} spans the removed pause ${r2(prev)}–${r2(t)} s`], confidence: 0.5, deps: ['footage', 'transcript'] });
+      if (shot && (type === 'talking-head' || pres) && (lastJump = t)) {
+        const tight = k % 2 === 1;
+        add({ kind: 'jump-cut', at: [r2(prev), r2(t)], ops: [{ op: 'frame', at: `tl:${t}`, base: tight ? shotAlt.base : 1, ...(tight && { focus: shotAlt.focus }) }], reason: 'a pause was removed inside one shot; alternate held framing hides the jump', evidence: [`shot ${shot.id}${type ? ` (${type})` : ''} spans the removed pause ${r2(prev)}–${r2(t)} s`], confidence: 0.5, deps: ['footage', 'transcript'] });
+      }
     }
   }
 
@@ -155,12 +163,15 @@ export function buildPlan(i: PlanInputs): EditPlan {
   const rf = inf.reframe?.find((r) => r.aspect === i.ratio && r.keys.length);
   if (rf) {
     // Keys are window centres; the renderer takes offsets (cx/cy/follow convention).
-    const cw = rf.crop?.w ?? Math.min(1, (a.asset.h * 9) / 16 / a.asset.w), ch = rf.crop?.h ?? 1;
+    const [aw, ah] = i.ratio.split(':').map(Number) as [number, number];
+    const cw = rf.crop?.w ?? Math.min(1, (a.asset.h * aw) / ah / a.asset.w), ch = rf.crop?.h ?? Math.min(1, (a.asset.w * ah) / aw / a.asset.h);
     const off = rf.keys.map((k) => ({ t: k.t, cx: centreToOffset(k.cx, cw), cy: centreToOffset(k.cy, ch) }));
     const xs = off.map((k) => k.cx).sort((p, q) => p - q), ys = off.map((k) => k.cy).sort((p, q) => p - q);
     const cx = xs[Math.floor(xs.length / 2)]!, cy = ys[Math.floor(ys.length / 2)]!;
-    const travels = xs.at(-1)! - xs[0]! > 0.15;
-    const follow = travels ? smoothFollow(off) : undefined;
+    const travels = xs.at(-1)! - xs[0]! > 0.15 || ys.at(-1)! - ys[0]! > 0.15;
+    // Speaker changes already have dwell/lead/easing. A second speed limiter can leave a speaker
+    // outside wider crops (including 1:1) for seconds after a turn. Preserve those measured keys.
+    const follow = travels ? (rf.subject === 'active speaker' ? off : smoothFollow(off)) : undefined;
     add({ kind: 'reframe', ops: [follow ? { op: 'reframe', cx, cy, follow } : { op: 'reframe', cx, cy }], reason: rf.subject === 'active speaker' ? `frame the active speaker in ${i.ratio} (${follow ? `${follow.length} keys, eased moves at speaker changes, steps at cuts` : 'static: speakers share the crop'})` : follow ? `follow ${rf.subject} with a smoothed ${i.ratio} crop (${follow.length} keys)` : `centre the ${i.ratio} crop on ${rf.subject}`, evidence: [rf.basis, `subject inside the crop in ${Math.round(rf.subjectInside * 100)}% of samples`, ...(travels ? [`subject travels (crop centre ${xs[0]}–${xs.at(-1)}): keyframed follow, speed-limited to ${FOLLOW_MAX_SPEED} frame widths/s`] : [])], confidence: r2(0.4 + 0.5 * rf.subjectInside), deps: ['footage', 'format'] });
   }
 
@@ -169,7 +180,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
   const darkSec = a.observed.quality.filter((q) => q.flags.includes('dark')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
   const overSec = a.observed.quality.filter((q) => q.flags.includes('overexposed')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
   if (darkSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: 0.3 }], reason: 'most of the source is dark', evidence: [`${r2(darkSec)} s of ${r2(i.dur)} s flagged dark (mean luma < 40)`], confidence: 0.6, deps: ['footage'] });
-  else if (overSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: -0.2, highlights: -0.3 }], reason: 'most of the source clips highlights', evidence: [`${r2(overSec)} s of ${r2(i.dur)} s flagged overexposed`], confidence: 0.6, deps: ['footage'] });
+  else if (overSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: -0.35, highlights: -0.45 }], reason: 'most of the source clips highlights', evidence: [`${r2(overSec)} s of ${r2(i.dur)} s flagged overexposed`], confidence: 0.6, deps: ['footage'] });
 
   // Assets from the library for what is said; requests where nothing fits.
   let requests: AssetRequest[] = [];
@@ -179,6 +190,13 @@ export function buildPlan(i: PlanInputs): EditPlan {
     const inEdit = i.opportunities.filter((x) => mapToTimeline(ret.ranges, x.at[0]) !== undefined);
     const design = i.design ?? designSystem(a, inEdit, { genre: i.task });
     const ts = chooseTreatments(inEdit, a, design, { ratio: i.ratio, captionPos: captionBand(a), library: i.library, words: i.words, source: i.asset, ranges: ret.ranges });
+    // If the meaningful treatment was declined for density/time, retain the restrained baseline.
+    // A legacy stat must not bypass that decision (or flatten a comparison into a malformed label).
+    for (const t of ts.filter((t) => t.kind === 'none')) {
+      const o = inEdit.find((o) => o.id === t.opportunity);
+      if (o?.kind !== 'motion-graphic') continue;
+      for (let k = items.length - 1; k >= 0; k--) if (items[k]!.kind === 'graphic' && items[k]!.at && items[k]!.at![0] < o.at[1] && items[k]!.at![1] > o.at[0]) items.splice(k, 1);
+    }
     for (const t of ts.filter((x) => x.ops.length)) {
       const o = inEdit.find((x) => x.id === t.opportunity)!;
       const isAsset = t.kind === 'media-card' || t.kind === 'media-split' || t.kind === 'media-pip' || t.kind === 'full-frame';
@@ -229,18 +247,25 @@ export function applyOverrides(plan: EditPlan, overrides: Record<string, Overrid
 }
 
 /** Deterministic op list: keep first, then everything else in kind order with mapped times. */
-export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => string, opts: { ranges?: [number, number][] } = {}): { ops: Record<string, unknown>[]; skipped: { id: string; why: string }[] } {
+export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => string, opts: { ranges?: [number, number][]; timeline?: Timeline } = {}): { ops: Record<string, unknown>[]; skipped: { id: string; why: string }[] } {
   const live = plan.items.filter((it) => it.status !== 'dropped');
   const retain = live.find((it) => it.kind === 'retain');
   // Explicit ranges (an already-applied rough cut) map times without emitting the keep op again.
   const ranges = opts.ranges ?? (retain?.ops[0]?.ranges as [number, number][] | undefined) ?? [[0, Infinity]];
   const ops: Record<string, unknown>[] = [], skipped: { id: string; why: string }[] = [];
+  const placed = opts.timeline ? layout(opts.timeline) : [];
   for (const it of [...live].sort((x, y) => PLAN_KINDS.indexOf(x.kind) - PLAN_KINDS.indexOf(y.kind) || (x.at?.[0] ?? 0) - (y.at?.[0] ?? 0))) {
     for (const op of it.ops) {
       let bad = '';
       // Phase 12: references are resolved at any depth (scene specs carry `at` and asset ids inside).
       const res = (v: unknown, k: string): unknown => {
-        if (typeof v === 'string' && v.startsWith('tl:')) { const t = mapToTimeline(ranges, Number(v.slice(3))); if (t === undefined) bad = `${k} ${v.slice(3)} s falls in removed footage`; return t; }
+        if (typeof v === 'string' && v.startsWith('tl:')) {
+          const srcT = Number(v.slice(3));
+          const q = it.source && opts.timeline ? placed.find((p) => p.clip.src === it.source && srcT >= p.clip.in && srcT < p.clip.out) : undefined;
+          const t = it.source && opts.timeline ? q && q.start + (srcT - q.clip.in) / q.clip.speed : mapToTimeline(ranges, srcT);
+          if (t === undefined) bad = `${k} ${v.slice(3)} s falls in removed footage`;
+          return t;
+        }
         if (typeof v === 'string' && v.startsWith('library:')) return resolveLibrary(v.slice(8));
         if (Array.isArray(v)) return v.map((x) => res(x, k));
         if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([kk, vv]) => [kk, res(vv, kk)]));
@@ -248,13 +273,36 @@ export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => stri
       };
       const o = res(op, 'op') as Record<string, unknown>;
       // A composition must end inside the edit (treatments size it to fit; anything still overrunning is skipped).
-      const end = ranges.reduce((sum, [x, y]) => sum + (Number.isFinite(y) ? y - x : Infinity), 0);
+      const end = opts.timeline ? placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0) : ranges.reduce((sum, [x, y]) => sum + (Number.isFinite(y) ? y - x : Infinity), 0);
       const sp = o.op === 'scene' ? (o.spec as { at?: unknown; duration?: number }) : undefined;
       if (!bad && sp && typeof sp.at === 'number' && sp.duration && sp.at + sp.duration > end - 0.05) {
         const left = Math.floor((end - 0.05 - sp.at) * 100) / 100;
         void left; bad = `composition at ${sp.at} s would run past the end of the edit (${Math.round(end * 100) / 100} s)`;
       }
-      if (bad) skipped.push({ id: it.id, why: bad }); else ops.push(o);
+      // A speaker card must remain on its own continuous source span after take/chapter selection.
+      const at = sp?.at ?? o.at, d = sp?.duration ?? o.d ?? (o.op === 'gfx' ? 2.5 : undefined);
+      if (it.source && opts.timeline && typeof at === 'number' && typeof d === 'number') {
+        const q = placed.find((p) => p.clip.src === it.source && at >= p.start - 1e-6 && at < p.start + p.dur);
+        if (!q) bad = 'treatment starts outside its retained source';
+        else if (at + d > q.start + q.dur + 1e-6) {
+          const room = Math.floor((q.start + q.dur - at) * 1000) / 1000;
+          if (o.op === 'gfx' && room >= 1.5) o.d = room;
+          else bad = 'treatment crosses a retained source boundary; preserve synchronization';
+        }
+      }
+      if (bad) skipped.push({ id: it.id, why: bad });
+      else if (o.op === 'frame' && typeof o.at === 'number' && opts.timeline) {
+        const targetT = o.at;
+        const match = placed.find((p) => (!it.source || p.clip.src === it.source) && Math.abs(p.start - targetT) <= 0.25)
+          ?? placed.find((p) => (!it.source || p.clip.src === it.source) && targetT >= p.start - 1e-3 && targetT < p.start + p.dur);
+        if (!match) skipped.push({ id: it.id, why: `no placed clip at ${targetT} s for framing` });
+        else {
+          const { at: _drop, ...rest } = o;
+          ops.push({ ...rest, clip: match.clip.id });
+        }
+      } else if (it.source && opts.timeline && ['reframe', 'audio', 'color'].includes(String(o.op)) && !o.clip) {
+        for (const q of placed.filter((p) => p.clip.src === it.source)) ops.push({ ...o, clip: q.clip.id });
+      } else ops.push(o);
     }
   }
   return { ops, skipped };

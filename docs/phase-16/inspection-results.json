@@ -1,0 +1,17 @@
+{
+  "sourceSeconds": 900,
+  "measuredSpan": [
+    890,
+    896
+  ],
+  "prefix": {
+    "ms": 2604.084799,
+    "decodedBytes": 28672000
+  },
+  "seek": {
+    "ms": 148.04658599999948,
+    "decodedBytes": 192000
+  },
+  "byteIdentical": true,
+  "note": "isolated PCM retrieval, not end-to-end quality or production-time evidence"
+}

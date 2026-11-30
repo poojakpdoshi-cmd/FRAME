@@ -1,26 +1,23 @@
 ---
 name: sports-highlights
-description: Edit fast-paced sports highlights and action sequences in FRAME.
+description: Build high-energy sports highlights from signal peaks, OCR scoreboards, speed ramps, beat-synced music, and SFX.
 ---
 
 # Sports Highlights
 
 ## When & Why
-Use when assembling sports clips, action montages, or high-energy highlight reels.
+Use when cutting athletic highlights, action reels, or match recaps (`genre: "sports"`).
 
-## How (Supported Operations)
-- **Start from the footage, not a description**: `video_inspect {what:"brief", asset, task:"sports", ocr:true}` returns candidate moments (crowd/commentary level, motion, cut density) with evidence and confidence, plus visible scoreboard text when tesseract is installed. These are signal peaks, **not** recognized goals/wickets — confirm each before cutting.
-- `video_import` raw clips, `video_reference` for target pacing, `cut`/`trim`/`move`/`speed` for tight action assembly.
-- `music` + `sfx` (`whoosh`, `riser`, `swoosh`) + `transition` (`xfade`) for energy and momentum.
+## Supported Capabilities
+- **Footage Intelligence**: `video_inspect {what:"brief", asset, task:"sports", ocr:true, semantic:true}` surfaces audio/crowd spikes, motion energy peaks, shot transitions, pose/object signals, and scoreboard OCR text with confidence & evidence.
+- **Dynamic Editing**:
+  - Trim cleanly around peaks, accelerate setup play or slow-mo key impacts with `speed` / `ramp` (keyframed speed ramps) and `freeze` for freeze-frame callouts.
+  - Smooth handheld camera shake with `stabilize` and punch in toward the athlete with `reframe` / `focus` / `punch`.
+  - Pair `sports` `STYLE_PROFILES` (`stat_counter`, `kinetic_title`, `callout`) with `music`, `beatGrid()` cut timing, `riser`/`whoosh`/`swoosh` `sfx`, and high-impact `transition` presets (`zoomin`, `wipe-diagonal`, `wipeleft`).
 
-## Limitations & Future Capabilities
-- **No automated sports event detection yet** (goals, wickets, boundaries): multimodal video intelligence is planned for Phase 4.
-- **No speed ramps or stabilization yet** (planned for Phase 3); `speed` is constant per clip.
-- Non-transcribed footage in `planTimeline` does not yet perform visual action detection—inspect timestamps manually before cutting.
-
-## Common Mistakes & Prohibitions
-- **No fabricated events** or blind `0s`-start slicing of raw sports clips without inspecting where the action occurs.
-- Overusing transitions that obscure the key action moment.
+## Honest Boundaries & Prohibitions
+- **Signal cues are not league verdicts**: crowd/motion peaks and scoreboard OCR give candidate timestamps — inspect `review` frames to verify the actual play/goal before final cut.
+- **Protect peak action**: never bury the decisive frame behind long crossfades or lower-third clutter.
 
 ## Required Validation
-Verify action peaks are intact in rendered frames and audio/music mix does not clip.
+Inspect `video_inspect {what:"review"}` frames at every cut and speed ramp peak, confirm clear scoreboard/stat contrast, and check `-14 LUFS` / `<= -1.0 dBTP` loudness.

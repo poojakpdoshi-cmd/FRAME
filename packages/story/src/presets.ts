@@ -10,22 +10,28 @@
  * Output is ordinary Visual Scene ops, validated by the same scene checker as hand-written specs.
  */
 import {
-  arr, bool, num, obj, oneOf, str, formatIssues, TmepError,
-  visualSceneSchema, type Infer, type Ratio, type VisualScene, RATIOS, type Ease,
+  arr, bool, num, obj, oneOf, str, union, formatIssues, TmepError,
+  visualSceneSchema, defaultCaptions, type Infer, type Ratio, type VisualScene, RATIOS, type Ease,
 } from '../../core/src/index.ts';
-import { canvasModule, wrapMeasuredText } from '../../motion/src/vector.ts';
+import { canvasModule, parseAccentMarkup, wrapMeasuredText } from '../../motion/src/vector.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
+import { captionLayout } from '../../motion/src/captions.ts';
 
-export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split', 'media_pip'] as const;
+export const PRESET_KINDS = [
+  'lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title',
+  'media_card', 'media_split', 'media_pip', 'media_focus', 'kinetic_list',
+  'keyword_pop', 'chapter_card', 'pull_quote', 'stat_counter', 'compare', 'end_card',
+] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
+export type TextMotion = 'mask-rise' | 'typewriter' | 'pop-emph' | 'highlight-sweep';
 
 // ---- style profiles ----
 export interface StyleProfile {
-  palette: { panel: string; panelEnd: string; text: string; muted: string; accent: string; accentText: string; line: string };
-  head: 'bold' | 'heavy';
-  body: 'regular' | 'bold';
+  palette: { panel: string; panelEnd: string; text: string; muted: string; accent: string; accent2: string; accentText: string; line: string };
+  head: string;
+  body: string;
   /** Type scale as fractions of frame height (portrait); landscape multiplies by 1.45. */
-  scale: { head: number; sub: number; label: number };
+  scale: { hero: number; head: number; sub: number; label: number };
   radius: number;
   ease: Ease;
   exit: Ease;
@@ -34,21 +40,22 @@ export interface StyleProfile {
   /** Timing beat (s): elements of one preset start on multiples of it. */
   beat: number;
   textBy: 'char' | 'word' | 'line';
+  textMotion: TextMotion;
   shadow: boolean;
 }
 export const STYLE_PROFILES: Record<string, StyleProfile> = {
-  editorial: { palette: { panel: '#0F172AE6', panelEnd: '#1E293BE6', text: '#F8FAFC', muted: '#CBD5E1', accent: '#38BDF8', accentText: '#0B1220', line: '#38BDF8' },
-    head: 'bold', body: 'regular', scale: { head: 0.05, sub: 0.024, label: 0.019 }, radius: 18, ease: 'expo', exit: 'in', enter: 0.6, stagger: 0.08, beat: 0.2, textBy: 'word', shadow: true },
-  bold: { palette: { panel: '#111111F0', panelEnd: '#1A1A1AF0', text: '#FFFFFF', muted: '#E5E5E5', accent: '#FACC15', accentText: '#111111', line: '#FACC15' },
-    head: 'heavy', body: 'bold', scale: { head: 0.058, sub: 0.026, label: 0.021 }, radius: 10, ease: 'snap', exit: 'in', enter: 0.45, stagger: 0.03, beat: 0.15, textBy: 'char', shadow: true },
-  minimal: { palette: { panel: '#FFFFFFEE', panelEnd: '#F1F5F9EE', text: '#0F172A', muted: '#475569', accent: '#0F172A', accentText: '#FFFFFF', line: '#0F172A' },
-    head: 'bold', body: 'regular', scale: { head: 0.044, sub: 0.022, label: 0.018 }, radius: 4, ease: 'smooth', exit: 'smooth', enter: 0.7, stagger: 0.12, beat: 0.25, textBy: 'line', shadow: false },
-  documentary: { palette: { panel: '#0A0A0ACC', panelEnd: '#0A0A0ACC', text: '#F5F5F4', muted: '#D6D3D1', accent: '#D6D3D1', accentText: '#0A0A0A', line: '#A8A29E' },
-    head: 'bold', body: 'regular', scale: { head: 0.042, sub: 0.022, label: 0.018 }, radius: 2, ease: 'smooth', exit: 'smooth', enter: 0.9, stagger: 0.15, beat: 0.3, textBy: 'line', shadow: false },
-  sports: { palette: { panel: '#0B1F3AF0', panelEnd: '#12305AF0', text: '#FFFFFF', muted: '#BFDBFE', accent: '#F97316', accentText: '#FFFFFF', line: '#F97316' },
-    head: 'heavy', body: 'bold', scale: { head: 0.06, sub: 0.027, label: 0.022 }, radius: 8, ease: 'back', exit: 'in', enter: 0.4, stagger: 0.025, beat: 0.12, textBy: 'char', shadow: true },
-  tech: { palette: { panel: '#020617EB', panelEnd: '#0F172AEB', text: '#E2E8F0', muted: '#94A3B8', accent: '#22D3EE', accentText: '#020617', line: '#22D3EE' },
-    head: 'bold', body: 'regular', scale: { head: 0.048, sub: 0.023, label: 0.019 }, radius: 14, ease: 'expoio', exit: 'in', enter: 0.55, stagger: 0.05, beat: 0.18, textBy: 'word', shadow: true },
+  editorial: { palette: { panel: '#0F172AE6', panelEnd: '#1E293BE6', text: '#F8FAFC', muted: '#CBD5E1', accent: '#38BDF8', accent2: '#818CF8', accentText: '#0B1220', line: '#38BDF8' },
+    head: 'serif', body: 'regular', scale: { hero: 0.088, head: 0.05, sub: 0.024, label: 0.019 }, radius: 18, ease: 'expo', exit: 'in', enter: 0.6, stagger: 0.08, beat: 0.2, textBy: 'word', textMotion: 'mask-rise', shadow: true },
+  bold: { palette: { panel: '#111111F0', panelEnd: '#1A1A1AF0', text: '#FFFFFF', muted: '#E5E5E5', accent: '#FACC15', accent2: '#FB7185', accentText: '#111111', line: '#FACC15' },
+    head: 'display', body: 'bold', scale: { hero: 0.1, head: 0.058, sub: 0.026, label: 0.021 }, radius: 10, ease: 'snap', exit: 'in', enter: 0.45, stagger: 0.03, beat: 0.15, textBy: 'char', textMotion: 'pop-emph', shadow: true },
+  minimal: { palette: { panel: '#FFFFFFEE', panelEnd: '#F1F5F9EE', text: '#0F172A', muted: '#475569', accent: '#2563EB', accent2: '#0D9488', accentText: '#FFFFFF', line: '#2563EB' },
+    head: 'bold', body: 'regular', scale: { hero: 0.082, head: 0.044, sub: 0.022, label: 0.018 }, radius: 4, ease: 'smooth', exit: 'smooth', enter: 0.7, stagger: 0.12, beat: 0.25, textBy: 'line', textMotion: 'highlight-sweep', shadow: false },
+  documentary: { palette: { panel: '#0A0A0ACC', panelEnd: '#141414CC', text: '#F5F5F4', muted: '#D6D3D1', accent: '#EAB308', accent2: '#A8A29E', accentText: '#0A0A0A', line: '#A8A29E' },
+    head: 'serif', body: 'regular', scale: { hero: 0.08, head: 0.042, sub: 0.022, label: 0.018 }, radius: 2, ease: 'smooth', exit: 'smooth', enter: 0.9, stagger: 0.15, beat: 0.3, textBy: 'line', textMotion: 'mask-rise', shadow: false },
+  sports: { palette: { panel: '#0B1F3AF0', panelEnd: '#12305AF0', text: '#FFFFFF', muted: '#BFDBFE', accent: '#F97316', accent2: '#FACC15', accentText: '#FFFFFF', line: '#F97316' },
+    head: 'display', body: 'bold', scale: { hero: 0.105, head: 0.06, sub: 0.027, label: 0.022 }, radius: 8, ease: 'back', exit: 'in', enter: 0.4, stagger: 0.025, beat: 0.12, textBy: 'char', textMotion: 'pop-emph', shadow: true },
+  tech: { palette: { panel: '#020617EB', panelEnd: '#0F172AEB', text: '#E2E8F0', muted: '#94A3B8', accent: '#22D3EE', accent2: '#A78BFA', accentText: '#020617', line: '#22D3EE' },
+    head: 'bold', body: 'mono', scale: { hero: 0.088, head: 0.048, sub: 0.023, label: 0.019 }, radius: 14, ease: 'expoio', exit: 'in', enter: 0.55, stagger: 0.05, beat: 0.18, textBy: 'word', textMotion: 'typewriter', shadow: true },
 };
 
 const SAFE: Record<string, { left: number; top: number; right: number; bottom: number }> = {
@@ -77,6 +84,19 @@ export const presetSchema = obj({
   z: num({ int: true, min: -100, max: 100 }).default(9),
   /** Regions to keep clear (frame fractions, centre + size), e.g. a presenter's face or a product. */
   avoid: arr(region, { max: 8 }).default([]),
+  /** Preferred quiet frame zones (e.g. from footage quietRegions) when place='free' or 'auto'. */
+  quiet: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.01, max: 1 }), h: num({ min: 0.01, max: 1 }), activity: num().optional() }), { max: 8 }).default([]),
+  place: union([oneOf(['auto', 'top', 'upper', 'center', 'lower', 'free'] as const), point]).default('auto'),
+  variant: oneOf(['auto', 'plate', 'bare', 'band', 'fullscreen', 'zoom'] as const).default('auto'),
+  rule: oneOf(['auto', 'none', 'underline', 'bar'] as const).default('auto'),
+  headFamily: str({ min: 1, max: 80 }).optional(),
+  bodyFamily: str({ min: 1, max: 80 }).optional(),
+  panel: color.optional(),
+  textMotion: oneOf(['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'] as const).default('auto'),
+  sizeTier: oneOf(['auto', 'hero', 'title', 'label'] as const).default('auto'),
+  icon: str({ min: 1, max: 40 }).optional(),
+  /** Mean luma (0–255) of the footage behind the graphic: unbacked text gets a plate when its contrast is too low. */
+  backdrop: num({ min: 0, max: 255 }).optional(),
   title: str({ min: 1, max: 140 }).optional(),
   subtitle: str({ min: 1, max: 200 }).optional(),
   side: oneOf(['auto', 'left', 'right'] as const).default('auto'),
@@ -92,12 +112,23 @@ export const presetSchema = obj({
   /** Phase 13: the primary medium is a video (screen recording) rather than a still; its source time. */
   mediaVideo: bool().default(false),
   in1: num({ min: 0, max: 86400 }).default(0),
+  /** media_focus/ui_demo: normalized crop region {x,y,w,h} or zoom keyframes into a detail area. */
+  region: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional(),
   /** media_pip: the speaker card's corner. */
   corner: oneOf(['tl', 'tr', 'bl', 'br'] as const).optional(),
   clicks: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), t: num({ min: 0 }), label: str({ min: 1, max: 40 }).optional() }), { min: 1, max: 12 }).optional(),
   nodes: arr(str({ min: 1, max: 48 }), { min: 2, max: 8 }).optional(),
+  nodeTimes: arr(num({ min: 0, max: 60 }), { max: 8 }).optional(),
+  /** kinetic_list: rows that enter at their own time (s from the start), e.g. when each is spoken; optional colour swatch. */
+  items: arr(obj({ text: str({ min: 1, max: 60 }), t: num({ min: 0, max: 60 }).default(0), swatch: arr(color, { min: 1, max: 3 }).optional() }), { min: 1, max: 6 }).optional(),
+  mark: oneOf(['x', 'check', 'num', 'dot'] as const).default('dot'),
+  /** kinetic_list: strike each row through just after it appears (things to avoid, myths, rejected options). */
+  strike: bool().default(false),
   edges: arr(arr(num({ int: true, min: 0, max: 7 }), { min: 2, max: 2 }), { max: 16 }).optional(),
   layout: oneOf(['auto', 'row', 'column', 'grid'] as const).default('auto'),
+  stat: obj({ value: num(), unit: str({ max: 16 }).default(''), label: str({ max: 80 }).default(''), prefix: str({ max: 12 }).default('') }).optional(),
+  compare: obj({ leftTitle: str({ min: 1, max: 60 }), leftPoints: arr(str({ min: 1, max: 80 }), { min: 1, max: 4 }), rightTitle: str({ min: 1, max: 60 }), rightPoints: arr(str({ min: 1, max: 80 }), { min: 1, max: 4 }) }).optional(),
+  sectionNumber: num({ int: true, min: 1, max: 99 }).optional(),
   chart: obj({
     chartType: oneOf(['bar', 'hbar', 'line', 'ring'] as const),
     data: arr(obj({ label: str({ min: 1, max: 40 }), value: num({ min: 0, max: 1e9 }) }), { min: 1, max: 12 }),
@@ -108,6 +139,14 @@ export const presetSchema = obj({
   }).optional(),
 });
 export type PresetIntent = Infer<typeof presetSchema>;
+
+/** WCAG contrast ratio between a #RRGGBB colour and a background of mean luma 0–255 (treated as a grey). */
+export function contrastOnLuma(hex: string, luma: number): number {
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
+  const lt = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!, lb = lin(luma / 255);
+  return (Math.max(lt, lb) + 0.05) / (Math.min(lt, lb) + 0.05);
+}
 
 export interface Box { x: number; y: number; w: number; h: number }
 export interface PresetCorrection { code: string; msg: string }
@@ -148,35 +187,39 @@ function singleLineHeight(c: { measureText: (t: string) => { fontBoundingBoxAsce
 }
 
 /** Largest font size ≤ max whose measured wrap fits boxW×boxH in ≤ maxLines lines. */
-export function fitText(text: string, weight: 'regular' | 'bold' | 'heavy', boxW: number, boxH: number, max: number, min: number, maxLines: number, lineHeight = 1.22): { size: number; lines: number; shrunk: boolean; lineH: number } {
+export function fitText(text: string, weight: string, boxW: number, boxH: number, max: number, min: number, maxLines: number, lineHeight = 1.22): { size: number; lines: number; shrunk: boolean; lineH: number } {
+  const plain = parseAccentMarkup(text).plain;
   const font = resolveFont(weight);
   const { createCanvas, GlobalFonts } = canvasModule();
   if (font.file) GlobalFonts.registerFromPath(font.file, font.name);
   const c = createCanvas(1, 1).getContext('2d');
   const top = Math.max(min, Math.floor(max));
+  const bold = weight !== 'regular' && weight !== 'mono';
   for (let s = top; s >= min; s -= 1) {
-    c.font = `${weight === 'regular' ? '' : '700 '}${s}px "${font.name}"`;
-    const lines = wrapMeasuredText(c, text, boxW);
-    if (lines.length <= maxLines && lines.length * s * lineHeight <= boxH) return { size: s, lines: lines.length, shrunk: s < top, lineH: singleLineHeight(c, text, s, lineHeight) };
+    c.font = `${bold ? '700 ' : ''}${s}px "${font.name}"`;
+    const lines = wrapMeasuredText(c, plain, boxW);
+    if (lines.length <= maxLines && lines.length * s * lineHeight <= boxH) return { size: s, lines: lines.length, shrunk: s < top, lineH: singleLineHeight(c, plain, s, lineHeight) };
   }
-  c.font = `${weight === 'regular' ? '' : '700 '}${min}px "${font.name}"`;
-  return { size: min, lines: maxLines, shrunk: true, lineH: singleLineHeight(c, text, min, lineHeight) };
+  c.font = `${bold ? '700 ' : ''}${min}px "${font.name}"`;
+  return { size: min, lines: maxLines, shrunk: true, lineH: singleLineHeight(c, plain, min, lineHeight) };
 }
 
 /**
  * Narrowest box width (px) that keeps `text` on the same number of lines as at `maxW`: balances
  * multi-line headings so the last line is not a stranded single word.
  */
-export function balancedWidth(text: string, weight: 'regular' | 'bold' | 'heavy', size: number, maxW: number): number {
+export function balancedWidth(text: string, weight: string, size: number, maxW: number): number {
+  const plain = parseAccentMarkup(text).plain;
   const font = resolveFont(weight);
   const c = canvasModule().createCanvas(1, 1).getContext('2d');
-  c.font = `${weight === 'regular' ? '' : '700 '}${size}px "${font.name}"`;
-  const n = wrapMeasuredText(c, text, maxW).length;
-  if (n <= 1) return Math.min(maxW, c.measureText(text).width + 4);
+  const bold = weight !== 'regular' && weight !== 'mono';
+  c.font = `${bold ? '700 ' : ''}${size}px "${font.name}"`;
+  const n = wrapMeasuredText(c, plain, maxW).length;
+  if (n <= 1) return Math.min(maxW, c.measureText(plain).width + 4);
   let lo = maxW / n, hi = maxW;
   for (let i = 0; i < 18; i++) {
     const mid = (lo + hi) / 2;
-    if (wrapMeasuredText(c, text, mid).length <= n) hi = mid; else lo = mid;
+    if (wrapMeasuredText(c, plain, mid).length <= n) hi = mid; else lo = mid;
   }
   return Math.min(maxW, Math.ceil(hi) + 4);
 }
@@ -190,13 +233,21 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   const [W, H] = RATIOS[ratio];
   const portrait = H > W;
   const P = { ...STYLE_PROFILES[inp.profile]! };
-  const pal = { ...P.palette, ...(inp.accent ? { accent: inp.accent, line: inp.accent } : {}) };
+  if (inp.headFamily) P.head = inp.headFamily;
+  if (inp.bodyFamily) P.body = inp.bodyFamily;
+  if (inp.textMotion !== 'auto') P.textMotion = inp.textMotion;
+  const pal = {
+    ...P.palette,
+    ...(inp.panel ? { panel: `${inp.panel.slice(0, 7)}EB`, panelEnd: `${inp.panel.slice(0, 7)}F5` } : {}),
+    ...(inp.accent ? { accent: inp.accent, line: inp.accent } : {}),
+  };
   const safe = SAFE[inp.platform]!;
   const corrections: PresetCorrection[] = [];
   const area: Box = { x: (safe.left + 1 - safe.right) / 2, y: (safe.top + 1 - safe.bottom) / 2, w: 1 - safe.left - safe.right - 0.02, h: 1 - safe.top - safe.bottom - 0.02 };
   const cap = defaults.captionPos ?? 'lower';
-  const captionBand: Box | undefined = cap === 'lower' ? (portrait ? { x: .5, y: .715, w: 1, h: .17 } : { x: .5, y: .84, w: 1, h: .14 })
-    : cap === 'upper' ? (portrait ? { x: .5, y: .27, w: 1, h: .12 } : { x: .5, y: .18, w: 1, h: .12 }) : undefined;
+  const capStyle = { ...defaultCaptions(), pos: cap };
+  const capLayout = captionLayout(capStyle, W, H);
+  const captionBand: Box | undefined = cap === 'middle' ? undefined : { x: capLayout.x / W, y: capLayout.y / H, w: 1, h: capLayout.size * (capStyle.style === 'kinetic' ? 3.2 : 2.8) / H };
   const avoid: Box[] = [...(captionBand ? [captionBand] : []), ...inp.avoid];
   const px = (f: number) => f * H * (portrait ? 1 : 1.45);
   const D = inp.duration;
@@ -204,35 +255,81 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   const beat = (n: number) => Math.min(D * 0.5, n * P.beat);
   const styles: Record<string, unknown>[] = [];
   const layers: Record<string, unknown>[] = [];
-  const style = (sid: string, weight: 'regular' | 'bold' | 'heavy', size: number, col: string) => styles.push({ id: sid, font: weight, size: Math.round(size), color: col });
+  const camera: Record<string, unknown>[] = [];
+  const style = (sid: string, weight: string, size: number, col: string) => styles.push({ id: sid, font: weight, size: Math.round(size), color: col });
+  const preferPoint = (fallback: { x: number; y: number }): { x: number; y: number } => {
+    if (typeof inp.place === 'object') return inp.place;
+    if (inp.place === 'top') return { x: area.x, y: Math.max(area.y - area.h / 2 + 0.1, safe.top + 0.12) };
+    if (inp.place === 'upper') return { x: area.x, y: area.y - area.h * 0.24 };
+    if (inp.place === 'lower') return { x: area.x, y: area.y + area.h * 0.22 };
+    if (inp.place === 'center') return { x: area.x, y: area.y };
+    if (inp.place === 'free' && inp.quiet.length) {
+      const q = [...inp.quiet].sort((a, b) => (b.w * b.h - avoid.reduce((s, v) => s + overlap(b, v), 0) * 10) - (a.w * a.h - avoid.reduce((s, v) => s + overlap(a, v), 0) * 10))[0]!;
+      return { x: q.x, y: q.y };
+    }
+    return fallback;
+  };
   const place = (w: number, h: number, prefer: { x: number; y: number }, what: string, extraAvoid: Box[] = []) => {
-    const r = placeBox(w, h, prefer, area, [...avoid, ...extraAvoid]);
+    const targetPrefer = preferPoint(prefer);
+    const r = placeBox(w, h, targetPrefer, area, [...avoid, ...extraAvoid]);
     if (r.overlap > 1e-6) corrections.push({ code: 'unavoidable-overlap', msg: `${what}: no position clears every reserved region (overlap ${(r.overlap * 100).toFixed(2)}% of frame)` });
-    if (Math.hypot(r.box.x - prefer.x, r.box.y - prefer.y) > 0.02) corrections.push({ code: 'placement', msg: `${what} moved to (${r.box.x.toFixed(2)}, ${r.box.y.toFixed(2)}) to stay in the safe area and clear reserved regions` });
+    if (Math.hypot(r.box.x - targetPrefer.x, r.box.y - targetPrefer.y) > 0.02) corrections.push({ code: 'placement', msg: `${what} moved to (${r.box.x.toFixed(2)}, ${r.box.y.toFixed(2)}) to stay in the safe area and clear reserved regions` });
     return r.box;
   };
-  const textAnim = (at: number, by = P.textBy) => ({ by, at, stagger: by === 'char' ? P.stagger * 0.5 : by === 'word' ? P.stagger : P.stagger * 2, d: P.enter, e: P.ease,
-    from: { o: 0, y: P.textBy === 'line' ? 0.35 : 0.5 }, out: { at: out, stagger: 0.01, d: 0.35, e: P.exit, to: { o: 0 } } });
+  const textAnim = (at: number, by: 'char' | 'word' | 'line' = P.textBy, motionKind: TextMotion = P.textMotion) => {
+    const exit = { at: out, stagger: 0.01, d: 0.35, e: P.exit, to: { o: 0 } };
+    if (motionKind === 'typewriter') return { by: 'char' as const, at, stagger: 0.025, d: 0.02, e: 'linear' as Ease, from: { o: 0 }, out: exit };
+    if (motionKind === 'pop-emph') return { by: 'word' as const, at, stagger: P.stagger, d: Math.max(0.25, P.enter * 0.75), e: 'back' as Ease, overshoot: 0.14, from: { o: 0, s: 0.72, y: 0.2 }, out: exit };
+    if (motionKind === 'highlight-sweep') return { by, at, stagger: by === 'char' ? P.stagger * 0.5 : P.stagger, d: P.enter, e: P.ease, from: { o: 0, x: -0.2 }, out: exit };
+    return { by, at, stagger: by === 'char' ? P.stagger * 0.5 : by === 'word' ? P.stagger : P.stagger * 2, d: P.enter, e: P.ease, anticipate: 0.06, from: { o: 0, y: by === 'line' ? 0.35 : 0.5 }, out: exit };
+  };
   const fade = (k = 1) => [{ t: 0, o: 0 }, { t: Math.min(D * 0.3, P.enter * k), o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }];
 
   switch (inp.kind) {
     case 'kinetic_title': {
       const title = inp.title ?? bad('kinetic_title needs title');
-      const w = Math.min(area.w, portrait ? 0.82 : 0.7);
-      const head = fitText(title, P.head, w * W, px(P.scale.head) * 2.6, px(P.scale.head), px(P.scale.head) * 0.55, 2);
+      const scaleFrac = inp.sizeTier === 'hero' ? P.scale.hero : inp.sizeTier === 'label' ? P.scale.label * 1.4 : P.scale.head;
+      // Unbacked type relies on the footage for contrast; when the measured backdrop can't give 4.5:1, set it on a plate.
+      const cr = inp.backdrop === undefined ? undefined : contrastOnLuma(pal.text.slice(0, 7), inp.backdrop);
+      const plate = inp.variant === 'bare' ? false : inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' ? true : cr !== undefined && cr < 4.5;
+      const padX = plate ? 0.04 : 0, padY = plate ? (0.032 * W) / H : 0;
+      const w = Math.min(area.w - padX * 2, portrait ? 0.84 : 0.7);
+      const head = fitText(title, P.head, w * W, px(scaleFrac) * 3.2, px(scaleFrac), px(scaleFrac) * 0.55, inp.sizeTier === 'hero' ? 3 : 2);
       const sub = inp.subtitle ? fitText(inp.subtitle, P.body, w * W, px(P.scale.sub) * 2.6, px(P.scale.sub), 18, 2) : undefined;
-      if (head.shrunk) corrections.push({ code: 'font-fit', msg: `title set at ${head.size}px (scale ${Math.round(px(P.scale.head))}px) to fit 2 lines` });
+      if (head.shrunk) corrections.push({ code: 'font-fit', msg: `title set at ${head.size}px (scale ${Math.round(px(scaleFrac))}px) to fit` });
       const hH = (head.lines * head.size * 1.22 + 8) / H, sH = sub ? (sub.lines * sub.size * 1.22 + 8) / H : 0;
       const headW = balancedWidth(title, P.head, head.size, w * W) / W;
-      const total = hH + 0.02 + (sub ? sH + 0.012 : 0);
-      const b = place(w, total, { x: area.x, y: portrait ? 0.36 : 0.42 }, 'title block');
+      const showRule = inp.rule === 'none' ? false : inp.rule === 'underline' || inp.rule === 'bar' ? true : true;
+      const total = hH + (showRule ? 0.02 : 0.008) + (sub ? sH + 0.012 : 0);
+      const b = place(w + padX * 2, total + padY * 2, { x: area.x, y: portrait ? 0.34 : 0.42 }, 'title block');
       const top = b.y - total / 2;
+      if (inp.variant === 'fullscreen') {
+        layers.push({ id: 'plate', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true,
+          gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, keys: fade() });
+      } else if (plate) {
+        const subW = sub ? balancedWidth(inp.subtitle!, P.body, sub.size, w * W) / W : 0;
+        const pw = inp.variant === 'band' ? area.w : Math.max(headW, subW, w * 0.34) + padX * 2;
+        layers.push({ id: 'plate', kind: 'rrect', x: b.x, y: b.y, w: pw, h: total + padY * 2, radius: inp.variant === 'band' ? P.radius : P.radius + 8, overlap: true,
+          gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+          ...(P.shadow && { shadow: { color: '#00000059', blur: 32, x: 0, y: 12 } }),
+          keys: [{ t: 0, o: 0, s: 0.92 }, { t: Math.min(D * 0.3, P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: 0.97, e: P.exit }] });
+        if (cr !== undefined && cr < 4.5) corrections.push({ code: 'contrast', msg: `title text has ${cr.toFixed(1)}:1 contrast on footage of luma ${Math.round(inp.backdrop!)}: set on a plate` });
+      }
       style('head', P.head, head.size, pal.text);
-      layers.push({ id: 'head', kind: 'text', text: title, style: 'head', x: b.x, y: top + hH / 2, w: headW, h: hH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(0) });
-      layers.push({ id: 'rule', kind: 'rrect', x: b.x, y: top + hH + 0.01, w: w * 0.28, h: Math.max(0.003, 6 / H), radius: 3, fill: pal.accent, reveal: { from: 'left', at: beat(2), d: P.enter, e: P.ease }, keys: fade() });
+      layers.push({ id: 'head', kind: 'text', text: title, style: 'head', accentColor: pal.accent, x: b.x, y: top + hH / 2, w: headW, h: hH, wrap: true, maxLines: inp.sizeTier === 'hero' ? 3 : 2, render: 'canvas', anim: textAnim(0) });
+      if (showRule && inp.rule === 'bar') {
+        layers.push({ id: 'rule', kind: 'rrect', x: b.x - Math.max(headW, w * 0.3) / 2 - 0.02, y: b.y, w: Math.max(0.006, 8 / W), h: total, radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'top', at: beat(1), d: P.enter, e: P.ease }, keys: fade() });
+      } else if (showRule) {
+        layers.push({ id: 'rule', kind: 'rrect', x: b.x, y: top + hH + 0.01, w: w * 0.28, h: Math.max(0.003, 6 / H), radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'left', at: beat(2), d: P.enter, e: P.ease }, keys: fade() });
+      }
+      if (inp.icon) {
+        style('ico', P.head, 24, pal.accent);
+        const ix = Math.max(area.x - area.w / 2 + 0.04, b.x - headW / 2 - 0.05);
+        layers.push({ id: 'ico', kind: 'icon', name: inp.icon, style: 'ico', x: ix, y: top + hH / 2, w: 0.06, h: (0.06 * W) / H, overlap: true, keys: fade() });
+      }
       if (sub) {
         style('sub', P.body, sub.size, pal.muted);
-        layers.push({ id: 'sub', kind: 'text', text: inp.subtitle!, style: 'sub', x: b.x, y: top + hH + 0.02 + sH / 2 + 0.012, w, h: sH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(beat(3), 'line') });
+        layers.push({ id: 'sub', kind: 'text', text: inp.subtitle!, style: 'sub', accentColor: pal.accent, x: b.x, y: top + hH + (showRule ? 0.02 : 0.008) + sH / 2 + 0.012, w, h: sH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(beat(3), 'line') });
       }
       break;
     }
@@ -324,13 +421,24 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       break;
     }
     case 'ui_demo': {
-      const asset = inp.asset ?? bad('ui_demo needs an image asset (screenshot)');
+      const asset = inp.asset ?? bad('ui_demo needs an image or video asset');
       const clicks = inp.clicks ?? bad('ui_demo needs clicks [{x,y,t}] in screenshot fractions');
       const w = Math.min(area.w, portrait ? 0.86 : 0.74), h = Math.min(area.h * 0.8, portrait ? 0.42 : 0.7);
       const b = place(w, h, { x: area.x, y: portrait ? 0.4 : area.y }, 'screen');
-      layers.push({ id: 'screen', kind: 'image', asset, x: b.x, y: b.y, w, h, fit: 'contain', radius: P.radius, ...(P.shadow && { shadow: { color: '#00000077', blur: 30, x: 0, y: 14 } }), keys: fade(0.8) });
+      layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), asset, x: b.x, y: b.y, w, h, fit: 'contain', radius: P.radius, ...(P.shadow && { shadow: { color: '#00000077', blur: 30, x: 0, y: 14 } }), keys: fade(0.8) });
       const toFrame = (c: { x: number; y: number }) => ({ x: b.x - w / 2 + c.x * w, y: b.y - h / 2 + c.y * h });
       const pts = clicks.map(toFrame);
+      if (inp.variant === 'zoom' && pts.length && D > 1.2) {
+        const safeW = Math.max(0.1, 1 - safe.left - safe.right);
+        const safeH = Math.max(0.1, 1 - safe.top - safe.bottom);
+        const focusS = Math.min(1.35, Math.max(1.02, Math.min(safeW / Math.max(0.1, w), safeH / Math.max(0.1, h)) * 0.96));
+        camera.push({ t: 0, x: 0, y: 0, s: 1 });
+        for (const [ci, q] of pts.entries()) {
+          const tClick = Math.min(D - 0.35, Math.max(0.25, clicks[ci]!.t));
+          camera.push({ t: tClick, x: Math.max(-0.12, Math.min(0.12, (0.5 - q.x) * 0.4)), y: Math.max(-0.12, Math.min(0.12, (0.5 - q.y) * 0.4)), s: focusS, e: 'expoio' });
+        }
+        camera.push({ t: Math.min(D - 0.05, out), x: 0, y: 0, s: 1, e: 'smooth' });
+      }
       const start = { x: Math.min(area.x + area.w / 2 - 0.04, pts[0]!.x + 0.12), y: Math.min(area.y + area.h / 2 - 0.04, pts[0]!.y + 0.1) };
       const all = [start, ...pts];
       const d = all.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(4)} ${q.y.toFixed(4)}`).join(' ');
@@ -389,16 +497,29 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       edges.forEach(([a, b2], k) => {
         if (a! >= n || b2! >= n) bad(`edge ${a}-${b2} references a missing node`);
         const A = centers[a!]!, B = centers[b2!]!;
-        const x0 = Math.min(A.x, B.x), y0 = Math.min(A.y, B.y), ew = Math.max(0.004, Math.abs(B.x - A.x)), eh = Math.max(0.004, Math.abs(B.y - A.y));
-        const sx = A.x <= B.x ? 0 : 100, sy = A.y <= B.y ? 0 : 100;
-        const t0 = beat(2 + 2 * Math.max(a!, b2!) - 1);
+        const dx = B.x - A.x, dy = B.y - A.y;
+        // Clip connector endpoints to node borders so arrows meet edges cleanly instead of crossing text.
+        const tEdge = (d0: number, half: number) => (Math.abs(d0) > 1e-4 ? half / Math.abs(d0) : Infinity);
+        const clipA = Math.min(0.45, Math.min(tEdge(dx, nw / 2), tEdge(dy, nh / 2)));
+        const ax = A.x + dx * clipA, ay = A.y + dy * clipA;
+        const bx = B.x - dx * clipA, by = B.y - dy * clipA;
+        const x0 = Math.min(ax, bx), y0 = Math.min(ay, by), ew = Math.max(0.008, Math.abs(bx - ax)), eh = Math.max(0.008, Math.abs(by - ay));
+        const sx = ax <= bx ? 0 : 100, sy = ay <= by ? 0 : 100;
+        const ex = 100 - sx, ey = 100 - sy;
+        const ang = Math.atan2(ey - sy, ex - sx);
+        const ah = 18;
+        const a1x = Math.max(0, Math.min(100, ex - ah * Math.cos(ang - 0.5))), a1y = Math.max(0, Math.min(100, ey - ah * Math.sin(ang - 0.5)));
+        const a2x = Math.max(0, Math.min(100, ex - ah * Math.cos(ang + 0.5))), a2y = Math.max(0, Math.min(100, ey - ah * Math.sin(ang + 0.5)));
+        const t0 = inp.nodeTimes?.[Math.max(a!, b2!)] ?? beat(2 + 2 * Math.max(a!, b2!) - 1);
         styles.push({ id: `e${k}`, color: pal.line, font: 'regular', size: 20 });
-        layers.push({ id: `e${k}`, kind: 'path', style: `e${k}`, x: x0 + ew / 2, y: y0 + eh / 2, w: ew, h: eh, view: { w: 100, h: 100 }, d: `M${sx} ${sy} L${100 - sx} ${100 - sy}`, stroke: 4, overlap: true, bleed: true,
+        layers.push({ id: `e${k}`, kind: 'path', style: `e${k}`, x: x0 + ew / 2, y: y0 + eh / 2, w: ew, h: eh, view: { w: 100, h: 100 },
+          d: `M${sx} ${sy} L${ex} ${ey} M${a1x.toFixed(1)} ${a1y.toFixed(1)} L${ex} ${ey} L${a2x.toFixed(1)} ${a2y.toFixed(1)}`,
+          stroke: 4, overlap: true, bleed: true,
           draw: [{ t: t0, from: 0, to: 0 }, { t: t0 + P.enter, from: 0, to: 1, e: P.ease }], keys: fade() });
       });
       nodes.forEach((t, i) => {
         const q = centers[i]!;
-        const t0 = beat(2 * i);
+        const t0 = inp.nodeTimes?.[i] ?? beat(2 * i);
         layers.push({ id: `n${i}`, kind: 'rrect', x: q.x, y: q.y, w: nw, h: nh, radius: P.radius, overlap: true,
           gradient: { type: 'linear', angle: 135, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, strokeWidth: 3, strokeColor: pal.accent,
           start: t0, keys: [{ t: 0, s: 0.85, o: 0 }, { t: P.enter, s: 1, o: 1, e: P.ease }, { t: Math.max(P.enter + 0.01, out - t0), o: 1 }, { t: Math.max(P.enter + 0.02, Math.min(D - t0 - 0.05, out - t0 + 0.4)), o: 0, e: P.exit }] });
@@ -430,8 +551,9 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       // One datum carries the accent (the stated point, else the largest); the rest recede.
       const hot = (d: { label: string; value: number }) => (chart.highlight ? d.label === chart.highlight : d.value === maxV);
       const data = chart.data.map((d) => ({ label: d.label, value: d.value, color: hot(d) ? pal.accent : `${pal.muted}88` }));
-      styles.push({ id: 'chart', color: pal.text, font: 'bold', size: Math.round(px(P.scale.label)) });
+      styles.push({ id: 'chart', color: pal.text, font: P.body, size: Math.round(px(P.scale.label)) });
       layers.push({ id: 'chart', kind: 'chart', style: 'chart', chartType: chart.chartType, data, unit: chart.unit, ...(chart.max && { max: chart.max }), accent: pal.accent,
+        textColor: pal.text.slice(0, 7), mutedColor: pal.muted.slice(0, 7), trackColor: `${pal.muted.slice(0, 7)}33`,
         x: b.x, y: top + tH + 0.02 + ch / 2, w, h: ch, overlap: true,
         draw: [{ t: beat(2), from: 0, to: 0 }, { t: beat(2) + Math.max(0.8, P.enter * 2), from: 0, to: 1, e: P.ease }], keys: fade() });
       break;
@@ -527,7 +649,243 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     }
   }
 
-  const rawSpec = { v: 1 as const, at: inp.at, offset: 0, duration: D, ratio, z: inp.z, safe, styles, layers };
+  if (inp.kind === 'media_focus') {
+    // A full-frame cutaway designed for reading: the genuine screen fills the width above the caption band on the
+    // production's panel, presenter audio continues, and a slow push keeps the still alive. Use when a card beside the
+    // presenter would shrink the screen below a readable size.
+    const asset = inp.asset ?? bad('media_focus needs an image or video asset');
+    const reg = inp.region;
+    const focusCrop = reg ? {
+      w: Math.min(1, Math.max(0.32, reg.w * 1.65)),
+      h: Math.min(1, Math.max(0.28, reg.h * 1.65)),
+      x: 0,
+      y: 0,
+    } : undefined;
+    if (focusCrop && reg) {
+      focusCrop.x = Math.max(focusCrop.w / 2, Math.min(1 - focusCrop.w / 2, reg.x));
+      focusCrop.y = Math.max(focusCrop.h / 2, Math.min(1 - focusCrop.h / 2, reg.y));
+    }
+    const baseAspect = inp.aspect ?? 16 / 9;
+    const aspect = focusCrop ? baseAspect * (focusCrop.w / focusCrop.h) : baseAspect;
+    const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.015 : area.y + area.h / 2 + area.h * 0.35;
+    const top0 = area.y - area.h / 2;
+    const chipH = inp.title ? Math.max(0.03, (px(P.scale.label) * 1.3 + 26) / H) : 0, gap = 0.016;
+    const availH = capTop - top0 - (chipH ? chipH + gap : 0);
+    // Widest the platform safe area allows, including the slow push (platform UI covers the frame edges).
+    const push = 1.045;
+    let w = Math.min(area.w, portrait ? 1 : 0.78) / push, h = (w * W) / aspect / H;
+    if (h * push > availH) { h = availH / push; w = (h * H * aspect) / W; }
+    const cy = top0 + (chipH ? chipH + gap : 0) + availH / 2;
+    const fadeBg = [{ t: 0, o: 0 }, { t: P.enter * 0.8, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }];
+    // The backdrop fills the frame on purpose; captions are drawn above it.
+    layers.push({ id: 'bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true, fill: pal.panel.slice(0, 7), gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel.slice(0, 7) }, { offset: 1, color: pal.panelEnd.slice(0, 7) }] }, keys: fadeBg });
+    layers.push({ id: 'media', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset, x: area.x, y: cy, w, h, fit: 'contain', ...(focusCrop && { crop: focusCrop }), radius: P.radius,
+      ...(P.shadow && { shadow: { color: '#00000088', blur: 44, x: 0, y: 18 } }),
+      keys: [{ t: 0, o: 0, s: 0.93 }, { t: P.enter * 1.2, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: push, e: 'linear' }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: push, e: P.exit }] });
+    if (inp.title) {
+      const chip = fitText(inp.title, 'bold', w * 0.8 * W, chipH * H, px(P.scale.label), 16, 1);
+      const cw = Math.min(w, balancedWidth(inp.title, 'bold', chip.size, w * W) / W + 0.04);
+      style('chip', 'bold', chip.size, pal.accentText);
+      layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: area.x - w / 2 + cw / 2, y: cy - availH / 2 - gap - chipH / 2, w: cw, h: chipH, bg: pal.accent, radius: chipH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(1), 'line') });
+    }
+  }
+
+  if (inp.kind === 'kinetic_list') {
+    // Rows that arrive when they are spoken: tips, steps, features, or (strike) things to avoid. Each row is a plate
+    // with a marker (✕ / ✓ / number / dot, or a colour swatch that shows what the row names) and the row's words;
+    // struck rows get a line drawn through them just after they land.
+    const items = inp.items ?? bad('kinetic_list needs items');
+    const w = Math.min(area.w, portrait ? 0.8 : 0.48);
+    const size = Math.round(px(P.scale.sub) * 1.3);
+    const rh = (size * 2.0) / H, gap = 0.012;
+    const head = inp.title ? fitText(inp.title, P.head, w * W - 28, px(P.scale.head) * 1.3, px(P.scale.head) * 0.8, 24, 1) : undefined;
+    const hH = head ? (head.lineH + 28) / H : 0; // the heading's plate padding (14 px) is part of its box
+    const total = hH + (head ? gap * 1.5 : 0) + items.length * rh + (items.length - 1) * gap;
+    const b = place(w, total, { x: area.x, y: portrait ? 0.3 : 0.4 }, 'list');
+    let y = b.y - total / 2;
+    if (head) {
+      style('lhead', P.head, head.size, pal.text);
+      layers.push({ id: 'lhead', kind: 'text', text: inp.title!, style: 'lhead', align: 'left', x: b.x, y: y + hH / 2, w, h: hH, bg: pal.panel, pad: 14, radius: P.radius, render: 'canvas', anim: textAnim(0) });
+      y += hH + gap * 1.5;
+    }
+    style('item', P.body === 'regular' ? 'bold' : P.body, size, pal.text);
+    style('mark', 'heavy', Math.round(size * 0.8), '#FFFFFF');
+    const ms = rh * 0.62, mw = (ms * H) / W, left = b.x - w / 2;
+    const markFill = inp.mark === 'x' ? '#EF4444' : inp.mark === 'check' ? '#22C55E' : pal.accent;
+    items.forEach((it, i) => {
+      const ti = Math.min(it.t, Math.max(0, out - P.enter)), cy = y + rh / 2, k = `r${i}`;
+      const show = (lead = 0) => [{ t: 0, o: 0 }, ...(ti + lead > 0.02 ? [{ t: ti + lead, o: 0 }] : []), { t: ti + lead + P.enter * 0.7, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }];
+      layers.push({ id: `${k}p`, kind: 'rrect', x: b.x, y: cy, w, h: rh, radius: P.radius, overlap: true,
+        gradient: { type: 'linear', angle: 0, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+        ...(P.shadow && { shadow: { color: '#00000055', blur: 22, x: 0, y: 8 } }), reveal: { from: 'left', at: ti, d: P.enter, e: P.ease }, keys: show() });
+      const mx = left + 0.025 + mw / 2;
+      if (it.swatch) {
+        const st = it.swatch.length === 1 ? [it.swatch[0]!, it.swatch[0]!] : it.swatch;
+        layers.push({ id: `${k}s`, kind: 'rrect', x: mx, y: cy, w: mw, h: ms, radius: Math.round(ms * H * 0.22), overlap: true,
+          gradient: { type: 'linear', angle: 135, stops: st.map((c, j) => ({ offset: j / (st.length - 1), color: c })) }, keys: show(0.08) });
+      } else {
+        layers.push({ id: `${k}m`, kind: 'ellipse', x: mx, y: cy, w: mw, h: ms, fill: markFill, overlap: true, keys: show(0.08) });
+        const glyph = inp.mark === 'num' ? String(i + 1) : undefined;
+        if (glyph) layers.push({ id: `${k}g`, kind: 'text', text: glyph, style: 'mark', x: mx, y: cy, w: mw, h: ms, overlap: true, render: 'canvas', keys: show(0.08) });
+        else if (inp.mark === 'x' || inp.mark === 'check') {
+          style(`${k}i`, 'bold', 10, '#FFFFFF');
+          layers.push({ id: `${k}i`, kind: 'path', style: `${k}i`, x: mx, y: cy, w: mw * 0.5, h: ms * 0.5, view: { w: 100, h: 100 }, overlap: true, stroke: Math.max(3, Math.round(ms * H * 0.07)),
+            d: inp.mark === 'x' ? 'M15 15 L85 85 M85 15 L15 85' : 'M12 55 L40 82 L90 20', draw: [{ t: ti + 0.1, from: 0, to: 0 }, { t: ti + 0.45, from: 0, to: 1, e: P.ease }], keys: show(0.08) });
+        }
+      }
+      const tx = mx + mw / 2 + 0.03, tw = left + w - 0.025 - tx;
+      const fit = fitText(it.text, 'bold', tw * W, rh * H * 0.8, size, Math.round(size * 0.6), 1);
+      if (fit.shrunk) corrections.push({ code: 'font-fit', msg: `list row ${i + 1} set at ${fit.size}px to fit one line` });
+      const sid = fit.size === size ? 'item' : `${k}t`;
+      if (sid !== 'item') style(sid, P.body === 'regular' ? 'bold' : P.body, fit.size, pal.text);
+      layers.push({ id: `${k}t`, kind: 'text', text: it.text, style: sid, align: 'left', x: tx + tw / 2, y: cy, w: tw, h: rh * 0.9, overlap: true, render: 'canvas', anim: { ...textAnim(ti + 0.06), out: undefined }, keys: show() });
+      if (inp.strike) {
+        const lw = Math.min(tw, balancedWidth(it.text, 'bold', fit.size, tw * W) / W);
+        layers.push({ id: `${k}x`, kind: 'rrect', x: tx + lw / 2, y: cy, w: lw + 0.01, h: Math.max(0.003, (fit.size * 0.1) / H), radius: 3, fill: '#EF4444', overlap: true,
+          reveal: { from: 'left', at: Math.min(ti + 0.55, out - 0.2), d: 0.3, e: 'out' }, keys: show(0.5) });
+      }
+      y += rh + gap;
+    });
+    if (layers.length > 32) bad(`kinetic_list: ${items.length} rows need ${layers.length} layers (max 32); use fewer rows or no title`);
+  }
+
+  if (inp.kind === 'keyword_pop') {
+    const title = inp.title ?? bad('keyword_pop needs title');
+    const cr = inp.backdrop === undefined ? undefined : contrastOnLuma(pal.text.slice(0, 7), inp.backdrop);
+    const needPlate = inp.variant === 'plate' || (inp.variant === 'auto' && cr !== undefined && cr < 4.5);
+    const padX = needPlate ? 0.04 : 0, padY = needPlate ? (0.03 * W) / H : 0;
+    const w = Math.min(area.w - padX * 2, portrait ? 0.88 : 0.78);
+    const fit = fitText(title, P.head, w * W, px(P.scale.hero) * 2.5, px(P.scale.hero), px(P.scale.head) * 0.85, 2);
+    const hH = (fit.lines * fit.size * 1.26 + 16) / H;
+    const hw = Math.min(w, balancedWidth(title, P.head, fit.size, w * W) / W + 0.03);
+    const b = place(hw + padX * 2, hH + padY * 2, { x: area.x, y: portrait ? 0.3 : 0.42 }, 'keyword pop');
+    if (needPlate) {
+      layers.push({ id: 'plate', kind: 'rrect', x: b.x, y: b.y, w: hw + padX * 2, h: hH + padY * 2, radius: P.radius, overlap: true,
+        gradient: { type: 'linear', angle: 145, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+        ...(P.shadow && { shadow: { color: '#00000066', blur: 28, x: 0, y: 12 } }), keys: fade(0.8) });
+    }
+    style('kw', P.head, fit.size, pal.text);
+    layers.push({ id: 'kw', kind: 'text', text: title, style: 'kw', accentColor: pal.accent, x: b.x, y: b.y, w: hw, h: hH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(0, 'word', 'pop-emph') });
+  }
+
+  if (inp.kind === 'chapter_card') {
+    const title = inp.title ?? bad('chapter_card needs title');
+    const numStr = inp.sectionNumber !== undefined ? String(inp.sectionNumber).padStart(2, '0') : undefined;
+    const w = Math.min(area.w, portrait ? 0.86 : 0.68);
+    const tw = w * 0.88;
+    const fit = fitText(title, P.head, tw * W, px(P.scale.head) * 2.6, px(P.scale.head) * 1.15, 26, 2);
+    const tH = (fit.lines * fit.size * 1.26 + 16) / H;
+    const subFit = inp.subtitle ? fitText(inp.subtitle, P.body, tw * W, px(P.scale.sub) * 2.2, px(P.scale.sub), 18, 1) : undefined;
+    const sH = subFit ? (subFit.lineH + 8) / H : 0;
+    const numH = numStr ? px(P.scale.label) * 1.6 / H : 0;
+    const padY = (0.036 * W) / H;
+    const total = numH + tH + sH + padY * 2;
+    const b = place(w, total, { x: area.x, y: portrait ? 0.28 : 0.36 }, 'chapter card');
+    if (inp.variant === 'fullscreen') {
+      layers.push({ id: 'bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true,
+        gradient: { type: 'linear', angle: 155, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, keys: fade() });
+    } else {
+      layers.push({ id: 'band', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: P.radius + 6, overlap: true,
+        gradient: { type: 'linear', angle: 140, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+        strokeWidth: 2, strokeColor: pal.accent, ...(P.shadow && { shadow: { color: '#00000055', blur: 28, x: 0, y: 10 } }),
+        reveal: { from: 'left', at: 0, d: P.enter, e: P.ease }, keys: fade() });
+    }
+    let y = b.y - total / 2 + padY;
+    if (numStr) {
+      style('cnum', 'mono', Math.round(px(P.scale.label) * 1.25), pal.accent);
+      layers.push({ id: 'cnum', kind: 'text', text: `PART ${numStr}`, style: 'cnum', align: 'left', x: b.x - w * 0.42 + 0.14, y: y + numH / 2, w: 0.28, h: numH, overlap: true, render: 'canvas', anim: textAnim(beat(1), 'line') });
+      y += numH;
+    }
+    style('ctitle', P.head, fit.size, pal.text);
+    layers.push({ id: 'ctitle', kind: 'text', text: title, style: 'ctitle', accentColor: pal.accent, align: 'left', x: b.x, y: y + tH / 2, w: tw, h: tH, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(beat(1)) });
+    y += tH;
+    if (subFit) {
+      style('csub', P.body, subFit.size, pal.muted);
+      layers.push({ id: 'csub', kind: 'text', text: inp.subtitle!, style: 'csub', align: 'left', x: b.x, y: y + sH / 2, w: tw, h: sH, overlap: true, render: 'canvas', anim: textAnim(beat(2), 'line') });
+    }
+  }
+
+  if (inp.kind === 'pull_quote') {
+    const quote = inp.title ?? bad('pull_quote needs title (quote text)');
+    const w = Math.min(area.w, portrait ? 0.84 : 0.62);
+    const qFit = fitText(`“${quote}”`, P.head, (w - 0.08) * W, px(P.scale.sub * 1.55) * 3.8, px(P.scale.sub * 1.55), 22, 4);
+    const qH = (qFit.lines * qFit.size * 1.25 + 12) / H;
+    const attrFit = inp.subtitle ? fitText(`— ${inp.subtitle}`, P.body, (w - 0.08) * W, px(P.scale.label) * 1.6, px(P.scale.label), 16, 1) : undefined;
+    const aH = attrFit ? (attrFit.lineH + 6) / H : 0;
+    const padY = (0.03 * W) / H;
+    const b = place(w, qH + aH + padY * 2, { x: area.x, y: portrait ? 0.34 : 0.42 }, 'pull quote');
+    layers.push({ id: 'qpanel', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: P.radius, overlap: true,
+      gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, keys: fade() });
+    layers.push({ id: 'qbar', kind: 'rrect', x: b.x - b.w / 2 + 0.018, y: b.y, w: Math.max(0.006, 8 / W), h: b.h * 0.72, radius: 4, fill: pal.accent, overlap: true, reveal: { from: 'top', at: beat(1), d: P.enter, e: P.ease }, keys: fade() });
+    style('quote', P.head, qFit.size, pal.text);
+    layers.push({ id: 'quote', kind: 'text', text: `“${quote}”`, style: 'quote', accentColor: pal.accent, align: 'left', x: b.x + 0.016, y: b.y - aH / 2, w: w - 0.08, h: qH, wrap: true, maxLines: 4, overlap: true, render: 'canvas', anim: textAnim(beat(1), 'word') });
+    if (attrFit) {
+      style('qattr', P.body, attrFit.size, pal.muted);
+      layers.push({ id: 'qattr', kind: 'text', text: `— ${inp.subtitle!}`, style: 'qattr', align: 'left', x: b.x + 0.016, y: b.y + qH / 2, w: w - 0.08, h: aH, overlap: true, render: 'canvas', anim: textAnim(beat(3), 'line') });
+    }
+  }
+
+  if (inp.kind === 'stat_counter') {
+    const st = inp.stat ?? (inp.title ? { value: 100, unit: '', label: inp.title, prefix: '' } : bad('stat_counter needs stat or title'));
+    const valStr = `${st.prefix ?? ''}${st.value}${st.unit ?? ''}`;
+    const w = Math.min(area.w, portrait ? 0.76 : 0.48);
+    const vFit = fitText(valStr, 'display', (w - 0.06) * W, px(P.scale.hero) * 1.4, px(P.scale.hero), 36, 1);
+    const lFit = st.label ? fitText(st.label, P.body, (w - 0.06) * W, px(P.scale.sub) * 2.4, px(P.scale.sub), 18, 2) : undefined;
+    const vH = (vFit.lineH + 10) / H, lH = lFit ? (lFit.lines * lFit.size * 1.22 + 8) / H : 0;
+    const padY = (0.03 * W) / H;
+    const b = place(w, vH + lH + padY * 2, { x: area.x, y: portrait ? 0.34 : 0.42 }, 'stat counter');
+    layers.push({ id: 'spanel', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: P.radius + 6, overlap: true,
+      gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, strokeWidth: 2, strokeColor: pal.accent, keys: fade() });
+    style('sval', 'display', vFit.size, pal.accent);
+    layers.push({ id: 'sval', kind: 'text', text: valStr, style: 'sval', x: b.x, y: b.y - lH / 2, w: w - 0.06, h: vH, overlap: true, render: 'canvas', anim: textAnim(0, 'char', 'pop-emph') });
+    if (lFit) {
+      style('slab', P.body, lFit.size, pal.text);
+      layers.push({ id: 'slab', kind: 'text', text: st.label, style: 'slab', x: b.x, y: b.y + vH / 2, w: w - 0.06, h: lH, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(beat(2), 'line') });
+    }
+  }
+
+  if (inp.kind === 'compare') {
+    const cmp = inp.compare ?? bad('compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}');
+    const w = Math.min(area.w, portrait ? 0.9 : 0.82), gap = 0.025, cw = (w - gap) / 2;
+    const h = portrait ? 0.32 : 0.5;
+    const b = place(w, h, { x: area.x, y: portrait ? 0.36 : area.y }, 'comparison');
+    const colSpecs = [
+      { id: 'L', title: cmp.leftTitle, pts: cmp.leftPoints, x: b.x - cw / 2 - gap / 2, stroke: '#EF4444' },
+      { id: 'R', title: cmp.rightTitle, pts: cmp.rightPoints, x: b.x + cw / 2 + gap / 2, stroke: pal.accent },
+    ];
+    for (const [ci, col] of colSpecs.entries()) {
+      layers.push({ id: `${col.id}p`, kind: 'rrect', x: col.x, y: b.y, w: cw, h, radius: P.radius, overlap: true,
+        gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+        strokeWidth: 3, strokeColor: col.stroke, keys: fade(1 + ci * 0.3) });
+      const tf = fitText(col.title, P.head, (cw - 0.04) * W, px(P.scale.sub * 1.2) * 1.5, px(P.scale.sub * 1.2), 18, 1);
+      style(`${col.id}h`, P.head, tf.size, col.stroke);
+      layers.push({ id: `${col.id}h`, kind: 'text', text: col.title, style: `${col.id}h`, x: col.x, y: b.y - h * 0.33, w: cw - 0.04, h: (tf.lineH + 6) / H, overlap: true, render: 'canvas', anim: textAnim(beat(ci * 2)) });
+      const bodyStr = col.pts.map((pt) => `• ${pt}`).join('\n');
+      const bf = fitText(bodyStr, P.body, (cw - 0.04) * W, h * 0.6 * H, px(P.scale.label * 1.05), 14, 6);
+      style(`${col.id}b`, P.body, bf.size, pal.text);
+      layers.push({ id: `${col.id}b`, kind: 'text', text: bodyStr, style: `${col.id}b`, align: 'left', valign: 'top', x: col.x, y: b.y + h * 0.1, w: cw - 0.04, h: h * 0.62, wrap: true, maxLines: 6, overlap: true, render: 'canvas', anim: textAnim(beat(ci * 2 + 1), 'line') });
+    }
+  }
+
+  if (inp.kind === 'end_card') {
+    const title = inp.title ?? bad('end_card needs title (CTA)');
+    const w = Math.min(area.w, portrait ? 0.86 : 0.64);
+    const fit = fitText(title, P.head, (w - 0.08) * W, px(P.scale.head) * 2.4, px(P.scale.head) * 1.1, 24, 2);
+    const subFit = inp.subtitle ? fitText(inp.subtitle, P.body, (w - 0.08) * W, px(P.scale.sub) * 2.2, px(P.scale.sub), 18, 2) : undefined;
+    const h = (fit.lines * fit.size * 1.22 + (subFit ? subFit.lines * subFit.size * 1.22 + 24 : 0)) / H + (0.06 * W) / H;
+    const b = place(w, h, { x: area.x, y: portrait ? 0.42 : 0.5 }, 'end card');
+    layers.push({ id: 'ecard', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: P.radius + 10, overlap: true,
+      gradient: { type: 'linear', angle: 145, stops: [{ offset: 0, color: pal.accent }, { offset: 1, color: pal.accent2 }] },
+      ...(P.shadow && { shadow: { color: '#00000077', blur: 36, x: 0, y: 14 } }), keys: fade(0.8) });
+    style('ect', P.head, fit.size, pal.accentText);
+    layers.push({ id: 'ect', kind: 'text', text: title, style: 'ect', x: b.x, y: b.y - (subFit ? 0.025 : 0), w: w - 0.08, h: (fit.lines * fit.size * 1.22 + 10) / H, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(0, 'word', 'pop-emph') });
+    if (subFit) {
+      style('ecs', P.body, subFit.size, pal.accentText);
+      layers.push({ id: 'ecs', kind: 'text', text: inp.subtitle!, style: 'ecs', x: b.x, y: b.y + (fit.lines * fit.size * 1.22) / H * 0.5 + 0.015, w: w - 0.08, h: (subFit.lines * subFit.size * 1.22 + 8) / H, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(beat(2), 'line') });
+    }
+  }
+
+  const rawSpec = { v: 1 as const, at: inp.at, offset: 0, duration: D, ratio, z: inp.z, safe, styles, layers, ...(camera.length && { camera }) };
   const checked = visualSceneSchema.parse(rawSpec);
   if (!checked.ok) throw new TmepError('E_INTERNAL', `preset ${inp.kind} produced an invalid scene: ${formatIssues(checked.issues)}`);
   return { ops: [{ op: 'scene', spec: checked.value }], spec: checked.value, corrections };

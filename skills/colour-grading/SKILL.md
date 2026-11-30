@@ -1,23 +1,25 @@
 ---
 name: colour-grading
-description: Manage colour space tagging, exposure consistency, and planned grading workflows in FRAME.
+description: Balance exposure, white balance, tonal curves, `.cube` LUTs, input colour transforms, and shot matching in FRAME.
 ---
 
-# Colour Grading
+# Colour Grading & Finishing
 
 ## When & Why
-Use to ensure consistent, broadcast/web-compliant colour output and avoid washed-out or clipped exports.
+Use to fix washed-out highlights or muddy shadows, unify colour temperature and contrast across multi-clip cuts, convert log/BT.601/HDR inputs to BT.709, or apply approved looks.
 
-## How (Supported Operations)
-- Current FFmpeg output (`graph.ts`) automatically tags exports with `-pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709`.
-- Opacity/contrast composition via `kf` (`o` property) and timeline `settings.bg`.
-
-## Limitations & Future Capabilities
-- **Planned (Phase 3)**: Input colour-space conversion (`colorspace`/`zscale` for HDR/BT.601 → BT.709), exposure/contrast/saturation/temperature/tint controls, `.cube` LUTs, shot matching, and skin-tone preservation are **not yet implemented**.
+## Supported Operations (`video_edit` & `frame.direction/2` `grade` beat)
+- **Full `color` Op Controls**:
+  - `exposure` (`-3..3`), `contrast` (`0.2..3`), `temp` (`2000..15000K`), `tint` (`-1..1`), `saturation` (`0..3`), `vibrance` (`-1..1`), `highlights` (`-1..1`), `shadows` (`-1..1`), tonal `curves` (shoulder/gamma channel curves), `.cube` `lut`, `vignette` (`0..1`), `inputColorSpace` (`auto|bt709|bt601|bt2020|hlg|pq`), `clear`.
+- **Automatic Shot Matching & Diagnostics**:
+  - `computeShotMatch()` matches brightness, contrast, tint, and highlight headroom across adjacent clips using 5-sample luminance/chrominance statistics.
+  - `footageFindings` detects `overexposed-source` and attaches safe highlight-rolloff `fixOps`.
+  - `avFindings` flags noticeable luma/chroma shifts across cuts (`colour-mismatch`).
+- **Look Policy**: in `video_plan {mode:"produce"}`, technical correction (exposure recovery, shot matching) runs cleanly while stylistic grades respect `constraints.allowLook` / explicit `grade` beats.
 
 ## Common Mistakes & Prohibitions
-- Assuming BT.709 metadata tagging converts HDR or BT.601 footage automatically (it does not in Phase 1).
-- Over-saturating or clipping highlights without checking decoded frames.
+- Never apply aggressive contrast/saturation that clips highlights or distorts natural skin tones.
+- Never apply unrequested stylized LUTs when `constraints.allowLook` is false (`conflicts()` check).
 
 ## Required Validation
-Verify `ffprobe` stream colour tags (`bt709`, `yuv420p`) and visually inspect decoded frames for exposure/contrast issues.
+Inspect `video_inspect {what:"review"}` cut boundaries (`+-0.3s`) and `video_inspect {what:"qa"}` for `overexposed-source`, `colour-mismatch`, and valid BT.709 stream metadata.

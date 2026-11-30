@@ -90,6 +90,8 @@ export interface Clip {
   follow?: { t: number; cx: number; cy: number }[];
   /** Static scale (1 = none). Alternating 1.0/1.1 between jump cuts hides the cut. */
   base: number;
+  /** Point (output-frame fractions) the base scale and zooms are centred on; default 0.5, 0.45 (a face-height bias). */
+  focus?: { x: number; y: number };
   /** Additional scale reached at the clip's end (slow push-in). */
   push: number;
   zoom: Zoom[];
@@ -149,7 +151,7 @@ export interface BRoll {
   /** Explicit compositing order. Default 0; higher is in front. */
   z?: number;
   /** Render-time placement for a compiled Visual Scene media layer. */
-  scene?: { w: number; h: number; camera?: Effect[] };
+  scene?: { w: number; h: number; fit?: 'contain' | 'cover'; radius?: number; crop?: { x: number; y: number; w: number; h: number }; camera?: Effect[] };
 }
 
 export interface Sfx {
@@ -176,7 +178,9 @@ export interface Captions {
   size: number;
   font?: string;
   emphasis: boolean;
-  /** Text corrections applied at render time: [find, replace] (case-insensitive, whole word). */
+  /** Optional key terms/phrases given emphasis highlight when `emphasis` is true. */
+  emphasisWords?: string[];
+  /** Text corrections applied at render time: [find, replace] (case-insensitive, word or phrase). */
   fix: [string, string][];
   /** Optional Devanagari -> Latin transliteration for Hinglish captions. */
   script?: 'latin' | 'native';

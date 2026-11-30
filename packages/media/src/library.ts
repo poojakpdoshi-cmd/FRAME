@@ -27,9 +27,14 @@ export interface Licence {
    */
   status: 'declared' | 'verified' | 'unknown';
   verification?: { method: 'embedded-metadata' | 'attribution-record'; evidence: string; at: string };
+  rightsHolder?: string;
+  permission?: string;
   /** @deprecated Phase 5 meaning (a licence was stated); kept equal to `status !== 'unknown'` for old readers. */
   verified: boolean;
 }
+export interface LibraryRegion { text: string; role: string; box: { x: number; y: number; w: number; h: number } }
+export interface LibraryMarker { t: number; label: string; box?: { x: number; y: number; w: number; h: number } }
+export interface LibrarySegment { t0: number; t1: number; text: string }
 export interface LibraryEntry {
   id: string; file: string; kind: AssetKind; title?: string; description?: string; tags: string[];
   w?: number; h?: number; dur?: number; bytes: number; sha256: string;
@@ -37,6 +42,12 @@ export interface LibraryEntry {
   dhash?: string;
   /** Text visible in the asset (SVG <title>/<text>, or OCR when requested). */
   text?: string;
+  /** Semantic regions detected in UI screenshots/captures (normalized box coords). */
+  regions?: LibraryRegion[];
+  /** Timestamped markers within a video or recorded demo. */
+  markers?: LibraryMarker[];
+  /** Timestamped speech/OCR transcript segments for long-form video indexing. */
+  segments?: LibrarySegment[];
   /** Phase 6: MobileNetV3-large embedding (L2-normalized, 3 decimals) for similarity search. */
   emb?: number[];
   /** Phase 6: ImageNet labels from EfficientNet-Lite2 (p ≥ 0.15), model-derived, searchable. */
@@ -52,7 +63,7 @@ export interface LibraryEntry {
   added: string;
 }
 export interface Library { schema: typeof LIBRARY_SCHEMA; entries: LibraryEntry[] }
-export type EntryMeta = Partial<Pick<LibraryEntry, 'kind' | 'title' | 'description' | 'tags' | 'provenance' | 'genuine' | 'acquisition'>> & { licence?: Partial<Licence> };
+export type EntryMeta = Partial<Pick<LibraryEntry, 'kind' | 'title' | 'description' | 'tags' | 'provenance' | 'genuine' | 'acquisition' | 'regions' | 'markers' | 'segments'>> & { licence?: Partial<Licence> };
 
 const STOP = new Set('a an and are as at be but by for from has have in is it its of on or that the this to was were will with you your we our i me my they them their there here what when where which who how not no yes do does did can could should would just so if then than into out up down over about also very more most some any all each'.split(' '));
 /** Light suffix stripping so "launched", "launches" and "launch" meet. */
@@ -83,7 +94,7 @@ function svgInfo(src: string): { w?: number; h?: number; text: string } {
 export function makeLicence(l: Partial<Licence> = {}): Licence {
   const id = l.id && l.id.trim() ? l.id.trim() : 'unknown';
   const status = id === 'unknown' ? 'unknown' : l.verification ? 'verified' : 'declared';
-  return { id, ...(l.source && { source: l.source }), ...(l.attribution && { attribution: l.attribution }), ...(l.url && { url: l.url }), status, ...(l.verification && status === 'verified' && { verification: l.verification }), verified: status !== 'unknown' };
+  return { id, ...(l.source && { source: l.source }), ...(l.attribution && { attribution: l.attribution }), ...(l.url && { url: l.url }), ...(l.rightsHolder && { rightsHolder: l.rightsHolder }), ...(l.permission && { permission: l.permission }), status, ...(l.verification && status === 'verified' && { verification: l.verification }), verified: status !== 'unknown' };
 }
 
 /** Accepted spellings of a licence id in metadata or attribution text (e.g. CC-BY-4.0 ↔ "CC BY 4.0" ↔ licenses/by/4.0). */
@@ -136,7 +147,9 @@ export async function describeAsset(file: string, meta: EntryMeta, id: string): 
     id, file, bytes: buf.length, sha256, tags: [...new Set((meta.tags ?? []).map((t) => t.toLowerCase()))],
     ...(meta.title && { title: meta.title }), ...(meta.description && { description: meta.description }),
     licence: makeLicence(meta.licence),
-    provenance: meta.provenance ?? 'user', ...(meta.genuine !== undefined && { genuine: meta.genuine }), ...(meta.acquisition && { acquisition: meta.acquisition }), added: new Date().toISOString(),
+    provenance: meta.provenance ?? 'user', ...(meta.genuine !== undefined && { genuine: meta.genuine }), ...(meta.acquisition && { acquisition: meta.acquisition }),
+    ...(meta.regions?.length && { regions: meta.regions }), ...(meta.markers?.length && { markers: meta.markers }), ...(meta.segments?.length && { segments: meta.segments }),
+    added: new Date().toISOString(),
   };
   if (ext === '.svg') {
     const s = svgInfo(buf.toString('utf8'));
@@ -162,35 +175,76 @@ export function duplicates(entries: LibraryEntry[], maxDistance = 6): { a: strin
 
 // ---------- search / relevance ----------
 
+const damerau1 = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 4) return false;
+  let i = 0, j = 0, diffs = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++diffs > 1) return false;
+    if (i + 1 < a.length && j + 1 < b.length && a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; continue; }
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
+  }
+  return diffs + (a.length - i) + (b.length - j) <= 1;
+};
+
 const docTokens = (e: LibraryEntry) => [
   ...e.tags.flatMap(tokens), ...e.tags.flatMap(tokens), // tags count double
   ...tokens(e.title ?? ''), ...tokens(e.title ?? ''), ...tokens(e.description ?? ''), ...tokens(e.text ?? ''), ...(e.modelTags ?? []).flatMap(tokens),
+  ...(e.regions ?? []).flatMap((r) => tokens(r.text)),
+  ...(e.markers ?? []).flatMap((m) => tokens(m.label)),
+  ...(e.segments ?? []).flatMap((s) => tokens(s.text)),
   ...tokens(path.basename(e.file, path.extname(e.file)).replace(/[-_]+/g, ' ')),
 ];
 
-/** BM25 over tags, title, description, visible text and file name. */
-export function search(entries: LibraryEntry[], query: string, opts: { kind?: AssetKind; max?: number; usableOnly?: boolean } = {}): { id: string; score: number; matched: string[]; licence: string; usable: boolean }[] {
-  const q = [...new Set(tokens(query))];
+/** BM25 over tags, title, description, visible text, DOM regions, markers, segments and file name (with fuzzy fallback). */
+export function search(entries: LibraryEntry[], query: string, opts: { kind?: AssetKind; max?: number; usableOnly?: boolean; aliases?: Record<string, string[]> } = {}): { id: string; score: number; matched: string[]; licence: string; usable: boolean }[] {
+  const baseQ = [...new Set(tokens(query))];
+  const q = [...new Set([...baseQ, ...baseQ.flatMap((w) => (opts.aliases?.[w] ?? []).flatMap(tokens))])];
   if (!q.length) return [];
   const docs = entries.filter((e) => !opts.kind || e.kind === opts.kind).map((e) => ({ e, t: docTokens(e) }));
   const N = docs.length, avg = docs.reduce((a, d) => a + d.t.length, 0) / Math.max(1, N);
-  const df = new Map(q.map((w) => [w, docs.filter((d) => d.t.includes(w)).length]));
+  const countMatches = (t: string[], w: string) => {
+    const exact = t.filter((x) => x === w).length;
+    if (exact > 0 || w.length < 5) return { tf: exact, weight: 1 };
+    const fuzzy = t.filter((x) => damerau1(x, w)).length;
+    return { tf: fuzzy, weight: 0.7 };
+  };
+  const df = new Map(q.map((w) => [w, docs.filter((d) => countMatches(d.t, w).tf > 0).length]));
   const k1 = 1.2, b = 0.75;
   return docs.map(({ e, t }) => {
     let s = 0; const matched: string[] = [];
     for (const w of q) {
-      const tf = t.filter((x) => x === w).length; if (!tf) continue;
+      const m = countMatches(t, w); if (!m.tf) continue;
       matched.push(w);
       const idf = Math.log(1 + (N - df.get(w)! + 0.5) / (df.get(w)! + 0.5));
-      s += idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * t.length) / Math.max(1, avg)));
+      s += m.weight * idf * (m.tf * (k1 + 1)) / (m.tf + k1 * (1 - b + (b * t.length) / Math.max(1, avg)));
     }
-    // Normalize by the score of a document matching the query's three most specific terms that any asset
-    // carries (words absent from the whole library cannot be matched), so a long
-    // sentence is not penalized for words no asset needs to carry; thresholds then mean the same in any library.
     const idfs = q.filter((w) => df.get(w)! > 0).map((w) => Math.log(1 + (N - df.get(w)! + 0.5) / (df.get(w)! + 0.5))).sort((x, y) => y - x).slice(0, 3);
     const ideal = idfs.reduce((a, idf) => a + idf * (k1 + 1) / (1 + k1), 0);
     return { id: e.id, score: Math.round(Math.min(1, s / Math.max(1e-9, ideal)) * 1000) / 1000, matched, licence: e.licence.id, usable: usable(e) };
   }).filter((r) => r.score > 0 && (!opts.usableOnly || r.usable)).sort((x, y) => y.score - x.score).slice(0, opts.max ?? 10);
+}
+
+/** Locate matching UI regions, video markers or timestamped segments across the library. */
+export function locateInLibrary(entries: LibraryEntry[], query: string, opts: { max?: number } = {}): { id: string; kind: 'region' | 'marker' | 'segment'; label: string; role?: string; t?: number; t1?: number; box?: { x: number; y: number; w: number; h: number }; score: number }[] {
+  const q = [...new Set(tokens(query))];
+  if (!q.length) return [];
+  const scoreText = (txt: string) => {
+    const dt = tokens(txt);
+    if (!dt.length) return 0;
+    const hits = q.filter((w) => dt.includes(w) || (w.length >= 5 && dt.some((x) => damerau1(x, w)))).length;
+    return hits / q.length;
+  };
+  const out: { id: string; kind: 'region' | 'marker' | 'segment'; label: string; role?: string; t?: number; t1?: number; box?: { x: number; y: number; w: number; h: number }; score: number }[] = [];
+  for (const e of entries) {
+    for (const r of e.regions ?? []) { const s = scoreText(r.text); if (s > 0) out.push({ id: e.id, kind: 'region', label: r.text, role: r.role, box: r.box, score: Math.round(s * 1000) / 1000 }); }
+    for (const m of e.markers ?? []) { const s = scoreText(m.label); if (s > 0) out.push({ id: e.id, kind: 'marker', label: m.label, t: m.t, ...(m.box && { box: m.box }), score: Math.round(s * 1000) / 1000 }); }
+    for (const sg of e.segments ?? []) { const s = scoreText(sg.text); if (s > 0) out.push({ id: e.id, kind: 'segment', label: sg.text.slice(0, 140), t: sg.t0, t1: sg.t1, score: Math.round(s * 1000) / 1000 }); }
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, opts.max ?? 12);
 }
 
 export const usable = (e: LibraryEntry) => (e.licence.status ?? (e.licence.verified ? 'declared' : 'unknown')) !== 'unknown';
@@ -207,7 +261,7 @@ export function similar(entries: LibraryEntry[], emb: number[], opts: { k?: numb
 
 // ---------- recommendations / requests ----------
 
-const DEMO = /\b(click|tap|app|screen|dashboard|settings|button|menu|login|sign up|feature|interface|ui|demo|workflow|install|download)\b/i;
+const DEMO = /(?=.*\b(screen|dashboard|interface|ui|app|settings|menu|button)\b)(?=.*\b(click|tap|open|select|demo|workflow|see|show|look|here|use|using|build)\b)|\b(screenshot|screencast|screen recording|ui demo|dashboard|walkthrough)\b/i;
 const NUMERIC = /\d|percent|per cent|million|billion|thousand|growth|increase|decrease|rate|share/i;
 const PROCESS = /\b(first|second|third|then|next|finally|step|steps|stage|process|pipeline|flow|cycle)\b/i;
 

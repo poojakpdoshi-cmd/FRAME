@@ -63,6 +63,8 @@ export interface RenderOptions {
   /** Phase 9: memory budget (MB) for concurrently encoding units; default FRAME_RENDER_MEMORY_MB or 1024. */
   memoryBudgetMB?: number;
   encoder?: 'auto' | 'libx264' | 'h264_nvenc' | 'h264_qsv' | 'h264_videotoolbox';
+  /** Presenter region to keep captions clear of when caption band overlaps. */
+  reservePresenter?: { x: number; y: number; w: number; h: number };
 }
 
 export interface RenderHooks {
@@ -284,10 +286,16 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const frames = totalFrames(tl);
   const words = timelineWords(tl, transcripts, placed);
   const scenes = tl.scenes?.length ? compileScenes(tl, words, new Map((await project.assets()).map((a) => [a.id, a]))) : undefined;
-  if (scenes?.media.length) tl = { ...tl, broll: [...tl.broll, ...scenes.media] };
+  if (scenes?.media.length || scenes?.clipFx?.length) {
+    const clips = scenes.clipFx?.length ? tl.clips.map((c) => {
+      const extra = scenes.clipFx!.filter((x) => x.clip === c.id).map((x) => x.fx);
+      return extra.length ? { ...c, fx: [...(c.fx ?? []), ...extra] } : c;
+    }) : tl.clips;
+    tl = { ...tl, clips, ...(scenes.media.length && { broll: [...tl.broll, ...scenes.media] }) };
+  }
   const media = await mediaMap(project, tl);
   await stageDialogueGain(project, placed, media);
-  const compiled = compileAss(tl, words, placed);
+  const compiled = compileAss(tl, words, placed, { ...(opts.reservePresenter && { reservePresenter: opts.reservePresenter }) });
   const { W, H } = outSize(tl, enc.scale);
   const progress = hooks.onProgress ?? (() => {});
 
@@ -624,4 +632,24 @@ export async function contactSheet(video: string, out: string, n = 4, width = 27
   const sel = Array.from({ length: n }, (_, i) => `eq(n,${Math.floor(((i + 1) * total) / (n + 1))})`).join('+');
   await ffmpeg({ args: ['-i', video, '-vf', `select='${sel}',scale=${width}:-2,tile=${n}x1`, '-frames:v', '1', '-update', '1', out] });
   return out;
+}
+
+/** Extract high-resolution beat-aligned PNG frames (≥ 540 px wide) + contact sheet for multimodal visual review. */
+export async function reviewFrames(video: string, outDir: string, timestamps: number[], width = 640): Promise<{ sheet?: string; frames: { t: number; file: string }[] }> {
+  await fsp.mkdir(outDir, { recursive: true });
+  const v = await probe(video);
+  const w = Math.max(540, Math.round(width));
+  const cleanTimes = [...new Set(timestamps.map((t) => Math.max(0, Math.min(Math.max(0, v.dur - 0.05), Math.round(t * 100) / 100))))].sort((a, b) => a - b).slice(0, 16);
+  const frames: { t: number; file: string }[] = [];
+  for (const [i, t] of cleanTimes.entries()) {
+    const f = path.join(outDir, `beat-${String(i + 1).padStart(2, '0')}-${Math.round(t * 100)}ms.png`);
+    await ffmpeg({ args: ['-ss', String(t), '-i', video, '-frames:v', '1', '-vf', `scale=${w}:-2`, '-update', '1', f] }).catch(() => undefined);
+    if (await exists(f)) frames.push({ t, file: f });
+  }
+  let sheet: string | undefined;
+  if (frames.length) {
+    sheet = path.join(outDir, 'review-sheet.png');
+    await contactSheet(video, sheet, Math.min(8, frames.length), w).catch(() => { sheet = undefined; });
+  }
+  return { ...(sheet && { sheet }), frames };
 }

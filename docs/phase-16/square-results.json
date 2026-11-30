@@ -1,0 +1,58 @@
+{
+  "results": [
+    {
+      "name": "phase15",
+      "file": "/workspace/frame-evidence/square/phase15/square.mp4",
+      "samples": [
+        {
+          "t": 1,
+          "redPixels": 240,
+          "markerVisible": true
+        },
+        {
+          "t": 4.25,
+          "redPixels": 0,
+          "markerVisible": false
+        },
+        {
+          "t": 5,
+          "redPixels": 96,
+          "markerVisible": true
+        },
+        {
+          "t": 6,
+          "redPixels": 240,
+          "markerVisible": true
+        }
+      ],
+      "source": "synthetic marker, measured encoded pixels; not real face tracking"
+    },
+    {
+      "name": "phase16",
+      "file": "/workspace/frame-evidence/square/phase16/square.mp4",
+      "samples": [
+        {
+          "t": 1,
+          "redPixels": 240,
+          "markerVisible": true
+        },
+        {
+          "t": 4.25,
+          "redPixels": 240,
+          "markerVisible": true
+        },
+        {
+          "t": 5,
+          "redPixels": 240,
+          "markerVisible": true
+        },
+        {
+          "t": 6,
+          "redPixels": 240,
+          "markerVisible": true
+        }
+      ],
+      "source": "synthetic marker, measured encoded pixels; not real face tracking"
+    }
+  ]
+}

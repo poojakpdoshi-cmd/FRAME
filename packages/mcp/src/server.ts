@@ -10,6 +10,8 @@
  */
 import { recordUsage } from '../../core/src/usage.ts';
 import path from 'node:path';
+import { promises as fsp } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { TmepError, asTmepError, formatIssues, VERSION, resolveContainedPath, parseAllowedRoots, type Detail } from '../../core/src/index.ts';
 import { produce } from '../../engine/src/production.ts';
@@ -23,7 +25,91 @@ const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CAPS = 'io.modelcontextprotocol/clientCapabilities';
 const SERVER_INFO = { name: 'tmep', title: 'FRAME video engine (TMEP)', version: VERSION };
 const INSTRUCTIONS =
-  'Video editing engine. Flow: video_import -> video_transcribe -> video_plan(template) -> video_render(preview) -> video_edit(ops) -> video_render. Reference media by asset id; never paste transcripts or write ffmpeg/animation code. video_help for references.';
+  'FRAME video editing engine. Autonomous production flow: video_import -> video_transcribe(glossary?) -> video_plan(mode:"produce", asset|assets, genre, goal, direction?) -> video_inspect(what:"review") -> video_plan(mode:"produce", action:"critique", findings) -> video_plan(mode:"produce", action:"resume", until:"final"). Direct flow: video_plan(template|script|storyboard|intent) -> video_render(preview:true) -> video_edit(ops) -> video_render. Reference media by asset id; never paste transcripts. Inspect skills via MCP resources (frame://skills/*) and video_help.';
+
+const SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills');
+const CAPABILITIES = { tools: { listChanged: false }, resources: { listChanged: false }, prompts: { listChanged: false } };
+
+const PROMPTS = [
+  {
+    name: 'produce-reel',
+    description: 'Produce a polished vertical or social reel from raw talking-head footage using frame.direction/2 and multimodal review.',
+    arguments: [
+      { name: 'goal', description: 'Outcome and core takeaway for the viewer', required: true },
+      { name: 'product', description: 'Product or interface featured (if any)', required: false },
+    ],
+  },
+  {
+    name: 'product-demo',
+    description: 'Produce a product/UI demonstration with verified browser captures, glossary ASR correction, and visual coverage checks.',
+    arguments: [
+      { name: 'product', description: 'Product name', required: true },
+      { name: 'url', description: 'Public URL for CDP screen capture (optional)', required: false },
+    ],
+  },
+  {
+    name: 'podcast-edit',
+    description: 'Assemble a multi-source or long-form interview/podcast edit with chapters, shot-ladder framing variety, and broadcast loudness.',
+    arguments: [
+      { name: 'topic', description: 'Episode angle or target runtime', required: false },
+    ],
+  },
+  {
+    name: 'review-and-critique',
+    description: 'Inspect rendered beat-aligned frames, score against FRAME visual rubric, and submit critique fixOps back into correct().',
+    arguments: [
+      { name: 'productionId', description: 'Existing production ID', required: true },
+    ],
+  },
+] as const;
+
+async function listSkillResources(): Promise<{ uri: string; name: string; mimeType: string; description?: string }[]> {
+  const out: { uri: string; name: string; mimeType: string; description?: string }[] = [];
+  const entries = await fsp.readdir(SKILLS_DIR, { withFileTypes: true }).catch(() => []);
+  const parseDesc = (md: string) => {
+    const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md);
+    const d = m?.[1]?.match(/^description:\s*(.+)$/m);
+    return d?.[1]?.trim().replace(/^["']|["']$/g, '');
+  };
+  for (const e of entries) {
+    if (e.isFile() && e.name === 'INDEX.md') {
+      const md = await fsp.readFile(path.join(SKILLS_DIR, 'INDEX.md'), 'utf8').catch(() => '');
+      out.push({ uri: 'frame://skills/index', name: 'index', mimeType: 'text/markdown', description: parseDesc(md) ?? 'FRAME skill router index' });
+    } else if (e.isDirectory() && /^[a-z0-9-]+$/i.test(e.name)) {
+      const p = path.join(SKILLS_DIR, e.name, 'SKILL.md');
+      const md = await fsp.readFile(p, 'utf8').catch(() => undefined);
+      if (md !== undefined) out.push({ uri: `frame://skills/${e.name}`, name: e.name, mimeType: 'text/markdown', description: parseDesc(md) });
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function readSkillResource(uri: string): Promise<{ contents: [{ uri: string; mimeType: string; text: string }] }> {
+  const m = /^frame:\/\/skills\/([a-z0-9-]+)$/i.exec(uri);
+  if (!m) throw new RpcError(-32602, `Invalid skill resource URI: ${uri}`);
+  const slug = m[1]!;
+  const file = slug === 'index' ? path.join(SKILLS_DIR, 'INDEX.md') : path.join(SKILLS_DIR, slug, 'SKILL.md');
+  const text = await fsp.readFile(file, 'utf8').catch(() => undefined);
+  if (text === undefined) throw new RpcError(-32602, `Skill resource not found: ${uri}`);
+  return { contents: [{ uri, mimeType: 'text/markdown', text }] };
+}
+
+function buildPrompt(name: string, args: Json): { description: string; messages: { role: string; content: { type: string; text: string } }[] } {
+  const p = PROMPTS.find((x) => x.name === name);
+  if (!p) throw new RpcError(-32602, `Unknown prompt: ${name}`);
+  const goal = String(args.goal ?? 'clear, engaging story');
+  const product = String(args.product ?? '');
+  const url = String(args.url ?? '');
+  const topic = String(args.topic ?? 'core insights');
+  const prodId = String(args.productionId ?? '<productionId>');
+  const body: Record<string, string> = {
+    'produce-reel': `Read skills index (frame://skills/index) and creative-direction (frame://skills/creative-direction). Import raw clips via video_import, transcribe with domain glossary via video_transcribe, then start video_plan {mode:"produce", genre:"informative", goal:${JSON.stringify(goal)}${product ? `, constraints:{product:${JSON.stringify(product)}}` : ''}}. Inspect section:"script" to author a frame.direction/2 beat sheet (hook, keyword/chapter graphics, shot variety, music, end_card). Resume production, call video_inspect {what:"review"}, review every rendered PNG frame visually, submit findings via action:"critique", and finalize with until:"final".`,
+    'product-demo': `Read frame://skills/product-demo and frame://skills/visual-asset-selection. Import footage and transcribe with glossary:[${JSON.stringify(product)}]. ${url ? `Capture live product UI via video_plan {mode:"produce", action:"capture", url:${JSON.stringify(url)}, hosts:[...], tags:[${JSON.stringify(product.toLowerCase())}]}. ` : ''}Run video_plan {mode:"produce", genre:"product", goal:${JSON.stringify(product)}, constraints:{product:${JSON.stringify(product)}}} with ui/focus beats pinned to verified library assets. Review rendered PNGs via video_inspect {what:"review"}, submit action:"critique", then render until:"final".`,
+    'podcast-edit': `Read frame://skills/podcast. Import all camera/audio assets via video_import, batch-transcribe via video_transcribe {assets:[...]}, start multi-source video_plan {mode:"produce", assets:[...], genre:"podcast", goal:${JSON.stringify(topic)}}. Inspect section:"chapters" and section:"script", refine chapter order or direction beats (lower_third, pull_quote, punch/shot alternation, music), verify loudness and captions via video_inspect {what:"review"}, critique if needed, and export until:"final".`,
+    'review-and-critique': `Call video_inspect {what:"review"} on production ${prodId}. Inspect every returned PNG frame against the 6-point rubric (composition/shot variety, headroom/unused space, caption spelling & placement, typography hierarchy/legibility, product/UI clarity, colour consistency). Submit defects and advisories with concrete fixOps via video_plan {mode:"produce", action:"critique", id:${JSON.stringify(prodId)}, findings:[...]}, then run video_plan {mode:"produce", action:"resume", id:${JSON.stringify(prodId)}, until:"final"}.`,
+  };
+  return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: body[name]! } }] };
+}
 
 type Json = Record<string, unknown>;
 interface Request {
@@ -97,10 +183,10 @@ export class McpServer {
         case 'initialize': {
           const requested = String(params.protocolVersion ?? '');
           const version = LEGACY_VERSIONS.includes(requested) ? requested : LEGACY_VERSIONS[0]!;
-          return { jsonrpc: '2.0', id, result: { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS } };
+          return { jsonrpc: '2.0', id, result: { protocolVersion: version, capabilities: CAPABILITIES, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS } };
         }
         case 'server/discover':
-          return ok({ supportedVersions: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], capabilities: { tools: { listChanged: false } }, instructions: INSTRUCTIONS, ttlMs: 3600000, cacheScope: 'public' });
+          return ok({ supportedVersions: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], capabilities: CAPABILITIES, instructions: INSTRUCTIONS, ttlMs: 3600000, cacheScope: 'public' });
         case 'ping':
           return { jsonrpc: '2.0', id, result: {} };
         case 'tools/list':
@@ -112,9 +198,13 @@ export class McpServer {
           return ok(res);
         }
         case 'resources/list':
-          return ok({ resources: [] });
+          return ok({ resources: await listSkillResources() });
+        case 'resources/read':
+          return ok(await readSkillResource(String(params.uri ?? '')));
         case 'prompts/list':
-          return ok({ prompts: [] });
+          return ok({ prompts: PROMPTS.map(({ name, description, arguments: args }) => ({ name, description, arguments: args })) });
+        case 'prompts/get':
+          return ok(buildPrompt(String(params.name ?? ''), (params.arguments ?? {}) as Json));
         default:
           return this.err(id, -32601, `Method not found: ${req.method}`);
       }

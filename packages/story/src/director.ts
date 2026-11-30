@@ -9,8 +9,8 @@
  */
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { storyDecision } from './creative.ts';
-import type { Understanding, Opportunity } from './understanding.ts';
-import { designSystem, type Design } from './treatments.ts';
+import type { Understanding, Opportunity, StructuredGoal } from './understanding.ts';
+import { designSystem, presenterBox, type Design, type DesignOptions } from './treatments.ts';
 import type { StyleProfile } from '../../media/src/style.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
@@ -18,6 +18,8 @@ export const GENRES = ['informative', 'cinematic', 'sports', 'podcast', 'product
 export type Genre = (typeof GENRES)[number];
 
 export interface Constraints {
+  /** Timeline spans whose approved decisions automatic refinement must preserve. */
+  approvedRegions?: [number, number][];
   /** Target output length in seconds (the rough cut is shortened to fit; never padded). */
   target?: number;
   /** Minimum output length (s): when speech alone is shorter, motivated non-speech beats (moments) are kept. */
@@ -34,6 +36,16 @@ export interface Constraints {
   order?: 'source' | 'any';
   /** Phase 11: the product being discussed (helps match genuine screenshots and recordings). */
   product?: string;
+  /** Transcript glossary terms (product names, jargon) for Whisper prompt and post-ASR correction. */
+  glossary?: string[];
+  /** Explicit find-replace transcript caption corrections. */
+  fixes?: [string, string][];
+  /** Structured creative goal & audience metadata. */
+  goal?: string | StructuredGoal;
+  /** Brand colours and typography overrides. */
+  brand?: DesignOptions['brand'];
+  /** Style profile / design overrides. */
+  design?: DesignOptions['designOverride'];
   /** Phase 9: a structure the user approved (e.g. from a profile); used when it is a valid candidate. */
   structure?: 'chronological' | 'hook-first' | 'highlights';
   /** Source ranges that must stay / must go (seconds). */
@@ -44,13 +56,15 @@ export interface Constraints {
   allowBackgroundChange?: boolean;
   maxEffectsPerMinute?: number;
 }
-export interface Intent { genre: Genre; goal?: string; constraints?: Constraints }
+export interface Intent { genre: Genre; goal?: string | StructuredGoal; constraints?: Constraints }
 
 export interface Strategy {
   schema: typeof STRATEGY_SCHEMA;
   genre: Genre;
+  goal?: string | StructuredGoal;
   target?: number;
   ratio: string;
+  glossary?: string[];
   pacing: { removePausesOver: number; padding: number; cutsPerMinuteGoal?: number };
   zooms: { allowed: boolean; perMinute: number; on: 'strong-moments' | 'event-candidates' | 'none' };
   jumpCuts: 'punch-alternate' | 'leave';
@@ -90,7 +104,8 @@ export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
   const heads: number[] = [];
   for (const tr of a.observed.tracks ?? []) if (tr.label === 'person') for (const b of tr.boxes) heads.push(b[2] + b[4] * 0.12);
   for (const f of a.observed.faces ?? []) for (const b of f.boxes) heads.push(b.y);
-  if (!heads.length && a.inferred.presenter) heads.push(a.inferred.presenter.y - a.inferred.presenter.h * 0.3);
+  const pres = a.inferred.presenter ?? presenterBox(a);
+  if (!heads.length && pres) heads.push(pres.y - pres.h * 0.3);
   const upper = heads.filter((y) => y >= 0.08 && y <= 0.36).length, lower = heads.filter((y) => y >= 0.64 && y <= 0.92).length;
   return upper < lower ? 'upper' : 'lower';
 }
@@ -104,7 +119,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
 
   // Captions: only from trustworthy timing, and in the band that covers the fewest heads (faces, pose
   // heads, tops of person boxes) — bodies may sit under captions, faces may not.
-  const position = captionBand(a);
+  let position = captionBand(a);
   const u = opts.understanding;
   // Phase 11: captions follow the content (speech present, not already captioned) — genre only when no evidence.
   let burn = c.captions ?? (u ? u.captions.needed : P.captions);
@@ -112,7 +127,6 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   if (!words.length) { burn = false; capReason = 'no transcript'; }
   else if (opts.transcriptUnverified && c.captions === undefined) { burn = false; capReason = `transcript from ${opts.transcriptUnverified}, whose measured accuracy is too low to burn unreviewed captions`; open.push(`captions: review the ${opts.transcriptUnverified} transcript (or import subtitles), then set captions:true`); }
   else if (opts.transcriptApprox && c.captions === undefined) { burn = false; capReason = 'transcript timing is approximate (segment-level): captions would drift — import subtitles or confirm captions explicitly'; open.push('captions: transcript timing is approximate; confirm or provide subtitles'); }
-  say(`captions ${burn ? `burned, ${position}` : 'off'}`, capReason, c.captions !== undefined ? 'user' : 'policy');
 
   const zoomsAllowed = user(c.zooms, P.zoomPerMin > 0, 'zooms');
   const graphicsAllowed = user(c.graphics, P.graphics.length > 0, 'graphics');
@@ -129,12 +143,16 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     cpmGoal = Math.max(lo, Math.min(hi, r.pacing.cutsPerMinute));
     say(`pacing goal ${cpmGoal} cuts/min`, `reference measures ${r.pacing.cutsPerMinute}; clamped to the ${g} range ${lo}–${hi} rather than copied`, 'reference');
     if (r.pacing.medianShotSec < 2.5) { pause = Math.max(0.4, pause - 0.2); say(`remove pauses over ${pause} s`, `reference median shot ${r.pacing.medianShotSec} s is brisk`, 'reference'); }
-    if (r.typography && burn && c.captions === undefined && r.typography.position !== 'middle' && !(r.typography.position === 'lower' && position === 'upper')) say(`captions ${r.typography.position}`, `reference text sits ${r.typography.position}; subject placement allows it`, 'reference');
+    if (r.typography && burn && c.captions === undefined && r.typography.position !== 'middle' && !(r.typography.position === 'lower' && position === 'upper')) {
+      position = r.typography.position;
+      say(`captions ${r.typography.position}`, `reference text sits ${r.typography.position}; subject placement allows it`, 'reference');
+    }
     if (r.colour) {
       if (c.allowLook) look = { saturation: Math.max(-0.2, Math.min(0.2, Math.round((r.colour.saturation - 0.35) * 100) / 100)), reason: `reference saturation ${r.colour.saturation} (look allowed by user; bounded to ±0.2)` };
       else open.push(`colour look: reference saturation ${r.colour.saturation}, warmth ${r.colour.warmth} — not applied (looks need allowLook)`);
     }
   }
+  say(`captions ${burn ? `burned, ${position}` : 'off'}`, capReason, c.captions !== undefined ? 'user' : 'policy');
   pause = user(undefined, pause, 'pause threshold');
   // Framing (Phase 7): the active speaker when several faces share the screen, else the primary subject.
   const sp = a.inferred.speakers;
@@ -168,14 +186,24 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     const keep = u.opportunities.filter((o) => o.kind === 'preserve').length;
     if (keep) say(`preserve ${keep} segment(s) uncovered`, 'the footage already shows the information, or a speech-free visual moment carries itself', 'footage');
   }
-  const design = designSystem(a, u?.opportunities ?? [], { genre: g });
+  const goalVal = c.goal ?? intent.goal;
+  const tone = typeof goalVal === 'object' ? goalVal.tone : undefined;
+  const refAccent = !c.brand?.colors?.length ? opts.reference?.palette?.accent : undefined;
+  const brandMerged = c.brand || refAccent ? { ...c.brand, ...(!c.brand?.colors?.length && refAccent ? { colors: [refAccent] } : {}) } : undefined;
+  const design = designSystem(a, u?.opportunities ?? [], {
+    genre: g,
+    ...(tone && { tone }),
+    ...(brandMerged && { brand: brandMerged }),
+    ...(c.design && { designOverride: c.design }),
+  });
   say(`design: ${design.profile}${design.accent ? `, accent ${design.accent}` : ''}`, design.reason, 'footage');
   if (c.min) say(`minimum length ${c.min} s`, 'explicit user instruction: if speech is shorter, motivated beats (moments with motion or audio evidence) are kept, never silence', 'user');
   if (!c.allowBackgroundChange) say('no background change', 'never without an explicit instruction', 'policy');
   if (P.graphics.length && graphicsAllowed) open.push('graphic wording beyond spoken figures/lists (titles, names) needs the user');
   if (!c.music && !tracks.length && g !== 'cinematic') open.push('music: none chosen (selection is a creative decision)');
   return {
-    schema: STRATEGY_SCHEMA, genre: g, ...(c.target && { target: c.target }), ratio: c.ratio ?? '9:16',
+    schema: STRATEGY_SCHEMA, genre: g, ...(goalVal && { goal: goalVal }), ...(c.target && { target: c.target }), ratio: c.ratio ?? '9:16',
+    ...(c.glossary?.length && { glossary: c.glossary }),
     pacing: { removePausesOver: pause, padding: 0.15, ...(cpmGoal && { cutsPerMinuteGoal: cpmGoal }) },
     zooms: { allowed: zoomsAllowed, perMinute: zoomsAllowed ? P.zoomPerMin : 0, on: zoomsAllowed ? P.zoomOn : 'none' },
     jumpCuts: zoomsAllowed ? P.jump : 'leave',

@@ -15,7 +15,7 @@ type Path2D = InstanceType<Skia['Path2D']>;
 type Ctx = ReturnType<InstanceType<Skia['Canvas']>['getContext']>;
 type SkiaImage = Awaited<ReturnType<Skia['loadImage']>>;
 
-export const VECTOR_VERSION = 'v3';
+export const VECTOR_VERSION = 'v4';
 
 export interface DrawKey { t: number; from?: number; to?: number; e?: Ease }
 export interface CanvasGradientSpec {
@@ -45,9 +45,18 @@ export interface CanvasChartSpec {
   unit: string;
   accent: string;
   trackColor: string;
+  /** Label/value colours (derived from production palette so light themes stay WCAG readable). */
+  textColor?: string;
+  mutedColor?: string;
   /** Label font (the scene style's resolved font); generic sans-serif when absent. */
   fontName?: string;
   fontFile?: string;
+}
+export interface CanvasTextSpan {
+  text: string;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
 }
 export interface CanvasTextSpec {
   text: string;
@@ -55,6 +64,13 @@ export interface CanvasTextSpec {
   fontFile?: string;
   fontSize: number;
   bold?: boolean;
+  italic?: boolean;
+  tracking?: number;
+  upper?: boolean;
+  strokeColor?: string;
+  strokeWidth?: number;
+  accentColor?: string;
+  spans?: CanvasTextSpan[];
   align: 'left' | 'center' | 'right';
   valign: 'top' | 'middle' | 'bottom';
   lineHeight: number;
@@ -91,6 +107,7 @@ export interface VectorLayer {
   textSpec?: CanvasTextSpec;
   imagePath?: string;
   imageFit?: 'contain' | 'cover';
+  imageCrop?: { x: number; y: number; w: number; h: number };
   chartSpec?: CanvasChartSpec;
   /** Phase 4A motion. */
   textAnim?: TextAnimSpec;
@@ -100,15 +117,19 @@ export interface VectorLayer {
   motion?: { poly: Polyline; view: [number, number]; keys: { t: number; p: number; e?: Ease }[]; orient: boolean };
   reveal?: { from: 'left' | 'right' | 'top' | 'bottom' | 'center'; at: number; d: number; e?: Ease };
   depth?: number;
+  blend?: string;
 }
 
 export interface UnitPoseSpec { o?: number; x?: number; y?: number; s?: number; r?: number }
 export interface TextAnimSpec {
-  by: 'char' | 'word' | 'line';
+  by: 'char' | 'word' | 'line' | 'spoken';
   at: number;
   stagger: number;
   d: number;
   e?: Ease;
+  anticipate?: number;
+  overshoot?: number;
+  wordTimes?: number[];
   from: UnitPoseSpec;
   out?: { at: number; stagger: number; d: number; e?: Ease; to: UnitPoseSpec };
 }
@@ -237,14 +258,45 @@ export function progressAt(keys: { t: number; p: number; e?: Ease }[], t: number
   return keys[keys.length - 1]!.p;
 }
 
-/** Pose of text unit `i` at layer time t: enter from `from`, optional exit to `out.to` (em units scaled by fontSize). */
+/** Strip lightweight *accent* delimiters into plain display text and character-level accent mask. */
+export function parseAccentMarkup(text: string): { plain: string; accentRanges: [number, number][] } {
+  if (!text.includes('*')) return { plain: text, accentRanges: [] };
+  const ranges: [number, number][] = [];
+  let plain = '', i = 0;
+  while (i < text.length) {
+    if (text[i] === '*') {
+      const end = text.indexOf('*', i + 1);
+      if (end > i + 1) {
+        const start = plain.length;
+        const inner = text.slice(i + 1, end);
+        plain += inner;
+        ranges.push([start, start + inner.length]);
+        i = end + 1;
+        continue;
+      }
+    }
+    plain += text[i]!;
+    i++;
+  }
+  return { plain, accentRanges: ranges };
+}
+
+/** Pose of text unit `i` at layer time t: enter from `from`, optional anticipate/overshoot and exit to `out.to`. */
 export function unitPose(a: TextAnimSpec, i: number, t: number, fontSize: number): { o: number; x: number; y: number; s: number; r: number } {
-  const p = ease(a.e ?? 'expo', clamp01((t - a.at - i * a.stagger) / a.d));
+  const startAt = a.by === 'spoken' && a.wordTimes?.[i] !== undefined ? a.wordTimes[i]! : a.at + i * a.stagger;
+  const rawU = clamp01((t - startAt) / a.d);
+  let p = ease(a.e ?? 'expo', rawU);
+  if (a.anticipate && rawU > 0 && rawU < 0.22) {
+    const anti = Math.sin((rawU / 0.22) * Math.PI) * a.anticipate;
+    p = -anti;
+  } else if (a.overshoot && rawU > 0.45 && rawU < 1) {
+    p += Math.sin(((rawU - 0.45) / 0.55) * Math.PI) * a.overshoot * (1 - rawU);
+  }
   const f = a.from;
-  let o = (f.o ?? 1) + (1 - (f.o ?? 1)) * p;
+  let o = clamp01((f.o ?? 1) + (1 - (f.o ?? 1)) * Math.max(0, p));
   let x = (f.x ?? 0) * fontSize * (1 - p);
   let y = (f.y ?? 0) * fontSize * (1 - p);
-  let sc = (f.s ?? 1) + (1 - (f.s ?? 1)) * p;
+  let sc = Math.max(0.05, (f.s ?? 1) + (1 - (f.s ?? 1)) * p);
   let r = (f.r ?? 0) * (1 - p);
   if (a.out && t >= a.out.at) {
     const q = ease(a.out.e ?? 'in', clamp01((t - a.out.at - i * a.out.stagger) / a.out.d));
@@ -271,8 +323,9 @@ export function morphAt(morph: NonNullable<VectorLayer['morph']>, t: number): Mo
 let segmenters: Record<string, Intl.Segmenter> | undefined;
 function textUnits(line: string, by: TextAnimSpec['by']): { text: string; index: number }[] {
   if (by === 'line') return [{ text: line, index: 0 }];
+  const g = by === 'char' ? 'char' : 'word';
   segmenters ??= { char: new Intl.Segmenter(undefined, { granularity: 'grapheme' }), word: new Intl.Segmenter(undefined, { granularity: 'word' }) };
-  return [...segmenters[by]!.segment(line)].map((x) => ({ text: x.segment, index: x.index }));
+  return [...segmenters[g]!.segment(line)].map((x) => ({ text: x.segment, index: x.index }));
 }
 
 const sample = (keys: Key[], t: number) => ({
@@ -339,19 +392,23 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
     c.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
     c.stroke();
 
-    c.fillStyle = '#FFFFFF';
+    const textCol = spec.textColor ?? '#FFFFFF';
+    const mutedCol = spec.mutedColor ?? '#CBD5E1';
+    c.fillStyle = textCol;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     const valSize = Math.max(16, Math.round(radius * 0.44));
     c.font = `700 ${valSize}px ${family}`;
     c.fillText(`${fmtNum(Math.round(d.value * p))}${spec.unit}`, 0, -valSize * 0.14);
     c.font = `500 ${Math.max(12, Math.round(valSize * 0.42))}px ${family}`;
-    c.fillStyle = '#CBD5E1';
+    c.fillStyle = mutedCol;
     c.fillText(d.label, 0, valSize * 0.55);
     return;
   }
 
   if (spec.chartType === 'hbar') {
+    const textCol = spec.textColor ?? '#FFFFFF';
+    const mutedCol = spec.mutedColor ?? '#E2E8F0';
     const rowH = ih / items.length;
     const barH = Math.max(8, Math.min(28, rowH * 0.48));
     // Labels scale with the chart box (the old 24 px cap was illegible at 1080×1920).
@@ -361,12 +418,12 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
       const d = items[i]!;
       const y = -ih / 2 + i * rowH + rowH * 0.52;
       const frac = Math.min(1, (d.value / maxVal) * p);
-      c.fillStyle = '#E2E8F0';
+      c.fillStyle = mutedCol;
       c.textAlign = 'left';
       c.textBaseline = 'bottom';
       c.fillText(d.label, -bw / 2 + padX, y - barH * 0.2);
 
-      c.fillStyle = '#FFFFFF';
+      c.fillStyle = textCol;
       c.textAlign = 'right';
       c.fillText(`${fmtNum(Math.round(d.value * p))}${spec.unit}`, bw / 2 - padX, y - barH * 0.2);
 
@@ -419,6 +476,8 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
   }
 
   // Default: vertical 'bar' chart
+  const textCol = spec.textColor ?? '#FFFFFF';
+  const mutedCol = spec.mutedColor ?? '#E2E8F0';
   const slot = iw / items.length;
   const barW = Math.max(10, slot * 0.58);
   const labelSize = Math.max(11, Math.min(Math.round(bh * 0.06), Math.round(slot * 0.22)));
@@ -433,11 +492,11 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
     c.roundRect(cx - barW / 2, bottom - barH, barW, barH, Math.min(10, barW / 3));
     c.fill();
 
-    c.fillStyle = '#E2E8F0';
+    c.fillStyle = mutedCol;
     c.textAlign = 'center';
     c.textBaseline = 'top';
     c.fillText(d.label, cx, bottom + 8);
-    c.fillStyle = '#FFFFFF';
+    c.fillStyle = textCol;
     c.textBaseline = 'bottom';
     c.fillText(`${fmtNum(Math.round(d.value * p))}${spec.unit}`, cx, bottom - barH - 6);
   }
@@ -523,6 +582,9 @@ export function drawVectorFrame(
       c.shadowOffsetX = layer.shadow.x * scale;
       c.shadowOffsetY = layer.shadow.y * scale;
     }
+    if (layer.blend && layer.blend !== 'source-over') {
+      c.globalCompositeOperation = layer.blend as typeof c.globalCompositeOperation;
+    }
 
     const kind = layer.kind ?? 'path';
     if (kind === 'path') {
@@ -583,20 +645,55 @@ export function drawVectorFrame(
         c.fill();
         c.shadowBlur = 0;
       }
-      c.font = `${ts.bold ? '700 ' : ''}${ts.fontSize}px "${ts.fontName}"`;
+      const rawSource = ts.spans?.length ? ts.spans.map((sp) => sp.text).join('') : ts.text;
+      const parsed = ts.spans?.length ? { plain: rawSource, accentRanges: [] as [number, number][] } : parseAccentMarkup(rawSource);
+      const display = ts.upper ? parsed.plain.toLocaleUpperCase() : parsed.plain;
+      const accentMask = new Array<string | undefined>(display.length).fill(undefined);
+      if (ts.spans?.length) {
+        let off = 0;
+        for (const sp of ts.spans) {
+          const len = sp.text.length;
+          if (sp.color) for (let k = 0; k < len; k++) accentMask[off + k] = sp.color;
+          off += len;
+        }
+      } else if (parsed.accentRanges.length) {
+        const ac = ts.accentColor ?? layer.color;
+        for (const [a0, a1] of parsed.accentRanges) for (let k = a0; k < a1; k++) accentMask[k] = ac;
+      }
+      c.font = `${ts.italic ? 'italic ' : ''}${ts.bold ? '700 ' : ''}${ts.fontSize}px "${ts.fontName}"`;
+      if (ts.tracking && 'letterSpacing' in c) (c as unknown as { letterSpacing: string }).letterSpacing = `${ts.tracking}em`;
       const availW = Math.max(8, bw - (ts.bg ? ts.pad * 2 : 0));
-      const lines = ts.wrap ? wrapMeasuredText(c, ts.text, availW, ts.maxLines, ts.ellipsis) : ts.text.split('\n');
+      const lines = ts.wrap ? wrapMeasuredText(c, display, availW, ts.maxLines, ts.ellipsis) : display.split('\n');
       const lineStep = ts.fontSize * ts.lineHeight;
       const totalH = lines.length * lineStep;
       c.textAlign = ts.align;
       c.textBaseline = 'middle';
-      c.fillStyle = layer.gradient ? makeGradient(c, layer.gradient, bw, bh) : layer.color;
+      const baseFill = layer.gradient ? makeGradient(c, layer.gradient, bw, bh) : layer.color;
+      c.fillStyle = baseFill;
       const tx = ts.align === 'left' ? -bw / 2 + (ts.bg ? ts.pad : 0) : ts.align === 'right' ? bw / 2 - (ts.bg ? ts.pad : 0) : 0;
       const startY = ts.valign === 'top'
         ? -bh / 2 + (ts.bg ? ts.pad : 0) + lineStep / 2
         : ts.valign === 'bottom'
           ? bh / 2 - (ts.bg ? ts.pad : 0) - totalH + lineStep / 2
           : -totalH / 2 + lineStep / 2;
+      const lineOffsets: number[] = [];
+      let cursor = 0;
+      for (const ln of lines) {
+        const idx = ln ? display.indexOf(ln, cursor) : cursor;
+        const atIdx = idx >= 0 ? idx : cursor;
+        lineOffsets.push(atIdx);
+        cursor = atIdx + ln.length;
+      }
+      const paintText = (txt: string, px: number, py: number, fillCol?: string) => {
+        if (ts.strokeWidth && ts.strokeWidth > 0 && ts.strokeColor) {
+          c.lineWidth = ts.strokeWidth;
+          c.lineJoin = 'round';
+          c.strokeStyle = ts.strokeColor;
+          c.strokeText(txt, px, py);
+        }
+        c.fillStyle = fillCol ?? baseFill;
+        c.fillText(txt, px, py);
+      };
       if (layer.textAnim) {
         // Each unit is placed at its offset inside the measured line, so kerning and alignment
         // match the static text exactly; only the per-unit pose animates.
@@ -610,28 +707,50 @@ export function drawVectorFrame(
           const lw = c.measureText(line).width;
           const x0 = ts.align === 'left' ? tx : ts.align === 'right' ? tx - lw : tx - lw / 2;
           const y = startY + li * lineStep;
+          const lineBase = lineOffsets[li] ?? 0;
           for (const u of textUnits(line, A.by)) {
             if (!u.text.trim()) continue;
             const pose = unitPose(A, ui++, t, ts.fontSize);
             state.push(pose.o, pose.x, pose.y, pose.s, pose.r);
             if (pose.o <= 0.001) continue;
-            // After whitespace the unit starts at width(prefix). Inside a word the kerning pair with the
-            // previous character matters, so use width(prefix + unit) - width(unit).
             const uw = c.measureText(u.text).width;
             const prev = line[u.index - 1];
             const ux = x0 + (u.index === 0 || prev === undefined || /\s/.test(prev)
               ? c.measureText(line.slice(0, u.index)).width
               : c.measureText(line.slice(0, u.index + u.text.length)).width - uw);
+            const unitCol = accentMask[lineBase + u.index];
             c.save();
             c.globalAlpha *= Math.min(1, pose.o);
             c.translate(ux + uw / 2 + pose.x, y + pose.y);
             if (pose.r) c.rotate((pose.r * Math.PI) / 180);
             if (pose.s !== 1) c.scale(pose.s, pose.s);
-            c.fillText(u.text, -uw / 2, 0);
+            paintText(u.text, -uw / 2, 0, unitCol);
             c.restore();
           }
         });
-      } else lines.forEach((line, li) => c.fillText(line, tx, startY + li * lineStep));
+      } else if (accentMask.some(Boolean)) {
+        c.textAlign = 'left';
+        lines.forEach((line, li) => {
+          const lw = c.measureText(line).width;
+          const x0 = ts.align === 'left' ? tx : ts.align === 'right' ? tx - lw : tx - lw / 2;
+          const y = startY + li * lineStep;
+          const lineBase = lineOffsets[li] ?? 0;
+          let segStart = 0;
+          while (segStart < line.length) {
+            const col = accentMask[lineBase + segStart];
+            let segEnd = segStart + 1;
+            while (segEnd < line.length && accentMask[lineBase + segEnd] === col) segEnd++;
+            const chunk = line.slice(segStart, segEnd);
+            const sx = x0 + c.measureText(line.slice(0, segStart)).width;
+            paintText(chunk, sx, y, col);
+            segStart = segEnd;
+          }
+        });
+      } else if (ts.strokeWidth && ts.strokeWidth > 0 && ts.strokeColor) {
+        lines.forEach((line, li) => paintText(line, tx, startY + li * lineStep));
+      } else {
+        lines.forEach((line, li) => c.fillText(line, tx, startY + li * lineStep));
+      }
     } else if (kind === 'image' && layer.imagePath) {
       const img = images.get(layer.imagePath);
       if (img) {
@@ -640,10 +759,21 @@ export function drawVectorFrame(
           c.clip();
         }
         const fit = layer.imageFit ?? 'contain';
-        const k = fit === 'cover' ? Math.max(bw / img.width, bh / img.height) : Math.min(bw / img.width, bh / img.height);
-        const dw = img.width * k;
-        const dh = img.height * k;
-        c.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        if (layer.imageCrop) {
+          const ic = layer.imageCrop;
+          const sw = Math.max(1, Math.min(img.width, ic.w * img.width));
+          const sh = Math.max(1, Math.min(img.height, ic.h * img.height));
+          const sx = Math.max(0, Math.min(img.width - sw, (ic.x - ic.w / 2) * img.width));
+          const sy = Math.max(0, Math.min(img.height - sh, (ic.y - ic.h / 2) * img.height));
+          const k = fit === 'cover' ? Math.max(bw / sw, bh / sh) : Math.min(bw / sw, bh / sh);
+          const dw = sw * k, dh = sh * k;
+          c.drawImage(img, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+        } else {
+          const k = fit === 'cover' ? Math.max(bw / img.width, bh / img.height) : Math.min(bw / img.width, bh / img.height);
+          const dw = img.width * k;
+          const dh = img.height * k;
+          c.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        }
       }
     } else if (kind === 'chart' && layer.chartSpec) {
       paintChart(c, layer.chartSpec, bw, bh, to);

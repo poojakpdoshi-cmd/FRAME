@@ -32,6 +32,9 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '');
 const HOOK_WORDS = /\b(why|how|secret|mistake|mistakes|never|always|stop|best|worst|nobody|everyone|truth|wrong|actually|instead|don't|biggest|only|first|imagine|what if)\b/i;
 const CTA = /\b(follow|subscribe|comment|link in|share|save this|try it|let me know|check out|dm me)\b/i;
+// Short-form openers: name the viewer's situation ("If your …", "When you …") and promise a payoff ("you must see this").
+const CONDITIONAL = /^\s*(if|when|whenever) (you|your)\b/i;
+const URGENCY = /\b(you (must|need to|have to|should|gotta) (\w+ )?(see|watch|know|try|hear)|must[- ]see|watch (this|till the end|until the end)|don't scroll|stop scrolling)\b/i;
 const EXAMPLE = /\b(for example|for instance|like when|imagine|say you|let's say)\b/i;
 const PAYOFF = /\b(so the|that's why|that is why|which means|the result|in short|bottom line|the point is|so if you|that is how)\b/i;
 const DANGLING = /^(this|that|it|these|those|so|and|but|because|which|then|also|he|she|they)\b/i;
@@ -49,6 +52,8 @@ export function understand(words: W[], moments: { t: number; confidence: number 
     if (/\d/.test(x.text)) { hook += 0.25; ev.push('figure'); }
     if (/\byou(r)?\b/i.test(x.text)) { hook += 0.15; ev.push('addresses the viewer'); }
     if (HOOK_WORDS.test(x.text)) { hook += 0.25; ev.push('tension word'); }
+    if (CONDITIONAL.test(x.text)) { hook += 0.2; ev.push("names the viewer's situation"); }
+    if (URGENCY.test(x.text)) { hook += 0.2; ev.push('promises a payoff'); }
     if (n >= 4 && n <= 16) hook += 0.15; else if (n > 25) hook -= 0.2;
     if (moments.some((m) => m.confidence >= 0.6 && m.t >= x.s && m.t <= x.e)) { hook += 0.15; ev.push('audio/motion peak'); }
     const dangling = k > 0 && DANGLING.test(x.text.trim());

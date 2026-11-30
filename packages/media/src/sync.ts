@@ -15,8 +15,8 @@ export interface SyncResult {
   abstain?: string;
 }
 
-export async function pcm(ffmpeg: string, file: string, maxSeconds = 1800): Promise<Float32Array> {
-  const b = await runBinary(ffmpeg, ['-v', 'error', '-t', String(maxSeconds), '-i', file, '-vn', '-ac', '1', '-ar', String(SYNC_RATE), '-f', 'f32le', '-'], { maxBytes: SYNC_RATE * 4 * maxSeconds + 64 });
+export async function pcm(ffmpeg: string, file: string, maxSeconds = 1800, start = 0): Promise<Float32Array> {
+  const b = await runBinary(ffmpeg, ['-v', 'error', '-ss', String(start), '-t', String(maxSeconds), '-i', file, '-vn', '-ac', '1', '-ar', String(SYNC_RATE), '-f', 'f32le', '-'], { maxBytes: SYNC_RATE * 4 * maxSeconds + 64 });
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length - (b.length % 4))));
 }
 
@@ -93,4 +93,45 @@ export function fineOffset(a: Float32Array, b: Float32Array, maxLag = 0.1): { of
   const guard = Math.round(0.003 * SYNC_RATE);
   const second = cs.reduce((m, c, i) => (Math.abs(i - best) > guard ? Math.max(m, c) : m), -Infinity);
   return { offset: Math.round(((best - L) / SYNC_RATE) * 10000) / 10000, corr: Math.round(cs[best]! * 1000) / 1000, unique: cs[best]! - second >= 0.1 };
+}
+
+export interface BeatGrid {
+  bpm: number;
+  offset: number;
+  beats: number[];
+  downbeats: number[];
+  confidence: number;
+}
+
+/**
+ * Deterministic tempo and beat-grid tracker (10 ms onset flux -> autocorrelation over 60–180 BPM -> comb phase).
+ */
+export async function beatGrid(ffmpeg: string, file: string, maxSeconds = 600): Promise<BeatGrid> {
+  const samples = await pcm(ffmpeg, file, maxSeconds, 0);
+  const env = onsetEnvelope(samples);
+  const dur = samples.length / SYNC_RATE;
+  if (env.length < 300) return { bpm: 120, offset: 0, beats: [], downbeats: [], confidence: 0 };
+  const minLag = 33, maxLag = 100; // 100 Hz onset frames: lag 33 (~182 BPM) .. 100 (60 BPM)
+  let bestLag = 50, bestScore = -Infinity, secondScore = -Infinity;
+  for (let L = minLag; L <= maxLag; L++) {
+    let s = 0, n = 0;
+    for (let i = 0; i + L < env.length; i++) { s += Math.max(0, env[i]!) * Math.max(0, env[i + L]!); n++; }
+    const sc = n ? s / n : 0;
+    if (sc > bestScore) { secondScore = bestScore; bestScore = sc; bestLag = L; }
+    else if (sc > secondScore) secondScore = sc;
+  }
+  const period = bestLag / 100;
+  const bpm = Math.round((60 / period) * 10) / 10;
+  let bestPhase = 0, phaseScore = -Infinity;
+  for (let ph = 0; ph < bestLag; ph++) {
+    let s = 0, c = 0;
+    for (let k = ph; k < env.length; k += bestLag) { s += env[k]!; c++; }
+    if (c && s / c > phaseScore) { phaseScore = s / c; bestPhase = ph; }
+  }
+  const offset = Math.round((bestPhase / 100) * 1000) / 1000;
+  const beats: number[] = [];
+  for (let t = offset; t < dur; t += period) beats.push(Math.round(t * 1000) / 1000);
+  const downbeats = beats.filter((_, i) => i % 4 === 0);
+  const confidence = bestScore > 0 ? Math.round(Math.min(1, Math.max(0, (bestScore - Math.max(0, secondScore)) / bestScore + 0.35)) * 100) / 100 : 0;
+  return { bpm, offset, beats, downbeats, confidence };
 }

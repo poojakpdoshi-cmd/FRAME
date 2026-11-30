@@ -12,6 +12,8 @@ FRAME exposes its editing engine through **MCP** (`bin/tmep-mcp.js` / `frame-mcp
 6. **Inspect**: `video_inspect` (`what: project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|footage|brief`). Read-only; does not create missing projects.
 7. **Render & Poll**: `video_render` (use `quality: "preview"` while iterating, `quality: "final"` for export; `frames: true` for contact sheet). Poll `video_status` or cancel via `notifications/cancelled` / `video_status({ job, cancel: true })`.
 
+Persistent production (`video_plan {mode:"produce"}`) supports source-aware creative planning for `assets:[...]`. Retrieve `section:"critique"` for the evidence inventory and its coverage limits. Protect approved timeline spans with `constraints.approvedRegions:[[start,end]]`. To inspect a segment file, pass its renderer-returned actual span as `video_inspect {what:"qa",file,renderedRange:[start,end]}`; requested ranges may expand to complete render units. Technical/heuristic findings do not establish professional creative quality.
+
 ## 2. Implemented vs Future Capabilities
 
 - **Editing**: import & content hashing, Whisper adapters & JSON/SRT/VTT import, revisions with `expectedRev`, clip-instance anchors, TMEP ops incl. `jcut`/`lcut` (notes report the handle actually available), `ramp` (one shared video/audio time map), `freeze`, `reverse`, `punch`, `matchcut`, `reframe`, `stabilize` (FFmpeg `deshake`), `splitscreen`, `pip`, `parallax`.

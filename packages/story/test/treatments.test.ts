@@ -80,3 +80,13 @@ test('compilePlan resolves tl: and library: references at any depth', () => {
   const s = r.ops[0]!.spec as { at: number; layers: { asset: string }[] };
   assert.equal(s.at, 2); assert.equal(s.layers[0]!.asset, 'asset_cap1');
 });
+
+test('a comparison starts on its first spoken number after a supporting visual', () => {
+  const words = [...w('Here you can see the Figma canvas with the prompt panel.', 0.4), ...w('Our render time dropped from 40 minutes to 12 minutes.', 6)];
+  const a = analysis(), u = understand(words, a, capture, { product: 'Figma' });
+  const treatments = chooseTreatments(u.opportunities, a, designSystem(a, u.opportunities), ctx(words));
+  const chart = treatments.find((t) => t.kind === 'comparison-chart');
+  assert.ok(chart, JSON.stringify(treatments));
+  const firstNumber = words.find((w) => w.w === '40')!.s;
+  assert.equal((chart.ops[0]!.spec as { at: string }).at, `tl:${firstNumber}`);
+});

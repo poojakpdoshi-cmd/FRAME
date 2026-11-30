@@ -1,24 +1,31 @@
 ---
 name: quality-control
-description: Verify rendered outputs against FRAME technical, visual, and audio standards before delivery.
+description: Execute FRAME's automated QA inspector and beat-aligned multimodal critique loop before final delivery.
 ---
 
-# Quality Control
+# Quality Control & Multimodal Critique
 
 ## When & Why
-Use after every `video_render` (preview or final) before reporting completion to the user.
+Run before declaring any preview or final render complete. Technical signal pass alone (`ok: 1`) does NOT guarantee editorial polish, shot variety, or domain spelling accuracy.
 
-## How (Supported Operations)
-- `video_render({ quality: "preview", frames: true })` to generate output + `-sheet.jpg` contact sheet.
-- `ffprobe` stream check (video codec, `yuv420p`, `bt709`, exact dimensions, FPS, duration, audio stream) and `measureLoudness` when audio is present.
-- `video_inspect({ what: "timeline" | "diff" })` to confirm edits landed as intended.
+## Two-Stage QA Protocol
+### Stage 1: Signal & Editorial Inspector (`video_inspect {what:"qa"}`)
+Pass `{what:"qa", file:"<mp4>", genre, goal, direction, glossary}` (or run inside `video_plan {mode:"produce"}` `inspect`/`correct` stages). Checks cover:
+- **Audio/Sync/Signal**: integrated LUFS, true peak (`<= -1.0 dBTP`), A/V sync cross-correlation, black frames, freezes, `colour-mismatch` across cuts, `overexposed-source`.
+- **Framing & Space**: `repetitive-framing` (grey Pearson correlation > `0.88` across cuts or `>= 70%` single shot scale), `unused-frame-space` (>35% empty headroom or long low-activity `quietRegions`), `presenter-check-skipped`.
+- **Design & Typography**: `empty-hook-frame`, `type-too-small`, `flat-hierarchy` (head/body ratio < `1.6`), `template-repetition`, `design-system`, plus unified `tl.gfx` + `tl.scenes` collision & contrast checks.
+- **Editorial & Accuracy**: `under-designed` (< floor of designed moments/min in product/informative genres), `product-not-demonstrated`, `cta-misplaced` (mid-video CTA), `weak-hook`, `no-music-bed`, `unverified-captions` (small whisper models), `likely-misrecognition` (fuzzy glossary mismatch emitting `op: "fix"`).
 
-## Limitations & Future Capabilities
-- Automated frame-level ink/contrast/safe-zone/collision QC gates across all routes are planned for Phase 2–3 (`scene.ts` SAT checks currently cover `VisualScene` only).
+### Stage 2: Multimodal Frame Review & Critique (`what:"review"` -> `action:"critique"`)
+1. Run `video_inspect {what:"review", width:640}` — renders `>= 540px` beat-aligned PNGs (hook, scene midpoints, cuts `+-0.3s`, end) + contact sheet + rubric.
+2. Visually inspect the PNG frames against the 6-point rubric:
+   `composition & framing variety | headroom / unused negative space | caption accuracy & placement | typography legibility & hierarchy | product interface clarity | colour consistency across cuts`.
+3. Submit visual findings with concrete `fixOps` via `video_plan {mode:"produce", action:"critique", id, findings:[{code, class:"advisory"|"objective", at:[t0,t1], msg, fixOps:[...]}]}`.
+4. Run `video_plan {mode:"produce", action:"resume", id, until:"final"}` — `correct()` applies, previews, verifies, or rolls back each `fixOp` automatically.
 
 ## Common Mistakes & Prohibitions
-- **No unverified quality claims**: Never declare an export "clean" or "synced" without probing the actual encoded MP4 and inspecting rendered frames.
-- **No silent-as-voiced claims**: Explicitly label no-audio renders as visual-only.
+- **No unverified claims**: never declare an export publication-ready without checking decoded PNG frames and `quality.finalVerified`.
+- **Never trust `whisper tiny|base|small` blindly**: verify domain nouns via `glossary` + `fix` ops.
 
 ## Required Validation
-Complete the 3-step Verification Checklist in `QUALITY_STANDARDS.md` on the final encoded MP4.
+Zero remaining objective defects, resolved visual critique findings, verified `-14`/`-16 LUFS` audio with `<= -1.0 dBTP` peak, and generated `renders/<id>.provenance.json`.
