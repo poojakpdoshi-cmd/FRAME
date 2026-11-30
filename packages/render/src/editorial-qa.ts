@@ -13,7 +13,7 @@ import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/i
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
-import { captionLayout, makeWidthMeasurer, paginate } from '../../motion/src/captions.ts';
+import { captionLayout, makeWidthMeasurer, paginate, sceneCaptionAvoidZones } from '../../motion/src/captions.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
 import { cropCentre } from './footage-qa.ts';
 import { designFindings } from './design-qa.ts';
@@ -79,7 +79,8 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   // ---- captions: flashes (objective), reading speed and confidence (advisory), unverified text (objective)
   if (tl.captions.style !== 'none' && words.length) {
     const reservePresenter = tl.meta?.presenter as { x: number; y: number; w: number; h: number } | undefined;
-    const lay = captionLayout(tl.captions, tl.settings.w, tl.settings.h, reservePresenter ? { reservePresenter } : {});
+    const avoidZones = sceneCaptionAvoidZones(tl);
+    const lay = captionLayout(tl.captions, tl.settings.w, tl.settings.h, { ...(reservePresenter && { reservePresenter }), ...(avoidZones.length && { avoidZones }) });
     const capFont = resolveFont(tl.captions.font ?? 'heavy').name;
     const pages = paginate(words, tl.captions, lay.maxChars, makeWidthMeasurer(capFont, lay.size), lay.maxWidthPx);
     const flash = pages.filter((pg) => pg.words.length >= 2 && pg.e - pg.s < 0.3);

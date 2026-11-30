@@ -7,7 +7,8 @@ import { defaultCaptions, emptyTimeline, newClip, timelineWords, applyOps, RATIO
 import { AssDoc } from '../../motion/src/ass.ts';
 import { applyCaptionFixes, compileCaptions, paginate } from '../../motion/src/captions.ts';
 import { soundCues } from '../src/temporal.ts';
-import { gridPresenter, presenterBox, designSystem } from '../src/treatments.ts';
+import { gridPresenter, presenterBox, designSystem, shotFraming } from '../src/treatments.ts';
+import { buildPlan } from '../src/plan.ts';
 import { understand, mergeUnderstanding } from '../src/understanding.ts';
 import { unitsOf, chaptersOf, narrativeOrder, type SourceInfo } from '../src/longform.ts';
 import { compilePreset } from '../src/presets.ts';
@@ -214,4 +215,86 @@ test('frame.direction/2 validates and compiles extended beat kinds, script roles
   } as never, { ratio: '9:16' });
   const imgLayer = focus.spec.layers.find((l) => l.kind === 'image') as { crop?: { x: number; w: number } } | undefined;
   assert.ok(imgLayer?.crop && imgLayer.crop.w < 1, 'media_focus sets crop window on image layer');
+});
+
+test('Phase 16 recovery: $tokens + autoCorrectScenes, section rotation, b:N beatGrid snap, marker lookup, shotFraming cap, dialogue chain', async () => {
+  // 1. shotFraming caps upscale <= 1.25 on sub-720px sources, allows 1.34 on 1080p+
+  const low = shotFraming({ x: 0.5, y: 0.45, w: 0.3, h: 0.4 }, 'close', 640);
+  const hd = shotFraming({ x: 0.5, y: 0.45, w: 0.3, h: 0.4 }, 'close', 1920);
+  assert.equal(low.base, 1.25);
+  assert.equal(low.clamped, true);
+  assert.equal(hd.base, 1.34);
+  assert.ok(!hd.clamped);
+
+  // 2. buildPlan emits dialogue speech chain
+  const plan = buildPlan({
+    asset: 'v1', dur: 12, analysis: baseAnalysis(), words: wordsFrom('Testing audio chain setup.'),
+    library: [], ratio: '9:16', task: 'informative', baseRev: 0,
+  });
+  const audioOp = plan.items.find((i) => i.kind === 'audio')?.ops[0];
+  assert.deepEqual({ hp: audioOp?.hp, eq: audioOp?.eq, deess: audioOp?.deess, comp: audioOp?.comp }, { hp: 80, eq: 'dialogue', deess: 0.2, comp: 'medium' });
+
+  // 3. compileDirection: compose, section style rotation, b:N / snap beatGrid, UI DOM marker lookup, raw scene $token substitution
+  const tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 20));
+  const wv = [
+    ...wordsFrom('Opening hook statement here.', 0.4, 0.45),
+    ...wordsFrom('Now look at the export panel.', 4.5, 0.45),
+    ...wordsFrom('Third section shows speed.', 9.0, 0.45),
+  ];
+  const dir = validateDirection({
+    schema: 'frame.direction/2',
+    structure: [{ sentence: 'v1:1', hold: 0.3 }, 'v1:2', 'v1:3'],
+    sections: [
+      { id: 'intro', startSentence: 'v1:1', profile: 'tech', accent: '#FF3B30' },
+      { id: 'demo', startSentence: 'v1:2', profile: 'editorial', accent: '#2563EB' },
+    ],
+    beats: [
+      {
+        at: 0.2, kind: 'compose', section: 'intro', snap: true, d: 2.5,
+        layout: 'stack',
+        blocks: [{ kind: 'headline', text: 'Hero Hook' }, { kind: 'stat', value: 95, unit: '%' }],
+      },
+      {
+        at: 'b:2', kind: 'ui', section: 'demo', asset: 'library:LUI', spotlight: true, d: 3.5,
+        clicks: [{ marker: 'Export CSV', t: 1 }],
+      },
+      {
+        at: { sentence: 'v1:3' }, kind: 'scene', section: 'demo', d: 2.5,
+        spec: {
+          styles: [{ id: 'h', font: '$head', size: 72, color: '$text' }],
+          layers: [
+            { id: 'bg', kind: 'rrect', x: 0.5, y: 0.3, w: 0.6, h: 0.14, fill: '$panel', strokeColor: '$accent', strokeWidth: 3, overlap: true },
+            { id: 'tx', kind: 'text', text: 'Custom Canvas', style: 'h', x: 0.5, y: 0.3, w: 0.55, h: 0.1 },
+          ],
+        },
+      },
+    ],
+  });
+  const libEntry = {
+    id: 'LUI', file: '/tmp/ui.png', sha256: 'abc', kind: 'image' as const, added: new Date().toISOString(), bytes: 1024,
+    w: 1280, h: 800, title: 'App UI', tags: ['ui'], provenance: 'screen-capture' as const, licence: { id: 'owned', status: 'declared' as const, verified: false },
+    genuine: true,
+    markers: [{ label: 'Export CSV', t: 0, box: { x: 0.72, y: 0.24, w: 0.14, h: 0.06 } }],
+  };
+  const compiled = await compileDirection(dir, {
+    tl,
+    words: timelineWords(tl, { v1: wv }),
+    wordsBy: { v1: wv },
+    ratio: '9:16',
+    captionPos: 'lower',
+    musicBeats: { beats: [0.24, 5.0, 10.0], downbeats: [0.24, 8.0] },
+    analyses: new Map(),
+    library: [libEntry],
+    assets: new Map([['v1', { kind: 'video', w: 1920, h: 1080, dur: 20 }]]),
+    importLibrary: async (id) => `imp_${id}`,
+  });
+  assert.ok(compiled.results.every((r) => r.ok), JSON.stringify(compiled.results));
+  assert.equal(compiled.results[0]!.at![0], 0.24, 'snap aligned t=0.2 within +-80ms to beat 0.24');
+  assert.equal(compiled.results[1]!.at![0], 5, 'b:2 resolved to second music beat at 5.0s');
+  const rawSceneOp = compiled.ops.find((o) => JSON.stringify(o).includes('Custom Canvas')) as { spec: { layers: { strokeColor?: string; fill?: string }[] } };
+  assert.equal(rawSceneOp.spec.layers[0]!.strokeColor, '#2563EB', '$accent resolved from demo section accent');
+  assert.ok(!JSON.stringify(rawSceneOp).includes('$panel'), 'all $tokens replaced');
+  const uiSceneOp = compiled.ops.find((o) => JSON.stringify(o).includes('imp_LUI')) as { spec: { layers: { id: string }[] } };
+  assert.ok(uiSceneOp.spec.layers.some((l) => l.id === 'spfocus'), 'ui marker lookup compiled spotlight');
 });

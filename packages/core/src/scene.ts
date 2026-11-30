@@ -49,7 +49,7 @@ const textAnim = obj({
   e: easing,
   anticipate: num({ min: 0, max: 0.5 }).optional(),
   overshoot: num({ min: 0, max: 0.5 }).optional(),
-  from: unitPose,
+  from: unitPose.optional(),
   out: obj({ at: localTiming, stagger: num({ min: 0, max: 2 }).default(0.03), d: num({ min: 0.01, max: 10 }).default(0.35), e: easing, to: unitPose }).optional(),
 });
 const motionPath = obj({

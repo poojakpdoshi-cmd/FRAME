@@ -20,7 +20,7 @@ import { captionLayout } from '../../motion/src/captions.ts';
 export const PRESET_KINDS = [
   'lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title',
   'media_card', 'media_split', 'media_pip', 'media_focus', 'kinetic_list',
-  'keyword_pop', 'chapter_card', 'pull_quote', 'stat_counter', 'compare', 'end_card',
+  'keyword_pop', 'chapter_card', 'pull_quote', 'stat_counter', 'compare', 'end_card', 'compose',
 ] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
 export type TextMotion = 'mask-rise' | 'typewriter' | 'pop-emph' | 'highlight-sweep';
@@ -129,6 +129,28 @@ export const presetSchema = obj({
   stat: obj({ value: num(), unit: str({ max: 16 }).default(''), label: str({ max: 80 }).default(''), prefix: str({ max: 12 }).default('') }).optional(),
   compare: obj({ leftTitle: str({ min: 1, max: 60 }), leftPoints: arr(str({ min: 1, max: 80 }), { min: 1, max: 4 }), rightTitle: str({ min: 1, max: 60 }), rightPoints: arr(str({ min: 1, max: 80 }), { min: 1, max: 4 }) }).optional(),
   sectionNumber: num({ int: true, min: 1, max: 99 }).optional(),
+  /** ui_demo / media_focus: dim surroundings outside highlighted control/region. */
+  spotlight: bool().default(false),
+  /** compose: declarative multi-block auto-layout preset (zero manual pixel coordinates). */
+  composeLayout: oneOf(['stack', 'split', 'columns', 'band-top', 'band-lower', 'overlay'] as const).default('stack'),
+  blocks: arr(obj({
+    kind: oneOf(['kicker', 'headline', 'body', 'badge', 'stat', 'media', 'icon', 'rule', 'list'] as const),
+    text: str({ min: 1, max: 240 }).optional(),
+    value: union([str(), num()]).optional(),
+    unit: str({ max: 16 }).optional(),
+    label: str({ max: 80 }).optional(),
+    asset: id.optional(),
+    mediaVideo: bool().optional(),
+    aspect: num({ min: 0.2, max: 5 }).optional(),
+    in1: num({ min: 0 }).optional(),
+    region: region.optional(),
+    icon: str({ min: 1, max: 40 }).optional(),
+    items: arr(str({ min: 1, max: 60 }), { min: 1, max: 5 }).optional(),
+    color: color.optional(),
+    align: oneOf(['left', 'center', 'right'] as const).optional(),
+    sizeTier: oneOf(['auto', 'hero', 'title', 'label'] as const).optional(),
+    textMotion: oneOf(['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'] as const).optional(),
+  }), { min: 1, max: 8 }).optional(),
   chart: obj({
     chartType: oneOf(['bar', 'hbar', 'line', 'ring'] as const),
     data: arr(obj({ label: str({ min: 1, max: 40 }), value: num({ min: 0, max: 1e9 }) }), { min: 1, max: 12 }),
@@ -195,8 +217,10 @@ export function fitText(text: string, weight: string, boxW: number, boxH: number
   const c = createCanvas(1, 1).getContext('2d');
   const top = Math.max(min, Math.floor(max));
   const bold = weight !== 'regular' && weight !== 'mono';
+  const words = plain.split(/\s+/).filter(Boolean);
   for (let s = top; s >= min; s -= 1) {
     c.font = `${bold ? '700 ' : ''}${s}px "${font.name}"`;
+    if (words.some((wd) => c.measureText(wd).width > boxW)) continue;
     const lines = wrapMeasuredText(c, plain, boxW);
     if (lines.length <= maxLines && lines.length * s * lineHeight <= boxH) return { size: s, lines: lines.length, shrunk: s < top, lineH: singleLineHeight(c, plain, s, lineHeight) };
   }
@@ -215,13 +239,14 @@ export function balancedWidth(text: string, weight: string, size: number, maxW: 
   const bold = weight !== 'regular' && weight !== 'mono';
   c.font = `${bold ? '700 ' : ''}${size}px "${font.name}"`;
   const n = wrapMeasuredText(c, plain, maxW).length;
-  if (n <= 1) return Math.min(maxW, c.measureText(plain).width + 4);
-  let lo = maxW / n, hi = maxW;
+  const maxWord = Math.max(0, ...plain.split(/\s+/).filter(Boolean).map((wd) => c.measureText(wd).width));
+  if (n <= 1) return Math.min(maxW, Math.max(c.measureText(plain).width, maxWord) + 8);
+  let lo = Math.min(maxW, Math.max(maxW / n, maxWord + 8)), hi = maxW;
   for (let i = 0; i < 18; i++) {
     const mid = (lo + hi) / 2;
     if (wrapMeasuredText(c, plain, mid).length <= n) hi = mid; else lo = mid;
   }
-  return Math.min(maxW, Math.ceil(hi) + 4);
+  return Math.min(maxW, Math.ceil(hi) + 8);
 }
 
 /** Compile a motion preset intent into a validated scene op. */
@@ -428,6 +453,24 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), asset, x: b.x, y: b.y, w, h, fit: 'contain', radius: P.radius, ...(P.shadow && { shadow: { color: '#00000077', blur: 30, x: 0, y: 14 } }), keys: fade(0.8) });
       const toFrame = (c: { x: number; y: number }) => ({ x: b.x - w / 2 + c.x * w, y: b.y - h / 2 + c.y * h });
       const pts = clicks.map(toFrame);
+      if (inp.spotlight && pts.length) {
+        const fx = pts[0]!.x, fy = pts[0]!.y;
+        const rw = Math.min(w * 0.45, Math.max(0.14, w * 0.28)), rh = Math.min(h * 0.45, Math.max(0.08, h * 0.24));
+        const rx0 = Math.max(b.x - w / 2, fx - rw / 2), rx1 = Math.min(b.x + w / 2, fx + rw / 2);
+        const ry0 = Math.max(b.y - h / 2, fy - rh / 2), ry1 = Math.min(b.y + h / 2, fy + rh / 2);
+        const bx0 = b.x - w / 2, bx1 = b.x + w / 2, by0 = b.y - h / 2, by1 = b.y + h / 2;
+        const dimFill = '#0206177A';
+        const dimBoxes: [string, number, number, number, number][] = [
+          ['sptop', b.x, (by0 + ry0) / 2, w, Math.max(0, ry0 - by0)],
+          ['spbot', b.x, (ry1 + by1) / 2, w, Math.max(0, by1 - ry1)],
+          ['spleft', (bx0 + rx0) / 2, (ry0 + ry1) / 2, Math.max(0, rx0 - bx0), Math.max(0, ry1 - ry0)],
+          ['spright', (rx1 + bx1) / 2, (ry0 + ry1) / 2, Math.max(0, bx1 - rx1), Math.max(0, ry1 - ry0)],
+        ];
+        for (const [id, x, y, mw, mh] of dimBoxes) {
+          if (mw > 0.002 && mh > 0.002) layers.push({ id, kind: 'rect', x, y, w: mw, h: mh, fill: dimFill, overlap: true, keys: fade(0.8) });
+        }
+        layers.push({ id: 'spfocus', kind: 'rrect', x: (rx0 + rx1) / 2, y: (ry0 + ry1) / 2, w: Math.max(0.02, rx1 - rx0), h: Math.max(0.02, ry1 - ry0), radius: 8, fill: '#00000000', strokeWidth: 4, strokeColor: pal.accent, overlap: true, keys: fade(0.9) });
+      }
       if (inp.variant === 'zoom' && pts.length && D > 1.2) {
         const safeW = Math.max(0.1, 1 - safe.left - safe.right);
         const safeH = Math.max(0.1, 1 - safe.top - safe.bottom);
@@ -682,6 +725,9 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     layers.push({ id: 'media', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset, x: area.x, y: cy, w, h, fit: 'contain', ...(focusCrop && { crop: focusCrop }), radius: P.radius,
       ...(P.shadow && { shadow: { color: '#00000088', blur: 44, x: 0, y: 18 } }),
       keys: [{ t: 0, o: 0, s: 0.93 }, { t: P.enter * 1.2, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: push, e: 'linear' }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: push, e: P.exit }] });
+    if (inp.spotlight) {
+      layers.push({ id: 'focusring', kind: 'rrect', x: area.x, y: cy, w: w * 1.01, h: h * 1.01, radius: P.radius + 4, fill: '#00000000', strokeWidth: 4, strokeColor: pal.accent, overlap: true, keys: fadeBg });
+    }
     if (inp.title) {
       const chip = fitText(inp.title, 'bold', w * 0.8 * W, chipH * H, px(P.scale.label), 16, 1);
       const cw = Math.min(w, balancedWidth(inp.title, 'bold', chip.size, w * W) / W + 0.04);
@@ -875,14 +921,122 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     const h = (fit.lines * fit.size * 1.22 + (subFit ? subFit.lines * subFit.size * 1.22 + 24 : 0)) / H + (0.06 * W) / H;
     const b = place(w, h, { x: area.x, y: portrait ? 0.42 : 0.5 }, 'end card');
     layers.push({ id: 'ecard', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: P.radius + 10, overlap: true,
-      gradient: { type: 'linear', angle: 145, stops: [{ offset: 0, color: pal.accent }, { offset: 1, color: pal.accent2 }] },
+      gradient: { type: 'linear', angle: 145, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+      strokeWidth: 4, strokeColor: pal.accent,
       ...(P.shadow && { shadow: { color: '#00000077', blur: 36, x: 0, y: 14 } }), keys: fade(0.8) });
-    style('ect', P.head, fit.size, pal.accentText);
-    layers.push({ id: 'ect', kind: 'text', text: title, style: 'ect', x: b.x, y: b.y - (subFit ? 0.025 : 0), w: w - 0.08, h: (fit.lines * fit.size * 1.22 + 10) / H, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(0, 'word', 'pop-emph') });
+    style('ect', P.head, fit.size, pal.text);
+    layers.push({ id: 'ect', kind: 'text', text: title, style: 'ect', accentColor: pal.accent, x: b.x, y: b.y - (subFit ? 0.025 : 0), w: w - 0.08, h: (fit.lines * fit.size * 1.22 + 10) / H, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(0, 'word', 'pop-emph') });
     if (subFit) {
-      style('ecs', P.body, subFit.size, pal.accentText);
+      style('ecs', P.body, subFit.size, pal.muted);
       layers.push({ id: 'ecs', kind: 'text', text: inp.subtitle!, style: 'ecs', x: b.x, y: b.y + (fit.lines * fit.size * 1.22) / H * 0.5 + 0.015, w: w - 0.08, h: (subFit.lines * subFit.size * 1.22 + 8) / H, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(beat(2), 'line') });
     }
+  }
+
+  if (inp.kind === 'compose') {
+    const blocks = inp.blocks ?? bad('compose needs blocks:[{kind,...}]');
+    const cLayout = inp.composeLayout;
+    const isBandTop = cLayout === 'band-top', isBandLower = cLayout === 'band-lower', isCols = (cLayout === 'split' || cLayout === 'columns') && !portrait;
+    const cr = inp.backdrop === undefined ? undefined : contrastOnLuma(pal.text.slice(0, 7), inp.backdrop);
+    const usePlate = inp.variant === 'bare' ? false : inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' ? true : cr !== undefined ? cr < 4.5 : cLayout !== 'overlay';
+    const wBox = isBandTop || isBandLower ? area.w : Math.min(area.w, portrait ? 0.88 : 0.72);
+    const padX = usePlate ? 0.036 : 0.01, padY = usePlate ? (0.028 * W) / H : 0.008;
+    const innerW = wBox - padX * 2;
+    const bodyBasePx = Math.max(22, Math.round(px(P.scale.sub)));
+    const headFloorPx = Math.max(bodyBasePx * 1.6, Math.round(px(P.scale.head)));
+    const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.015 : area.y + area.h / 2;
+
+    const measured = blocks.map((blk, idx) => {
+      if (blk.kind === 'rule') return { blk, idx, h: 0.014, w: innerW * 0.35 };
+      if (blk.kind === 'icon') { const s = 0.06; return { blk, idx, h: (s * W) / H, w: s }; }
+      if (blk.kind === 'media') {
+        const mh = portrait ? 0.16 : 0.34;
+        const mw = Math.min(innerW, (mh * H * (blk.aspect ?? 16 / 9)) / W);
+        return { blk, idx, h: mh, w: mw };
+      }
+      if (blk.kind === 'stat') {
+        const val = `${blk.value ?? '100'}${blk.unit ?? ''}`;
+        const vFit = fitText(val, 'display', innerW * W, px(P.scale.hero) * 1.25, px(P.scale.hero), Math.max(38, headFloorPx), 1);
+        const lFit = blk.label ? fitText(blk.label, P.body, innerW * W, px(P.scale.sub) * 2.2, Math.round(px(P.scale.sub)), 20, 2) : undefined;
+        const vh = (vFit.lineH + 6) / H, lh = lFit ? (lFit.lines * lFit.size * 1.22 + 6) / H : 0;
+        return { blk, idx, h: vh + lh + 0.008, w: innerW, vFit, lFit, vh, lh, val };
+      }
+      if (blk.kind === 'list') {
+        const rows = blk.items ?? [];
+        const rf = fitText(rows[0] ?? 'Item', P.body, innerW * W, bodyBasePx * 1.6, bodyBasePx, 20, 1);
+        return { blk, idx, h: rows.length * ((rf.lineH + 10) / H) + 0.01, w: innerW, rf };
+      }
+      const txt = blk.text ?? '';
+      const isKicker = blk.kind === 'kicker' || blk.kind === 'badge';
+      const isHead = blk.kind === 'headline';
+      const maxPx = isHead ? (blk.sizeTier === 'hero' ? px(P.scale.hero) : headFloorPx) : isKicker ? Math.max(22, px(P.scale.label * 1.15)) : bodyBasePx;
+      const minPx = isHead ? Math.max(28, Math.round(bodyBasePx * 1.6)) : isKicker ? 20 : 20;
+      const fontRole = isHead ? P.head : P.body;
+      const f = fitText(txt, fontRole, innerW * W, maxPx * (isHead ? 3.2 : 3.5), maxPx, minPx, isHead ? 3 : isKicker ? 1 : 3);
+      const bw = Math.min(innerW, Math.max(innerW * 0.28, balancedWidth(txt, fontRole, f.size, innerW * W) / W + (blk.kind === 'badge' ? 0.05 : 0.01)));
+      return { blk, idx, h: (f.lines * f.size * 1.22 + (blk.kind === 'badge' ? 20 : 6)) / H, w: bw, f, fontRole };
+    });
+
+    const gap = 0.012;
+    const totalH = isCols
+      ? Math.min(area.h * 0.72, Math.max(0.28, measured.reduce((m, x) => Math.max(m, x.h), 0)) + padY * 2)
+      : Math.min(area.h * 0.85, measured.reduce((s, x) => s + x.h, 0) + Math.max(0, measured.length - 1) * gap + padY * 2);
+    const defaultPrefer = isBandTop ? { x: area.x, y: area.y - area.h / 2 + totalH / 2 + 0.01 }
+      : isBandLower ? { x: area.x, y: capTop - totalH / 2 - 0.01 }
+      : { x: area.x, y: portrait ? Math.min(0.30, area.y - area.h / 2 + totalH / 2 + 0.01) : 0.42 };
+    const b = place(wBox, totalH, defaultPrefer, 'compose layout');
+
+    if (inp.variant === 'fullscreen') {
+      layers.push({ id: 'cbg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true,
+        gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, keys: fade() });
+    } else if (usePlate) {
+      layers.push({ id: 'cpanel', kind: 'rrect', x: b.x, y: b.y, w: b.w, h: b.h, radius: isBandTop || isBandLower ? P.radius : P.radius + 6, overlap: true,
+        gradient: { type: 'linear', angle: 155, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+        ...(P.shadow && { shadow: { color: '#00000059', blur: 32, x: 0, y: 12 } }),
+        keys: fade() });
+    }
+
+    let curY = b.y - b.h / 2 + padY;
+    const colW = (b.w - padX * 2 - 0.03) / 2;
+    measured.forEach((m, mi) => {
+      const blk = m.blk;
+      const delay = beat(mi);
+      const cx = isCols ? (mi % 2 === 0 ? b.x - colW / 2 - 0.015 : b.x + colW / 2 + 0.015) : b.x;
+      const cy = isCols ? b.y : curY + m.h / 2;
+      const bw = isCols ? colW : m.w;
+      const al = blk.align ?? (cLayout === 'band-top' || isCols ? 'left' : 'center');
+      const lx = isCols ? cx : al === 'left' ? b.x - b.w / 2 + padX + bw / 2 : al === 'right' ? b.x + b.w / 2 - padX - bw / 2 : b.x;
+
+      if (blk.kind === 'rule') {
+        layers.push({ id: `cr${mi}`, kind: 'rrect', x: lx, y: cy, w: bw, h: Math.max(0.004, 6 / H), radius: 3, fill: blk.color ?? pal.accent, overlap: true, reveal: { from: 'left', at: delay, d: P.enter * 0.8, e: P.ease }, keys: fade() });
+      } else if (blk.kind === 'icon' && blk.icon) {
+        layers.push({ id: `ci${mi}`, kind: 'icon', name: blk.icon, fill: blk.color ?? pal.accent, x: lx, y: cy, w: m.w, h: m.h, overlap: true, keys: fade() });
+      } else if (blk.kind === 'media' && blk.asset) {
+        layers.push({ id: `cm${mi}`, kind: blk.mediaVideo ? 'video' : 'image', ...(blk.mediaVideo && blk.in1 !== undefined && { in: blk.in1 }), ...(blk.region && { crop: blk.region }), asset: blk.asset, x: cx, y: cy, w: bw, h: m.h, fit: 'contain', radius: P.radius, overlap: true, keys: fade() });
+      } else if (blk.kind === 'stat' && m.vFit) {
+        style(`csv${mi}`, 'display', m.vFit.size, blk.color ?? pal.accent);
+        layers.push({ id: `csv${mi}`, kind: 'text', text: m.val!, style: `csv${mi}`, align: al, x: lx, y: cy - (m.lh ?? 0) / 2, w: bw, h: m.vh!, overlap: true, render: 'canvas', anim: textAnim(delay, 'char', 'pop-emph') });
+        if (m.lFit && blk.label) {
+          style(`csl${mi}`, P.body, m.lFit.size, pal.muted);
+          layers.push({ id: `csl${mi}`, kind: 'text', text: blk.label, style: `csl${mi}`, align: al, x: lx, y: cy + (m.vh ?? 0) / 2, w: bw, h: m.lh!, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(delay + 0.12, 'line') });
+        }
+      } else if (blk.kind === 'list' && blk.items && m.rf) {
+        const listStr = blk.items.map((x) => `• ${x}`).join('\n');
+        style(`cls${mi}`, P.body, m.rf.size, blk.color ?? pal.text);
+        layers.push({ id: `cls${mi}`, kind: 'text', text: listStr, style: `cls${mi}`, align: 'left', valign: 'top', x: lx, y: cy, w: bw, h: m.h, wrap: true, maxLines: blk.items.length, overlap: true, render: 'canvas', anim: textAnim(delay, 'line') });
+      } else if (m.f && blk.text) {
+        const isKicker = blk.kind === 'kicker' || blk.kind === 'badge';
+        const col = blk.kind === 'badge' ? pal.accentText : blk.color ?? (blk.kind === 'kicker' ? pal.accent : blk.kind === 'body' ? pal.muted : pal.text);
+        styles.push({ id: `cs${mi}`, font: m.fontRole ?? P.body, size: Math.round(m.f.size), color: col, ...(isKicker && { tracking: 0.08, upper: true }), ...(!usePlate && !isKicker && { strokeColor: '#020617', strokeWidth: 4 }) });
+        const mot = blk.textMotion && blk.textMotion !== 'auto' ? blk.textMotion : P.textMotion;
+        layers.push({
+          id: `ct${mi}`, kind: 'text', text: blk.text, style: `cs${mi}`, accentColor: pal.accent, align: al,
+          x: lx, y: cy, w: bw, h: m.h, wrap: true, maxLines: blk.kind === 'headline' ? 3 : isKicker ? 1 : 3,
+          ...(blk.kind === 'badge' && { bg: pal.accent, pad: 10, radius: P.radius }),
+          overlap: true, render: 'canvas', anim: textAnim(delay, blk.kind === 'body' ? 'line' : P.textBy, mot),
+        });
+      }
+      if (!isCols) curY += m.h + gap;
+    });
   }
 
   const rawSpec = { v: 1 as const, at: inp.at, offset: 0, duration: D, ratio, z: inp.z, safe, styles, layers, ...(camera.length && { camera }) };

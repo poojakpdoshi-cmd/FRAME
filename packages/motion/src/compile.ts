@@ -3,7 +3,7 @@
  */
 import { type Timeline, type TlWord, type Placed, type Effect, layout, resolveRef, duration } from '../../core/src/index.ts';
 import { AssDoc } from './ass.ts';
-import { compileCaptions } from './captions.ts';
+import { compileCaptions, sceneCaptionAvoidZones } from './captions.ts';
 import { renderPreset } from './presets.ts';
 import { resolveFont, type ResolvedFont } from './fonts.ts';
 import { hasDevanagari } from '../../speech/src/hinglish.ts';
@@ -50,7 +50,8 @@ export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = lay
   };
   const doc = newDoc();
   const reservePresenter = opts.reservePresenter ?? (tl.meta?.presenter as CompileAssOptions['reservePresenter']);
-  const captions = compileCaptions(doc, words, tl.captions, heavy.name, dur, reservePresenter ? { reservePresenter } : {});
+  const avoidZones = sceneCaptionAvoidZones(tl);
+  const captions = compileCaptions(doc, words, tl.captions, heavy.name, dur, { ...(reservePresenter && { reservePresenter }), ...(avoidZones.length && { avoidZones }) });
   const layers: GraphicLayer[] = [];
   let gfx = 0;
   const skipped: string[] = [];

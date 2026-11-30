@@ -39,6 +39,17 @@ const intents: Record<string, Record<string, unknown>> = {
   stat_counter: { stat: { value: 3, unit: 'x', label: 'Faster turnaround' } },
   compare: { compare: { leftTitle: 'Before', leftPoints: ['Raw cuts', 'Zero visuals'], rightTitle: 'After', rightPoints: ['Tight pacing', 'Product UI proofs'] } },
   end_card: { title: 'Try Stitch today', subtitle: 'Link in description' },
+  compose: {
+    composeLayout: 'stack',
+    blocks: [
+      { kind: 'badge', text: 'WORKFLOW' },
+      { kind: 'icon', icon: 'bolt' },
+      { kind: 'headline', text: 'Declarative Scene Composer' },
+      { kind: 'rule' },
+      { kind: 'stat', value: 12, unit: 'ms', label: 'Compile latency' },
+      { kind: 'list', items: ['Zero manual pixel math', 'Measured fitText hierarchy'] },
+    ],
+  },
 };
 
 function check(spec: unknown, ratio: '9:16' | '16:9') {
@@ -97,6 +108,8 @@ test('type scales with the frame: portrait headlines are mobile-legible (≥ 80 
   assert.ok(head.size >= 80, `headline ${head.size}px`);
   const long = fitText('A considerably longer headline that has to wrap onto two lines at most', 'bold', 900, 260, 104, 40, 2);
   assert.ok(long.lines <= 2 && long.size < 104);
+  const hyphenFit = fitText('Stop AI-Slop Sites', 'bold', 700, 380, 169, 40, 3);
+  assert.ok(hyphenFit.lines <= 3 && hyphenFit.size <= 169);
 });
 
 test('ui_demo cursor arrives at each click on time', () => {
@@ -114,4 +127,34 @@ test('compileIntent routes preset kinds and every style profile is complete', ()
     for (const k of ['panel', 'text', 'muted', 'accent', 'accentText', 'line'] as const) assert.match(p.palette[k], /^#[0-9A-Fa-f]{6,8}$/, `${name}.${k}`);
   }
   assert.throws(() => compilePreset({ kind: 'callout', label: 'x' }), /needs target/);
+});
+
+test('compose adapts stack/split/columns layouts with head/body ratio and ui_demo spotlight adds 4 matte dimming panels', () => {
+  for (const composeLayout of ['split', 'columns'] as const) {
+    const comp = compilePreset({
+      kind: 'compose',
+      composeLayout,
+      avoid: [{ x: 0.5, y: 0.72, w: 0.45, h: 0.4 }],
+      blocks: [
+        { kind: 'headline', text: 'Side-by-side Proof' },
+        { kind: 'body', text: 'Measured speedup across renders' },
+        { kind: 'media', asset: 'i1', aspect: 16 / 10 },
+        { kind: 'stat', value: 3, unit: 'x', label: 'Speedup' },
+      ],
+    }, { ratio: '9:16' });
+    const head = (comp.spec.styles ?? []).find((s) => s.id === 'cs0')!;
+    const body = (comp.spec.styles ?? []).find((s) => s.id === 'cs1')!;
+    assert.ok(head.size >= body.size * 1.6 - 0.5, `headline (${head.size}) >= 1.6x body (${body.size})`);
+    assert.deepEqual(check(comp.spec, '9:16').issues, []);
+  }
+  const ui = compilePreset({
+    kind: 'ui_demo',
+    asset: 'i1',
+    spotlight: true,
+    clicks: [{ x: 0.35, y: 0.4, t: 1, label: 'Export' }],
+    duration: 4,
+  }, { ratio: '16:9' });
+  const spots = ui.spec.layers.filter((l) => ['sptop', 'spbot', 'spleft', 'spright'].includes(l.id));
+  assert.equal(spots.length, 4, '4-rect cutout matte dims outside spotlight target');
+  assert.ok(ui.spec.layers.some((l) => l.id === 'spfocus'));
 });
