@@ -49,6 +49,32 @@ This enables version C. It does not by itself make videos better: the improvemen
    No custom render scripts; only public FRAME calls. Record the tool calls and provider tokens from the session.
 4. Randomize the A/B/C labels, watch with sound, and record the dimensions in `LOCAL_EVALUATION.md`, plus missed treatments and unnecessary ones. Ratings come only from people.
 
+## Real-footage run, 2026-11-30 (local Claude Code session, Windows, C: only)
+**Footage access.** The cause was not the desktop app version: cloud sessions cannot read this computer's disk. Locally the folder is readable. It holds only a previously rendered reel with burned-in captions (`FRAME_Final_Reel.mp4`); the five raw clips (478×850 WhatsApp exports, 41 s) are in `Downloads\newreeltoday`, which was used for A, B and C. Speech: the machine's existing whisper.cpp 1.8.3 + `ggml-small` (`FRAME_WHISPER_CPP`, `FRAME_WHISPER_MODEL`), same for every version. That build crashed once (exit 0xC0E90002) and hung once for 25 min in ~40 runs; the harness now fails on an unfinished transcription instead of producing a caption-less video.
+
+**What the outputs were** (all in `C:\FRAME-evaluation`, frames and audio measured, every render −14.0 ±0.1 LUFS):
+| Version | Captions | Visual beats | Order | Notes |
+|---|---|---|---|---|
+| A (`a783f20`, `A3`) | off | 0 | CTA 4th of 5 | raw clips joined |
+| B (`0163c59`, `B`) | off | 0 | CTA 4th of 5 | one "asset needed" ask; nothing shown |
+| C directed, first pass | on | 8 | CTA last | every title illegible; repo card covered his eyes |
+| C directed, final (`C\renders\reel.mp4`) | on | 7 | CTA last | Inspector: 0 objective findings |
+| B after these fixes (`B4`, no director) | on | 0 | CTA last | Inspector: 0 objective; still "Stitch Skins" (no vocabulary) |
+
+**Root causes found by watching the outputs, fixed as reusable FRAME behaviour** (tests: `packages/story/test/recovery.test.ts`):
+1. *Captions silently off in automatic mode.* One zero-length whisper token marked a whole word-timed transcript "approximate (segment-level)", and the strategy then refused captions. Now only a segment that is mostly zero-length is approximate; short words get an end up to the next word.
+2. *Graphics covered the presenter's face.* Without a face model there was no presenter box at all. The 3×3 activity grid already showed the talking head (busy centre column, quiet top row); it is now the fallback presenter region.
+3. *Every title was unreadable* (light type, no backing, on a white wall: ~1.2:1). Presets now receive the measured footage luma and set type on a plate when contrast is under 4.5:1.
+4. *Genuine screenshots too small to read.* A card beside the presenter showed the repo at 54 % of the frame width (~10 px text). New `media_focus` layout (full-frame, safe-area width, slow push); a director `card` that would be unreadable is promoted to it and the beat reports why. Also a `focus` beat.
+5. *Presets could not show the reel's key idea.* New `kinetic_list` preset and `list` beat: rows enter on their own spoken words, with ✕/✓/number markers, optional colour swatches of what the row names, and an animated strike-through. Reusable for tips, steps, features, myths, do/don't.
+6. *The CTA played mid-video.* Chapter ordering only knew YouTube sign-offs; short-form CTAs ("follow me and comment GUIDE") now mark an outro, which closes the video.
+7. *Heuristic false signals:* "AI-generated" was a "product" needing a screenshot (essential ask in every run); the opener "If your AI-generated websites still look AI-generated, you must see this" scored as a weak hook (0.3). Adjectival compounds are no longer product names; conditional viewer address and payoff promises count toward the hook.
+8. *A director punch broke the user's "no zooms".* Punch beats are now refused when zooms were declined.
+
+**Director-side lessons (C):** transcribe with `lang` and a vocabulary `prompt` (whisper heard "Stitch Skins" and "age-generated"; auto-detect labelled one English clip Marathi); keep on-screen titles to ≤ 2 words/s (the Inspector flagged a 6-word keyword in 2.2 s); restraint between beats. C used 30 public FRAME calls (16 `video_plan`, 10 `video_transcribe`); provider tokens were not measurable from inside the session.
+
+**Still open:** human A/B/C ratings (blind copies W–Z in `C:\FRAME-evaluation\review`, key in `C:\FRAME-evaluation\review-key.json`); no music (no licensed library on the machine); source footage is overexposed and 478×850, which no edit fixes; the Inspector's "abrupt cut" advisory at the bright→dark focus entrance; automatic mode still mishears product names (flagged as low-confidence words for review).
+
 ## Justified next engineering priority
 Only after C runs on real footage, in this order:
 1. Whatever the A/B/C comparison shows is missing for C (expected: zoom-to-region and cursor focus on screen recordings without hand-placed clicks; a stronger keyword/kinetic typography system; a music bed with ducking from the user's licensed library).

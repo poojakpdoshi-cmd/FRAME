@@ -55,7 +55,33 @@ export function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
   if (p && p.confidence >= 0.4) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });
   // In a vertical crop of landscape footage the subject sits in the centre column.
   if (!out.length && ratio === '9:16' && a.asset.w > a.asset.h) out.push({ x: 0.5, y: 0.6, w: 0.5, h: 0.45 });
+  if (!out.length) { const g = gridPresenter(a); if (g) out.push(g); }
   return out;
+}
+
+/**
+ * Presenter estimate when no face model ran: a talking head is the one moving, detailed thing in a static frame, so
+ * the 3×3 activity grid shows it as a dominant centre column with a quiet top row. The head is the busiest cell of
+ * the centre column's upper two rows; the box covers it with a margin for hair and gestures. Without that pattern
+ * (screen recordings, landscapes, busy scenes) nothing is assumed.
+ */
+export function gridPresenter(a: FootageAnalysis): Box | undefined {
+  const g = a.observed.gridActivity;
+  if (!g || g.length !== 9 || a.inferred.presenter) return undefined;
+  const col = [g[1]!, g[4]!, g[7]!], side = [g[0]!, g[2]!, g[3]!, g[5]!];
+  const peak = Math.max(...col), sideMean = side.reduce((x, y) => x + y, 0) / side.length;
+  if (peak < 0.5 || col[0]! > 0.45 || sideMean > peak * 0.5) return undefined;
+  const row = col[1]! >= col[0]! ? 1 : 0;
+  return { x: 0.5, y: row === 1 ? 0.5 : 0.2, w: 0.46, h: 0.36 };
+}
+
+/** Measured mean luma of the footage at source time t (its shot), or of the whole asset: the backdrop of overlaid type. */
+export function backdropLuma(a: FootageAnalysis, t?: number): number | undefined {
+  const shots = a.observed.shots ?? [];
+  const s = t === undefined ? undefined : shots.find((x) => t >= x.t0 && t < x.t1);
+  if (s && Number.isFinite(s.luma)) return s.luma;
+  const q = a.observed.quality ?? [];
+  return q.length ? q.reduce((m, x) => m + x.luma, 0) / q.length : undefined;
 }
 
 const MARK = /^(first(ly)?|then|next|after(wards)?|finally|lastly|second(ly)?|third(ly)?)$/i;
@@ -77,12 +103,13 @@ export function steps(ws: { w: string; s: number }[]): { label: string; t: numbe
 export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design: Design, ctx: { ratio: string; captionPos: 'lower' | 'upper' | 'middle'; library: LibraryEntry[]; words: { w: string; s: number; e: number }[]; source?: string; ranges?: [number, number][] }): Treatment[] {
   const out: Treatment[] = [];
   const avoid = subjectBoxes(a, ctx.ratio);
+  const backdrop = backdropLuma(a);
   const used: [number, number][] = [];
   // Density: at most `maxPerTenSeconds` compositions in any 10 s, with at least 1.5 s of clean footage between two.
   const budgetOk = (at: [number, number]) => !used.some(([x, y]) => at[0] < y + 1.5 && at[1] + 1.5 > x) && used.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
   // Presets validate asset ids; library references are compiled under a placeholder id and restored afterwards.
   const relib = (ops: Record<string, unknown>[], id: string) => JSON.parse(JSON.stringify(ops).replaceAll(`"LIBREF_${id}"`, JSON.stringify(`library:${id}`))) as Record<string, unknown>[];
-  const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
+  const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...(backdrop !== undefined && { backdrop }), ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
   const sentences = splitSentences(ctx.words.map((w, k) => ({ ...w, src: 'v1', i: k, k })) as never);
   for (const original of [...opps].sort((x, y) => (x.priority === 'essential' ? 0 : 1) - (y.priority === 'essential' ? 0 : 1))) {
     // A figure becomes useful when it is spoken, not at the start of its introductory sentence.

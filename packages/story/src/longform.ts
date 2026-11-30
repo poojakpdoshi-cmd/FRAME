@@ -44,7 +44,8 @@ const jaccard = (a: string[], b: string[]) => { const A = new Set(a), B = new Se
 const cosine = (a: Map<string, number>, b: Map<string, number>) => { let d = 0, na = 0, nb = 0; for (const [k, v] of a) { d += v * (b.get(k) ?? 0); na += v * v; } for (const v of b.values()) nb += v * v; return d / Math.max(1e-9, Math.sqrt(na * nb)); };
 const bag = (us: Unit[]) => { const m = new Map<string, number>(); for (const u of us) for (const t of tokens(u.text)) m.set(t, (m.get(t) ?? 0) + 1); return m; };
 const INTRO = /\b(hi|hello|hey|welcome|today (i|we)|in this (video|episode|tutorial)|let me show you|let's get started)\b/i;
-const OUTRO = /\b(thanks? (you )?for watching|that's (it|all)|see you|subscribe|follow for|in conclusion|to wrap up|bye)\b/i;
+// Short-form calls to action close a video as surely as a sign-off does ("follow me and comment GUIDE").
+const OUTRO = /\b(thanks? (you )?for watching|that's (it|all)|see you|subscribe|follow for|in conclusion|to wrap up|bye|follow (me|us)|comment (below|down)|link in (the |my )?bio|like and (share|subscribe)|dm me|save this (video|post|reel))\b/i;
 const ORD: [RegExp, number][] = [[/\b(first(ly)?|step one|to start|to begin)\b/i, 1], [/\b(second(ly)?|step two|next)\b/i, 2], [/\b(third(ly)?|step three|after that)\b/i, 3], [/\b(finally|lastly|last step)\b/i, 9]];
 const FILLER = /^(um+|uh+|erm|like|you know)$/i;
 

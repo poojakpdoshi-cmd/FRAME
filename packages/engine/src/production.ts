@@ -460,7 +460,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const tl0 = await p.timeline();
           const wb = (pr.assets ? wordsBy : { [pr.asset]: words }) as Record<string, { w: string; s: number; e: number }[]>;
           directed = await compileDirection(pr.direction, {
-            tl: tl0, words: timelineWords(tl0, wb as never), wordsBy: wb, ratio: s.ratio, captionPos: s.captions.position as never, ...(s.design && { design: s.design }),
+            tl: tl0, words: timelineWords(tl0, wb as never), wordsBy: wb, ratio: s.ratio, captionPos: s.captions.position as never, ...(s.design && { design: s.design }), zooms: s.zooms.allowed,
             analyses: pr.assets ? analyses : new Map([[pr.asset, a]]), library: lib, assets: new Map((await p.assets()).map((x) => [x.id, x])),
             importLibrary: async (id) => { if (!imported.has(id)) { const e = lib.find((x) => x.id === id)!; imported.set(id, ((await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] }).assets[0]!.id); } return imported.get(id)!; },
           });

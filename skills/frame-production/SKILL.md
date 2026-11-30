@@ -32,6 +32,12 @@ scripts: FRAME already handles cutting, captions, framing, graphics, audio, rend
    - `kind`: `title` / `keyword` (your wording), `lower_third`, `card` / `split` / `pip` (a genuine screen or recording:
      `asset:"library:L3"`), `chart` (only spoken figures), `steps`, `ui` (screenshot + clicks you located), `callout`,
      `broll`, `punch`, `transition` (at a cut), `sfx` (pop|click|ding|whoosh|riser|swoosh), `preserve` (keep clean);
+     `focus` (a genuine screen full-frame at a readable size; a `card` too small to read is promoted to it, see `note`);
+     `list` (`items:[{text, at:"@phrase", swatch?:["#hex",…]}]`, `mark` x|check|num|dot, `strike`): rows arrive as each
+     is spoken — tips, steps, features, or things to avoid struck through;
+   - write titles of ≤ 4–5 words per 2 s on screen; FRAME adds a plate when the footage behind can't give 4.5:1 contrast;
+   - transcribe with `lang` and a `prompt` naming the product and jargon (whisper mishears names: "Stitch Skins");
+   - user constraints win: a `punch` is refused when zooms were declined;
    - `why` for every beat. `mode:"replace"` drops all heuristic visuals; `"augment"` (default) lets your beats win where they overlap.
    Check `section:"direction"` (each beat compiled or refused, with the reason) and the rendered preview, then refine.
    Restraint is a decision: no beat is better than a decorative one. Missing genuine screens become `input` asks —

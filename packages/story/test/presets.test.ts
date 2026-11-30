@@ -29,6 +29,8 @@ const intents: Record<string, Record<string, unknown>> = {
   media_card: { asset: 'i1', aspect: 16 / 10, title: 'Setup screen' },
   media_pip: { asset: 'i1', aspect: 16 / 10, asset2: 'v1', in2: 1, title: 'Setup screen' },
   media_split: { asset: 'i1', aspect: 16 / 10, asset2: 'v1', in2: 1, title: 'Setup screen' },
+  media_focus: { asset: 'i1', aspect: 0.96, title: 'Setup screen' },
+  kinetic_list: { title: 'Avoid', strike: true, mark: 'x', items: [{ text: 'Purple gradients', t: 0.2, swatch: ['#7C3AED', '#DB2777'] }, { text: 'Cyberpunk neon', t: 1 }, { text: 'Generic hero sections', t: 1.8 }] },
   animated_diagram: { nodes: ['Footage', 'Understand', 'Compile', 'Render', 'Inspect'] },
   dynamic_chart: { title: 'Tokens per edit', chart: { chartType: 'bar', data: [{ label: 'Scripts', value: 18187 }, { label: 'FRAME', value: 217 }] } },
 };

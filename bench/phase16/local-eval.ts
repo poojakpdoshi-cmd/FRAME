@@ -22,9 +22,12 @@ async function call(name: string, args: Record<string, unknown>) {
 const start = Date.now();
 const imported = { assets: [] as any[] };
 for (let i = 0; i < files.length; i += 50) imported.assets.push(...(await call('video_import', { paths: files.slice(i, i + 50) })).assets);
-for (const a of imported.assets) {
-  const sidecar = path.join(media, `${path.parse(a.name).name}.words.json`);
-  await call('video_transcribe', { asset: a.id, ...(fs.existsSync(sidecar) ? { file: sidecar } : { engine: 'auto' }) });
+// Import results carry only id/duration at standard detail; files and assets are imported in the same order.
+for (const [i, a] of imported.assets.entries()) {
+  const sidecar = path.join(media, `${path.parse(files[i]!).name}.words.json`);
+  // A failed transcription job is returned as a job view, not a tool error: never continue without the words.
+  const t = await call('video_transcribe', { asset: a.id, ...(fs.existsSync(sidecar) ? { file: sidecar } : { engine: 'auto' }), wait: 600 });
+  if (!t.ok) throw new Error(`transcription of ${files[i]} did not complete: ${JSON.stringify(t).slice(0, 400)}`);
 }
 const result = await call('video_plan', { mode: 'produce', action: 'start', id: 'creator', assets: imported.assets.map((a: { id: string }) => a.id), genre: 'informative', constraints: { ratio: '9:16', zooms: false, order: 'source' }, until: 'final' });
 fs.writeFileSync(path.join(out, 'evaluation.json'), JSON.stringify({ files, sourceHashes: imported.assets, ms: Date.now() - start, toolCalls: calls, providerTokens: null, result, humanReview: 'pending: watch the complete MP4 with sound; compare against baseline with identical files, transcripts and constraints' }, null, 2));

@@ -58,7 +58,8 @@ export function productNames(words: W[], hint?: string): string[] {
     const startOfSentence = k === 0 || /[.!?]$/.test(words[k - 1]!.w);
     const tok = words[k]!.w.replace(/[^\p{L}\p{N}'-]/gu, '');
     const clean = (x: string) => x.replace(/[^\p{L}\p{N}'-]/gu, '');
-    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
+    // A capitalized compound with a lowercase head ("AI-generated", "AI-powered") is an adjective, not a name.
+    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || /^[\p{L}\p{N}]+-\p{Ll}+$/u.test(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
     let run = tok, j = k + 1;
     while (j < words.length && /^\p{Lu}/u.test(words[j]!.w) && !STOPCAPS.has(clean(words[j]!.w)) && !/[.!?,]$/.test(words[j - 1]!.w)) { run += ` ${words[j]!.w.replace(/[^\p{L}\p{N}'-]/gu, '')}`; j++; }
     found.set(run, (found.get(run) ?? 0) + 1); k = j - 1;

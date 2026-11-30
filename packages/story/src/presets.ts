@@ -17,7 +17,7 @@ import { canvasModule, wrapMeasuredText } from '../../motion/src/vector.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
 import { captionLayout } from '../../motion/src/captions.ts';
 
-export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split', 'media_pip'] as const;
+export const PRESET_KINDS = ['lower_third', 'callout', 'ui_demo', 'animated_diagram', 'dynamic_chart', 'kinetic_title', 'media_card', 'media_split', 'media_pip', 'media_focus', 'kinetic_list'] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
 
 // ---- style profiles ----
@@ -78,6 +78,8 @@ export const presetSchema = obj({
   z: num({ int: true, min: -100, max: 100 }).default(9),
   /** Regions to keep clear (frame fractions, centre + size), e.g. a presenter's face or a product. */
   avoid: arr(region, { max: 8 }).default([]),
+  /** Mean luma (0–255) of the footage behind the graphic: unbacked text gets a plate when its contrast is too low. */
+  backdrop: num({ min: 0, max: 255 }).optional(),
   title: str({ min: 1, max: 140 }).optional(),
   subtitle: str({ min: 1, max: 200 }).optional(),
   side: oneOf(['auto', 'left', 'right'] as const).default('auto'),
@@ -97,6 +99,11 @@ export const presetSchema = obj({
   corner: oneOf(['tl', 'tr', 'bl', 'br'] as const).optional(),
   clicks: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), t: num({ min: 0 }), label: str({ min: 1, max: 40 }).optional() }), { min: 1, max: 12 }).optional(),
   nodes: arr(str({ min: 1, max: 48 }), { min: 2, max: 8 }).optional(),
+  /** kinetic_list: rows that enter at their own time (s from the start), e.g. when each is spoken; optional colour swatch. */
+  items: arr(obj({ text: str({ min: 1, max: 60 }), t: num({ min: 0, max: 60 }).default(0), swatch: arr(color, { min: 1, max: 3 }).optional() }), { min: 1, max: 6 }).optional(),
+  mark: oneOf(['x', 'check', 'num', 'dot'] as const).default('dot'),
+  /** kinetic_list: strike each row through just after it appears (things to avoid, myths, rejected options). */
+  strike: bool().default(false),
   edges: arr(arr(num({ int: true, min: 0, max: 7 }), { min: 2, max: 2 }), { max: 16 }).optional(),
   layout: oneOf(['auto', 'row', 'column', 'grid'] as const).default('auto'),
   chart: obj({
@@ -109,6 +116,14 @@ export const presetSchema = obj({
   }).optional(),
 });
 export type PresetIntent = Infer<typeof presetSchema>;
+
+/** WCAG contrast ratio between a #RRGGBB colour and a background of mean luma 0–255 (treated as a grey). */
+export function contrastOnLuma(hex: string, luma: number): number {
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
+  const lt = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!, lb = lin(luma / 255);
+  return (Math.max(lt, lb) + 0.05) / (Math.min(lt, lb) + 0.05);
+}
 
 export interface Box { x: number; y: number; w: number; h: number }
 export interface PresetCorrection { code: string; msg: string }
@@ -220,15 +235,28 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   switch (inp.kind) {
     case 'kinetic_title': {
       const title = inp.title ?? bad('kinetic_title needs title');
-      const w = Math.min(area.w, portrait ? 0.82 : 0.7);
+      // Unbacked type relies on the footage for contrast; when the measured backdrop can't give 4.5:1, set it on a plate.
+      const cr = inp.backdrop === undefined ? undefined : contrastOnLuma(pal.text.slice(0, 7), inp.backdrop);
+      const plate = cr !== undefined && cr < 4.5;
+      const padX = plate ? 0.04 : 0, padY = plate ? (0.032 * W) / H : 0;
+      const w = Math.min(area.w - padX * 2, portrait ? 0.82 : 0.7);
       const head = fitText(title, P.head, w * W, px(P.scale.head) * 2.6, px(P.scale.head), px(P.scale.head) * 0.55, 2);
       const sub = inp.subtitle ? fitText(inp.subtitle, P.body, w * W, px(P.scale.sub) * 2.6, px(P.scale.sub), 18, 2) : undefined;
       if (head.shrunk) corrections.push({ code: 'font-fit', msg: `title set at ${head.size}px (scale ${Math.round(px(P.scale.head))}px) to fit 2 lines` });
       const hH = (head.lines * head.size * 1.22 + 8) / H, sH = sub ? (sub.lines * sub.size * 1.22 + 8) / H : 0;
       const headW = balancedWidth(title, P.head, head.size, w * W) / W;
       const total = hH + 0.02 + (sub ? sH + 0.012 : 0);
-      const b = place(w, total, { x: area.x, y: portrait ? 0.36 : 0.42 }, 'title block');
+      const b = place(w + padX * 2, total + padY * 2, { x: area.x, y: portrait ? 0.36 : 0.42 }, 'title block');
       const top = b.y - total / 2;
+      if (plate) {
+        const subW = sub ? balancedWidth(inp.subtitle!, P.body, sub.size, w * W) / W : 0;
+        const pw = Math.max(headW, subW, w * 0.3) + padX * 2;
+        layers.push({ id: 'plate', kind: 'rrect', x: b.x, y: b.y, w: pw, h: total + padY * 2, radius: P.radius + 8, overlap: true,
+          gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+          ...(P.shadow && { shadow: { color: '#00000059', blur: 32, x: 0, y: 12 } }),
+          keys: [{ t: 0, o: 0, s: 0.92 }, { t: Math.min(D * 0.3, P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: 0.97, e: P.exit }] });
+        corrections.push({ code: 'contrast', msg: `title text has ${cr!.toFixed(1)}:1 contrast on footage of luma ${Math.round(inp.backdrop!)}: set on a plate` });
+      }
       style('head', P.head, head.size, pal.text);
       layers.push({ id: 'head', kind: 'text', text: title, style: 'head', x: b.x, y: top + hH / 2, w: headW, h: hH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(0) });
       layers.push({ id: 'rule', kind: 'rrect', x: b.x, y: top + hH + 0.01, w: w * 0.28, h: Math.max(0.003, 6 / H), radius: 3, fill: pal.accent, reveal: { from: 'left', at: beat(2), d: P.enter, e: P.ease }, keys: fade() });
@@ -529,7 +557,95 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     }
   }
 
-  const rawSpec = { v: 1 as const, at: inp.at, offset: 0, duration: D, ratio, z: inp.z, safe, styles, layers };
+  if (inp.kind === 'media_focus') {
+    // A full-frame cutaway designed for reading: the genuine screen fills the width above the caption band on the
+    // production's panel, presenter audio continues, and a slow push keeps the still alive. Use when a card beside the
+    // presenter would shrink the screen below a readable size.
+    const asset = inp.asset ?? bad('media_focus needs an image or video asset');
+    const aspect = inp.aspect ?? 16 / 9;
+    const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.015 : area.y + area.h / 2 + area.h * 0.35;
+    const top0 = area.y - area.h / 2;
+    const chipH = inp.title ? Math.max(0.03, (px(P.scale.label) * 1.3 + 26) / H) : 0, gap = 0.016;
+    const availH = capTop - top0 - (chipH ? chipH + gap : 0);
+    // Widest the platform safe area allows, including the slow push (platform UI covers the frame edges).
+    const push = 1.045;
+    let w = Math.min(area.w, portrait ? 1 : 0.78) / push, h = (w * W) / aspect / H;
+    if (h * push > availH) { h = availH / push; w = (h * H * aspect) / W; }
+    const cy = top0 + (chipH ? chipH + gap : 0) + availH / 2;
+    const fadeBg = [{ t: 0, o: 0 }, { t: P.enter * 0.8, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }];
+    // The backdrop fills the frame on purpose; captions are drawn above it.
+    layers.push({ id: 'bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true, fill: pal.panel.slice(0, 7), gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel.slice(0, 7) }, { offset: 1, color: pal.panelEnd.slice(0, 7) }] }, keys: fadeBg });
+    layers.push({ id: 'media', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset, x: area.x, y: cy, w, h, fit: 'contain', radius: P.radius,
+      ...(P.shadow && { shadow: { color: '#00000088', blur: 44, x: 0, y: 18 } }),
+      keys: [{ t: 0, o: 0, s: 0.93 }, { t: P.enter * 1.2, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: push, e: 'linear' }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: push, e: P.exit }] });
+    if (inp.title) {
+      const chip = fitText(inp.title, 'bold', w * 0.8 * W, chipH * H, px(P.scale.label), 16, 1);
+      const cw = Math.min(w, balancedWidth(inp.title, 'bold', chip.size, w * W) / W + 0.04);
+      style('chip', 'bold', chip.size, pal.accentText);
+      layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: area.x - w / 2 + cw / 2, y: cy - availH / 2 - gap - chipH / 2, w: cw, h: chipH, bg: pal.accent, radius: chipH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(1), 'line') });
+    }
+  }
+
+  if (inp.kind === 'kinetic_list') {
+    // Rows that arrive when they are spoken: tips, steps, features, or (strike) things to avoid. Each row is a plate
+    // with a marker (✕ / ✓ / number / dot, or a colour swatch that shows what the row names) and the row's words;
+    // struck rows get a line drawn through them just after they land.
+    const items = inp.items ?? bad('kinetic_list needs items');
+    const w = Math.min(area.w, portrait ? 0.8 : 0.48);
+    const size = Math.round(px(P.scale.sub) * 1.3);
+    const rh = (size * 2.0) / H, gap = 0.012;
+    const head = inp.title ? fitText(inp.title, P.head, w * W - 28, px(P.scale.head) * 1.3, px(P.scale.head) * 0.8, 24, 1) : undefined;
+    const hH = head ? (head.lineH + 28) / H : 0; // the heading's plate padding (14 px) is part of its box
+    const total = hH + (head ? gap * 1.5 : 0) + items.length * rh + (items.length - 1) * gap;
+    const b = place(w, total, { x: area.x, y: portrait ? 0.3 : 0.4 }, 'list');
+    let y = b.y - total / 2;
+    if (head) {
+      style('lhead', P.head, head.size, pal.text);
+      layers.push({ id: 'lhead', kind: 'text', text: inp.title!, style: 'lhead', align: 'left', x: b.x, y: y + hH / 2, w, h: hH, bg: pal.panel, pad: 14, radius: P.radius, render: 'canvas', anim: textAnim(0) });
+      y += hH + gap * 1.5;
+    }
+    style('item', P.body === 'regular' ? 'bold' : P.body, size, pal.text);
+    style('mark', 'heavy', Math.round(size * 0.8), '#FFFFFF');
+    const ms = rh * 0.62, mw = (ms * H) / W, left = b.x - w / 2;
+    const markFill = inp.mark === 'x' ? '#EF4444' : inp.mark === 'check' ? '#22C55E' : pal.accent;
+    items.forEach((it, i) => {
+      const ti = Math.min(it.t, Math.max(0, out - P.enter)), cy = y + rh / 2, k = `r${i}`;
+      const show = (lead = 0) => [{ t: 0, o: 0 }, ...(ti + lead > 0.02 ? [{ t: ti + lead, o: 0 }] : []), { t: ti + lead + P.enter * 0.7, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }];
+      layers.push({ id: `${k}p`, kind: 'rrect', x: b.x, y: cy, w, h: rh, radius: P.radius, overlap: true,
+        gradient: { type: 'linear', angle: 0, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
+        ...(P.shadow && { shadow: { color: '#00000055', blur: 22, x: 0, y: 8 } }), reveal: { from: 'left', at: ti, d: P.enter, e: P.ease }, keys: show() });
+      const mx = left + 0.025 + mw / 2;
+      if (it.swatch) {
+        const st = it.swatch.length === 1 ? [it.swatch[0]!, it.swatch[0]!] : it.swatch;
+        layers.push({ id: `${k}s`, kind: 'rrect', x: mx, y: cy, w: mw, h: ms, radius: Math.round(ms * H * 0.22), overlap: true,
+          gradient: { type: 'linear', angle: 135, stops: st.map((c, j) => ({ offset: j / (st.length - 1), color: c })) }, keys: show(0.08) });
+      } else {
+        layers.push({ id: `${k}m`, kind: 'ellipse', x: mx, y: cy, w: mw, h: ms, fill: markFill, overlap: true, keys: show(0.08) });
+        const glyph = inp.mark === 'num' ? String(i + 1) : undefined;
+        if (glyph) layers.push({ id: `${k}g`, kind: 'text', text: glyph, style: 'mark', x: mx, y: cy, w: mw, h: ms, overlap: true, render: 'canvas', keys: show(0.08) });
+        else if (inp.mark === 'x' || inp.mark === 'check') {
+          style(`${k}i`, 'bold', 10, '#FFFFFF');
+          layers.push({ id: `${k}i`, kind: 'path', style: `${k}i`, x: mx, y: cy, w: mw * 0.5, h: ms * 0.5, view: { w: 100, h: 100 }, overlap: true, stroke: Math.max(3, Math.round(ms * H * 0.07)),
+            d: inp.mark === 'x' ? 'M15 15 L85 85 M85 15 L15 85' : 'M12 55 L40 82 L90 20', draw: [{ t: ti + 0.1, from: 0, to: 0 }, { t: ti + 0.45, from: 0, to: 1, e: P.ease }], keys: show(0.08) });
+        }
+      }
+      const tx = mx + mw / 2 + 0.03, tw = left + w - 0.025 - tx;
+      const fit = fitText(it.text, 'bold', tw * W, rh * H * 0.8, size, Math.round(size * 0.6), 1);
+      if (fit.shrunk) corrections.push({ code: 'font-fit', msg: `list row ${i + 1} set at ${fit.size}px to fit one line` });
+      const sid = fit.size === size ? 'item' : `${k}t`;
+      if (sid !== 'item') style(sid, P.body === 'regular' ? 'bold' : P.body, fit.size, pal.text);
+      layers.push({ id: `${k}t`, kind: 'text', text: it.text, style: sid, align: 'left', x: tx + tw / 2, y: cy, w: tw, h: rh * 0.9, overlap: true, render: 'canvas', anim: { ...textAnim(ti + 0.06), out: undefined }, keys: show() });
+      if (inp.strike) {
+        const lw = Math.min(tw, balancedWidth(it.text, 'bold', fit.size, tw * W) / W);
+        layers.push({ id: `${k}x`, kind: 'rrect', x: tx + lw / 2, y: cy, w: lw + 0.01, h: Math.max(0.003, (fit.size * 0.1) / H), radius: 3, fill: '#EF4444', overlap: true,
+          reveal: { from: 'left', at: Math.min(ti + 0.55, out - 0.2), d: 0.3, e: 'out' }, keys: show(0.5) });
+      }
+      y += rh + gap;
+    });
+    if (layers.length > 32) bad(`kinetic_list: ${items.length} rows need ${layers.length} layers (max 32); use fewer rows or no title`);
+  }
+
+  const rawSpec ={ v: 1 as const, at: inp.at, offset: 0, duration: D, ratio, z: inp.z, safe, styles, layers };
   const checked = visualSceneSchema.parse(rawSpec);
   if (!checked.ok) throw new TmepError('E_INTERNAL', `preset ${inp.kind} produced an invalid scene: ${formatIssues(checked.issues)}`);
   return { ops: [{ op: 'scene', spec: checked.value }], spec: checked.value, corrections };
