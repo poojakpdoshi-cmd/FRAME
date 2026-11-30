@@ -11,15 +11,27 @@
  *
  * Measurable defects are objective; craft judgements stay advisory. None of this is proof of creative quality.
  */
-import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { layout, resolveRef, RATIOS, type Timeline, type TlWord } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
 import { pcm, fineOffset, SYNC_RATE } from '../../media/src/sync.ts';
+import { sourceToOutput, cropCentre } from './footage-qa.ts';
 import type { EditorialFinding } from './editorial-qa.ts';
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const FW = 32, FH = 18, FPS = 10;
+
+export function grayPearson(a: Uint8Array, b: Uint8Array): number {
+  const n = Math.min(a.length, b.length);
+  if (!n) return 0;
+  let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) { ma += a[i]!; mb += b[i]!; }
+  ma /= n; mb /= n;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < n; i++) { const xa = a[i]! - ma, xb = b[i]! - mb; num += xa * xb; da += xa * xa; db += xb * xb; }
+  return da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0;
+}
 
 /** Decode the rendered video as tiny grey frames at 10 fps (cheap: 576 bytes per frame). */
 export async function grayStream(ffmpeg: string, file: string, maxSeconds = 1800): Promise<Uint8Array[]> {
@@ -81,14 +93,53 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
       const srcMotion = an?.observed.motion[Math.floor(src / 0.5)];
       if (!intended && srcMotion !== undefined && srcMotion > 1.5) add({ code: 'unintended-freeze', class: 'objective', msg: `the output holds one picture ${a}–${b} s while the source moves (motion ${r2(srcMotion)})`, evidence: [`decoded output at ${FPS} fps; identical frames for ${r2(b - a)} s`], at: [a, b] });
     }
-    for (const p of placed.slice(1)) {
+    const repCuts: { start: number; clipId: string; src: string }[] = [];
+    for (let pi = 1; pi < placed.length; pi++) {
+      const p = placed[pi]!, prev = placed[pi - 1]!;
       if (p.clip.trans) continue;
       if (p.start < origin + 0.2 || p.start > end - 0.2) continue;
       const i = Math.round((p.start - origin) * FPS);
-      const before = frames[Math.max(0, i - 2)], after = frames[Math.min(frames.length - 1, i + 2)];
+      const before = frames[Math.max(0, i - 3)], after = frames[Math.min(frames.length - 1, i + 3)];
       if (!before || !after) continue;
       const d = Math.abs(mean(before) - mean(after));
       if (d > 80) add({ code: 'abrupt-cut', class: 'advisory', msg: `a plain cut at ${r2(p.start)} s jumps ${Math.round(d)} levels in brightness`, evidence: ['decoded frames either side of the cut'], at: [r2(Math.max(0, p.start - 0.5)), r2(p.start + 0.5)] });
+      else if (d > 35) {
+        const exp = mean(after) > mean(before) ? -0.25 : 0.25;
+        add({ code: 'colour-mismatch', class: 'advisory', msg: `cut at ${r2(p.start)} s shifts brightness ${Math.round(d)} levels`, evidence: [`frame mean ${Math.round(mean(before))} -> ${Math.round(mean(after))}`], at: [r2(Math.max(0, p.start - 0.5)), r2(p.start + 0.5)], fixOps: [{ op: 'color', clip: p.clip.id, exposure: exp }] });
+      }
+      const rCorr = grayPearson(before, after);
+      if (rCorr > 0.88 && Math.abs((p.clip.base ?? 1) - (prev.clip.base ?? 1)) < 0.08) {
+        repCuts.push({ start: p.start, clipId: p.clip.id, src: p.clip.src });
+      }
+    }
+    // Check repetitive shot scale & jump cuts with identical framing.
+    const [OW, OH] = RATIOS[tl.settings.ratio];
+    const scaleSec: Record<'wide' | 'medium' | 'close', number> = { wide: 0, medium: 0, close: 0 };
+    for (const p of placed) {
+      const a = analyses.get(p.clip.src), pres = a?.inferred.presenter;
+      if (!a || !pres) continue;
+      const [cx, cy] = cropCentre(p.clip, p.clip.in);
+      const box = sourceToOutput(pres, { w: a.asset.w, h: a.asset.h }, { w: OW, h: OH }, cx, cy);
+      const area = box.w * box.h * (p.clip.base ?? 1) ** 2;
+      const band = area >= 0.28 ? 'close' : area >= 0.1 ? 'medium' : 'wide';
+      scaleSec[band] += p.dur;
+    }
+    const totScale = scaleSec.wide + scaleSec.medium + scaleSec.close;
+    const domBand = totScale > 0 ? (Object.entries(scaleSec).sort((x, y) => y[1] - x[1])[0] as ['wide' | 'medium' | 'close', number]) : undefined;
+    if (repCuts.length >= 2 || (domBand && totScale >= 12 && domBand[1] / totScale >= 0.7 && placed.length >= 3)) {
+      const fixOps = repCuts.filter((_, idx) => idx % 2 === 0).map((c) => {
+        const a = analyses.get(c.src);
+        const pres = a?.inferred.presenter;
+        return { op: 'frame', clip: c.clipId, base: 1.16, ...(pres && { focus: { x: pres.x, y: Math.max(0.25, pres.y - pres.h * 0.06) } }) };
+      });
+      add({
+        code: 'repetitive-framing',
+        class: repCuts.length >= 3 && totScale >= 18 ? 'objective' : 'advisory',
+        msg: `${repCuts.length} cut(s) share nearly identical framing${domBand ? ` (${Math.round((domBand[1] / Math.max(1e-6, totScale)) * 100)}% ${domBand[0]} shot)` : ''}; vary shot scale with frame ops`,
+        evidence: [repCuts.map((c) => `${r2(c.start)}s`).join(', ') || 'homogeneous shot scale across clips'],
+        at: [r2(origin), r2(end)],
+        ...(fixOps.length && { fixOps }),
+      });
     }
   }
   // ---- audio-video synchronization on the output: the rendered audio of up to 3 speech clips is cross-correlated with
@@ -108,7 +159,7 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
     meas.push(`${q.clip.id}: ${Math.round(m.offset * 1000)} ms (r ${m.corr})`);
     if (Math.abs(m.offset) > 2 / tl.settings.fps) add({ code: 'audio-out-of-sync', class: 'objective', msg: `clip ${q.clip.id}: the rendered audio is ${Math.round(m.offset * 1000)} ms off its source`, evidence: [`sample cross-correlation r ${m.corr}`], at: [r2(q.start), r2(q.start + q.dur)] });
   }
-  if (meas.length) out.push({ code: 'av-sync-measured', class: 'advisory', severity: 'advisory', msg: `audio sync measured on the output: ${meas.join('; ')}`, evidence: ['informational: within tolerance unless audio-out-of-sync is reported'], detail: { measurements: meas } });
+  if (meas.length) out.push({ code: 'av-sync-measured', class: 'preference', severity: 'info', msg: `audio sync measured on the output: ${meas.join('; ')}`, evidence: ['informational: within tolerance unless audio-out-of-sync is reported'], detail: { measurements: meas } });
 
   // ---- decoded audio: sentence-level loudness consistency
   if (words.length >= 12) {

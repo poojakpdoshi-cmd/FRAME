@@ -63,7 +63,7 @@ export interface FootageAnalysis {
     moments: Moment[];
     /** Screen regions with the least motion and detail: candidate places for graphics. */
     quietRegions: (Box & { activity: number })[];
-    presenter?: Box & { confidence: number; basis: string };
+    presenter?: Box & { confidence: number; basis: string; headBox?: Box; eyeLine?: number };
     pacing: { cutsPerMinute: number; meanShotSec: number; label: 'low' | 'medium' | 'high' };
     subjects?: SemanticRecord['inferred']['subjects'];
     reframe?: SemanticRecord['inferred']['reframe'];
@@ -611,12 +611,36 @@ async function addAdapters(bin: string, file: string, a: FootageAnalysis, opts: 
     observed.textTracks = tt.tracks; inferred.textChanges = tt.changes;
   }
   inferred.events = eventCandidates(a, observed.tracks ?? [], inferred.textChanges ?? [], inferred.duplicates ?? []);
-  if (observed.faces?.some((f) => f.boxes.length)) {
+  const semPresId = inferred.subjects?.presenter ?? inferred.subjects?.primary;
+  const semTrack = semPresId ? observed.tracks?.find((t) => t.id === semPresId) : undefined;
+  const med = (xs: number[]) => { const s = [...xs].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)]! : 0.5; };
+  if (semTrack && semTrack.boxes.length && ((semTrack.faceSamples ?? 0) > 0 || inferred.subjects?.presenter)) {
+    const cxs = semTrack.boxes.map((b) => b[1] + b[3] / 2);
+    const cys = semTrack.boxes.map((b) => b[2] + b[4] / 2);
+    const ws = semTrack.boxes.map((b) => b[3]);
+    const hs = semTrack.boxes.map((b) => b[4]);
+    const px = r3(med(cxs)), py = r3(med(cys)), pw = r3(med(ws)), ph = r3(med(hs));
+    const faceRatio = (semTrack.faceSamples ?? 0) / Math.max(1, semTrack.n);
+    const conf = r3(Math.min(1, semTrack.coverage * Math.max(0.4, faceRatio)));
+    const headH = r3(Math.min(ph * 0.34, 0.28)), headY = r3(Math.max(0, py - ph / 2 + headH / 2));
+    inferred.presenter = {
+      x: px, y: py, w: pw, h: ph, confidence: conf,
+      basis: `semantic track ${semTrack.id} (${semTrack.n} samples, face ratio ${r3(faceRatio)})`,
+      headBox: { x: px, y: headY, w: r3(Math.min(pw, 0.36)), h: headH },
+      eyeLine: r3(Math.max(0, headY - headH * 0.12)),
+    };
+  } else if (observed.faces?.some((f) => f.boxes.length)) {
     // Presenter region: the most persistent face box across keyframes, expanded to head and shoulders.
     const all = observed.faces.flatMap((f) => f.boxes);
     const big = [...all].sort((a, b) => b.w * b.h - a.w * a.h)[0]!;
     const seen = observed.faces.filter((f) => f.boxes.some((b) => Math.abs(b.x - big.x) < 0.1 && Math.abs(b.y - big.y) < 0.1)).length;
-    inferred.presenter = { x: big.x, y: r3(Math.min(1, big.y + big.h * 0.6)), w: r3(Math.min(1, big.w * 2.2)), h: r3(Math.min(1, big.h * 2.6)), confidence: r3(seen / observed.faces.length), basis: `face box persistent in ${seen}/${observed.faces.length} keyframes, expanded to head and shoulders` };
+    inferred.presenter = {
+      x: big.x, y: r3(Math.min(1, big.y + big.h * 0.6)), w: r3(Math.min(1, big.w * 2.2)), h: r3(Math.min(1, big.h * 2.6)),
+      confidence: r3(seen / observed.faces.length),
+      basis: `face box persistent in ${seen}/${observed.faces.length} keyframes, expanded to head and shoulders`,
+      headBox: { x: big.x, y: big.y, w: big.w, h: big.h },
+      eyeLine: r3(Math.max(0, big.y - big.h * 0.15)),
+    };
   }
   return a;
 }

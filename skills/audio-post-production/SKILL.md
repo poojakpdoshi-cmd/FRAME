@@ -1,26 +1,23 @@
 ---
 name: audio-post-production
-description: Mix speech, synthesized SFX, sidechain-ducked music, and loudness normalization in FRAME.
+description: Clean dialogue, mix beat-aware ducked music beds, add subtle SFX, and master loudness in FRAME.
 ---
 
 # Audio Post-Production
 
 ## When & Why
-Use to balance dialogue, add subtle transition/emphasis SFX, duck background music, and meet loudness targets.
+Use to polish dialogue clarity, balance background music cleanly beneath speech, accentuate visual entrances subtly, and hit platform LUFS/true-peak targets.
 
-## How (Supported Operations)
-- `music` op: attach music bed with automatic `sidechaincompress` ducking under speech.
-- `sfx` op: 6 synthesized SFX (`pop`, `click`, `ding`, `whoosh`, `riser`, `swoosh`) at timeline anchors.
-- `loudness` op: target integrated LUFS (e.g. `-14`); triggers single-pass `loudnorm` when `< 0`.
-- `set` op: adjust clip `vol` (`0` to mute).
+## Supported Operations (`video_edit` & `frame.direction/2`)
+- **Dialogue Processing (`audio` op)**: `eq` (`dialogue|warm|crisp`), `denoise` (`0..1`), `deess` (`0..1`), `comp` (`light|medium|heavy`), `hp`/`lp` filter cutoffs, `fadeIn`/`fadeOut`.
+- **Mastering (`audio` / `loudness` op)**: platform presets `target` (`reels|shorts|tiktok|youtube|podcast|broadcast|cinema`), explicit `lufs`, `tp` true-peak ceiling, `lra`, `twoPass:true` two-pass `loudnorm`, `limiter`.
+- **Music & Beat Sync (`music` op & `beatGrid`)**: attach `music {src, vol, duck, fade}` using word/speech `duckEnvelope` modulation and `beatGrid()` BPM/onset extraction so cuts and entrances land on beats (`musicLufs`).
+- **SFX (`sfx` op & `soundCues`)**: subtle `pop`, `click`, `ding`, `whoosh`, `riser`, `swoosh` at verified transitions or graphic entrances (`no-music-bed` & `unmotivated-sfx` QA checks).
 
-## Limitations & Future Capabilities
-- Audio transitions use `acrossfade` with triangular (`tri`) curve.
-- **Planned (Phase 3)**: Dialogue HPF/EQ/de-essing/noise reduction, two-pass `loudnorm` mastering, and beat-synchronized cuts.
-
-## Common Mistakes & Prohibitions
-- Leaving `sfx` too loud relative to dialogue or overusing `pop`/`whoosh` on every cut.
-- Claiming audio quality without verifying stream presence, duration, and loudness.
+## Craft Standards & Prohibitions
+- **Platform Loudness Targets**: `-14 LUFS` (Reels/Shorts/TikTok/YouTube), `-16 LUFS` (Podcast), `-23/-24 LUFS` (Broadcast); keep true peak `<= -1.0 dBTP`.
+- **Never drown dialogue**: music beds must sit well under speech (`~ -24 to -18 dB` before ducking) and duck cleanly on active speech (`duck: true`).
+- **No spam SFX**: trigger SFX only where a visual transition or emphasis lands.
 
 ## Required Validation
-Check `ffprobe` audio stream presence/duration and verify loudness/true-peak (`<= -1.0 dBTP` target, `~ -14 LUFS` for web) via `measureLoudness` or `ffmpeg loudnorm` stats.
+Verify `video_inspect {what:"qa"}` reports measured `lufs`, true peak `<= -1.0 dBTP`, A/V sync offset within tolerance, and non-missing music bed when required.

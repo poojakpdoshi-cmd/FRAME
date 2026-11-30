@@ -16,7 +16,7 @@ import { layout, resolveRef, RATIOS, type Timeline, type Effect } from '../../co
 import type { FootageAnalysis, Box } from '../../media/src/footage.ts';
 import { boxAt, centreToOffset, type Track } from '../../media/src/semantic.ts';
 
-export interface FootageFinding { code: 'graphics-over-presenter' | 'captions-over-presenter' | 'crop-cuts-presenter' | 'repetitive-zoom' | 'missing-moment' | 'graphics-over-subject' | 'crop-cuts-subject' | 'overlay-over-subject'; severity: 'advisory'; msg: string; detail?: Record<string, unknown>; fix?: string }
+export interface FootageFinding { code: 'graphics-over-presenter' | 'captions-over-presenter' | 'crop-cuts-presenter' | 'repetitive-zoom' | 'missing-moment' | 'graphics-over-subject' | 'crop-cuts-subject' | 'overlay-over-subject' | 'unused-frame-space' | 'presenter-check-skipped' | 'overexposed-source' | 'flat-static-source'; severity: 'advisory'; msg: string; detail?: Record<string, unknown>; fix?: string; at?: [number, number]; fixOps?: Record<string, unknown>[] }
 
 const overlapFrac = (a: Box, b: Box) => {
   const w = Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2));
@@ -132,6 +132,44 @@ export function footageFindings(tl: Timeline, analyses: Map<string, FootageAnaly
     for (const m of a.inferred.moments) {
       if (m.confidence < 0.7) continue;
       if (!clips.some((c) => m.t >= c.in && m.t <= c.out)) out.push({ code: 'missing-moment', severity: 'advisory', msg: `${src} moment ${m.id} at ${m.t}s (${m.evidence.join('; ')}) is not in the edit`, detail: { src, moment: m.id, t: m.t, confidence: m.confidence } });
+    }
+  }
+  // Empty negative space / excessive headroom (e.g. >35% empty wall above speaker) & quality/obstruction visibility checks.
+  for (const p of placed) {
+    const a = analyses.get(p.clip.src);
+    if (!a) continue;
+    const pres = a.inferred.presenter;
+    const hasOverlays = (tl.scenes?.length ?? 0) > 0 || tl.broll.length > 0 || tl.captions.style !== 'none';
+    if ((!pres || pres.confidence < 0.4) && hasOverlays && !(a.observed.tracks ?? []).some((t) => t.label === 'person')) {
+      out.push({ code: 'presenter-check-skipped', severity: 'advisory', msg: `clip ${p.clip.id}: presenter obstruction checks skipped (no face/presenter box measured)`, detail: { clip: p.clip.id, reason: a.capabilities.faces?.status ?? 'low confidence' }, at: [+p.start.toFixed(2), +(p.start + p.dur).toFixed(2)] });
+    }
+    if (pres && pres.confidence >= 0.4) {
+      const outP = sourceToOutput(pres, { w: a.asset.w, h: a.asset.h }, { w: W, h: H }, p.clip.cx, p.clip.cy);
+      const top = outP.y - outP.h / 2;
+      const topQuiet = (a.inferred.quietRegions ?? []).filter((q) => q.y < 0.35 && q.activity < 0.15).reduce((s, q) => s + q.w * q.h, 0);
+      const hasTopScene = (tl.scenes ?? []).some((sc) => { const at = typeof sc.spec.at === 'number' ? sc.spec.at : NaN; return at < p.start + p.dur && at + sc.spec.duration > p.start && sc.spec.layers.some((l) => l.y < 0.35); });
+      if ((top > 0.35 || topQuiet > 0.25) && !hasTopScene && p.dur >= 3) {
+        const nextCy = Math.max(0.05, Math.min(0.95, p.clip.cy + 0.12));
+        out.push({
+          code: 'unused-frame-space', severity: 'advisory',
+          msg: `clip ${p.clip.id}: ${Math.round(Math.max(top, topQuiet) * 100)}% of upper frame is unused negative space with no graphic placed there`,
+          detail: { clip: p.clip.id, headroom: +top.toFixed(2), topQuiet: +topQuiet.toFixed(2) },
+          at: [+p.start.toFixed(2), +(p.start + p.dur).toFixed(2)],
+          fixOps: [{ op: 'frame', clip: p.clip.id, base: 1.18, focus: { x: outP.x, y: nextCy } }],
+        });
+      }
+    }
+    // Exposed / flat static clip flags from observed quality.
+    const over = (a.observed.quality ?? []).find((q) => { const sh = a.observed.shots.find((s) => s.id === q.shot); return sh && sh.t0 < p.clip.out && sh.t1 > p.clip.in && q.flags.includes('overexposed'); });
+    if (over && !p.clip.color) {
+      out.push({ code: 'overexposed-source', severity: 'advisory', msg: `clip ${p.clip.id}: source shot ${over.shot} has clipped highlights (overexposed); roll off highlights`, detail: { clip: p.clip.id, shot: over.shot }, at: [+p.start.toFixed(2), +(p.start + p.dur).toFixed(2)], fixOps: [{ op: 'color', clip: p.clip.id, exposure: -0.35, highlights: -0.45 }] });
+    }
+    if (p.dur >= 5 && p.clip.base <= 1.02 && !p.clip.zoom?.length) {
+      const mWin = a.observed.motion.slice(Math.floor(p.clip.in * 2), Math.ceil(p.clip.out * 2));
+      const meanM = mWin.length ? mWin.reduce((s, v) => s + v, 0) / mWin.length : 1;
+      if (meanM < 0.6 && (tl.scenes?.length ?? 0) === 0 && tl.broll.length === 0) {
+        out.push({ code: 'flat-static-source', severity: 'advisory', msg: `clip ${p.clip.id}: low visual movement (motion ${meanM.toFixed(1)}) for ${p.dur.toFixed(1)}s without overlays or framing change`, detail: { clip: p.clip.id, motion: +meanM.toFixed(2) }, at: [+p.start.toFixed(2), +(p.start + p.dur).toFixed(2)] });
+      }
     }
   }
   return out;

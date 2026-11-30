@@ -33,6 +33,12 @@ const intents: Record<string, Record<string, unknown>> = {
   kinetic_list: { title: 'Avoid', strike: true, mark: 'x', items: [{ text: 'Purple gradients', t: 0.2, swatch: ['#7C3AED', '#DB2777'] }, { text: 'Cyberpunk neon', t: 1 }, { text: 'Generic hero sections', t: 1.8 }] },
   animated_diagram: { nodes: ['Footage', 'Understand', 'Compile', 'Render', 'Inspect'] },
   dynamic_chart: { title: 'Tokens per edit', chart: { chartType: 'bar', data: [{ label: 'Scripts', value: 18187 }, { label: 'FRAME', value: 217 }] } },
+  keyword_pop: { title: 'Three times faster' },
+  chapter_card: { title: 'How It Works', subtitle: 'Local pipeline overview', sectionNumber: 2 },
+  pull_quote: { title: 'Every creative cut should earn its place.', subtitle: 'FRAME Quality Standard' },
+  stat_counter: { stat: { value: 3, unit: 'x', label: 'Faster turnaround' } },
+  compare: { compare: { leftTitle: 'Before', leftPoints: ['Raw cuts', 'Zero visuals'], rightTitle: 'After', rightPoints: ['Tight pacing', 'Product UI proofs'] } },
+  end_card: { title: 'Try Stitch today', subtitle: 'Link in description' },
 };
 
 function check(spec: unknown, ratio: '9:16' | '16:9') {

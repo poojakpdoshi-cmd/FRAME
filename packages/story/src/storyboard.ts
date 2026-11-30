@@ -32,9 +32,15 @@ function wrap(value: string, width: number): string {
   }, []).join('\n');
 }
 
-export function compileStoryboard(input: unknown) {
+export function compileStoryboard(input: unknown, design?: { text?: string; accent?: string; accent2?: string; panel?: string; headFamily?: string; bodyFamily?: string }) {
   const parsed = storyboardSchema.parse(input);
   if (!parsed.ok) throw new TmepError('E_INPUT', parsed.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; '));
+  const textCol = (design?.text ?? '#F2F6FF').slice(0, 7);
+  const accentCol = (design?.accent ?? '#70DAC4').slice(0, 7);
+  const cardA = (design?.panel ?? '#214B4B').slice(0, 7);
+  const cardB = (design?.accent2 ?? '#293C69').slice(0, 7);
+  const headFont = design?.headFamily ?? 'bold';
+  const bodyFont = design?.bodyFamily ?? 'bold';
   let frames = 0;
   const scenes = parsed.value.scenes.map((scene, i) => {
     const at = frames / STORYBOARD_FPS;
@@ -66,8 +72,8 @@ export function compileStoryboard(input: unknown) {
     });
     const visual = scene.template === 'custom' ? scene.visual : scene.template === 'comparison' ? {
       styles: [
-        { id: 'type', size: 52, font: 'bold', color: '#F2F6FF' },
-        { id: 'upper', color: '#214B4B' }, { id: 'lower', color: '#293C69' },
+        { id: 'type', size: 52, font: bodyFont, color: textCol },
+        { id: 'upper', color: cardA }, { id: 'lower', color: cardB },
       ],
       layers: [scene.first, scene.second].flatMap((value, n) => {
         const y = .38 + n * .22;
@@ -81,8 +87,8 @@ export function compileStoryboard(input: unknown) {
     } : {
       // Phone-legible sizes; labels wrap inside boxes sized for the planner's label limits.
       styles: [
-        { id: 'head', size: 60, font: 'bold', color: '#F2F6FF' },
-        { id: 'type', size: 48, font: 'bold', color: '#F2F6FF' }, { id: 'accent', color: '#70DAC4' },
+        { id: 'head', size: 60, font: headFont, color: textCol },
+        { id: 'type', size: 48, font: bodyFont, color: textCol }, { id: 'accent', color: accentCol },
       ],
       layers: scene.template === 'process' ? [
         text('title', wrap(scene.title, 22), .20, 0, 'head', .13),

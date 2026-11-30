@@ -1,12 +1,15 @@
 /**
  * MCP tool definitions. Designed for token economy and interoperability:
- *  - 9 tools; names match ^[a-zA-Z0-9_-]{1,64}$ (Claude, Antigravity, OpenAI reject dots)
+ *  - 10 tools; names match ^[a-zA-Z0-9_-]{1,64}$ (Claude, Antigravity, OpenAI reject dots)
  *    and stay short so "server + tool" fits Cursor's 60-char limit.
  *  - Short descriptions; detailed references are fetched on demand via video_help.
  *  - Every tool accepts optional `project` (path; defaults to TMEP_PROJECT or the
  *    server's working directory) and `detail` (minimal|standard|debug).
  */
 import { obj, str, num, bool, oneOf, arr, any, union, record, type Schema } from '../../core/src/schema.ts';
+import { BEAT_KINDS } from '../../engine/src/direction.ts';
+import { GENRES } from '../../story/src/director.ts';
+import { PRESET_KINDS } from '../../story/src/presets.ts';
 
 const project = { project: str().optional() };
 const detail = { detail: oneOf(['minimal', 'standard', 'debug'] as const).optional() };
@@ -28,20 +31,20 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'video_reference',
-    description: 'Analyze imported reference video for hard-cut timestamps and pacing. Cached, compact output; not full visual style analysis.',
-    schema: obj({ asset: str({ min: 1 }), threshold: num({ min: 0.05, max: 0.8 }).optional(), sampleFps: num({ min: 2, max: 30 }).optional(),
+    description: 'Analyze imported reference video for cut pacing, shot-scale distribution, and visual color palette (style:true). Cached, compact output.',
+    schema: obj({ asset: str({ min: 1 }), style: bool().optional(), threshold: num({ min: 0.05, max: 0.8 }).optional(), sampleFps: num({ min: 2, max: 30 }).optional(),
       maxSeconds: num({ min: 1, max: 300 }).optional(), minGapSec: num({ min: 0.1, max: 2 }).optional(), ...project, ...detail }),
     annotations: { readOnlyHint: true },
   },
   {
     name: 'video_transcribe',
-    description: 'Local speech-to-text, word timestamps, cached. Pass asset or assets[] (batch). engine auto|whisper.cpp|faster-whisper|import(file=srt/vtt/json).',
-    schema: obj({ asset: str().optional(), assets: arr(str()).optional(), engine: str().optional(), lang: str().optional(), model: str().optional(), file: str().optional(), prompt: str().optional(), force: bool().optional(), wait: num().optional(), ...project }),
+    description: 'Local speech-to-text, word timestamps, cached. Pass asset or assets[] (batch), glossary[] for proper nouns/jargon, or file(srt/vtt/json). engine auto|whisper.cpp|faster-whisper|import.',
+    schema: obj({ asset: str().optional(), assets: arr(str()).optional(), engine: str().optional(), lang: str().optional(), model: str().optional(), file: str().optional(), prompt: str().optional(), glossary: arr(str()).optional(), force: bool().optional(), wait: num().optional(), ...project }),
   },
   {
     name: 'video_plan',
-    description: 'Build an edit from transcript+template, compile high-level intent, or compile script/storyboard JSON. off: sfx,graphics,zooms,transitions. mode=structured: inspectable plan from footage intelligence (action build|show|refresh|override|compile; asset, task, overrides {itemId: accept|drop|{ops}}, dryRun, rebase, semantic). mode=produce: persistent production pipeline (asset, or assets:[...] for a multi-source/long-form production: index, sync, takes, chapters, narrative order; sections chapters|selection|sources|longform; constraints.chapters {drop,order} revises chapters; direction {mode augment|replace, transitions auto|director, beats:[{at:"@phrase"|{sentence:"src:n"}|w:N|seconds, kind title|keyword|lower_third|card|split|pip|chart|steps|ui|callout|broll|punch|transition|sfx|preserve, d, title, subtitle, label, asset, chart, nodes, clicks, target, type, why}]} lets an AI director decide beat by beat (section script gives anchors; section direction reports each beat)) ingest→…→preview→inspect→correct→final (action start|resume|revise|status|report|approve|fulfill; id, asset, genre informative|cinematic|sports|podcast|product|educational, goal, constraints {target, ratio, captions, zooms, graphics, transitions, music, keep, avoid, allowLook, approvedRegions, maxEffectsPerMinute}, reference asset, overrides {stage:{skip|ops|drop}}, until stage, profile name to reuse, name for approve, section ask|decisions|quality|critique|routes|timeline|requirements|stage:<name> for one part; fulfill requirement=r-oN with path (a genuine capture) or url (constraints.capture {hosts,urls} authorizes FRAME\'s own signed-out browser capture); detail minimal for a compact answer, memoryMB render memory budget); only changed stages recompute.',
-    schema: obj({ reference: str().optional(), src: union([str(), arr(str())]).optional(), template: str().optional(), target: num().optional(), ratio: str().optional(), title: str().optional(), sub: str().optional(), music: str().optional(), captions: record(any()).optional(), off: arr(str()).optional(), script: str().optional(), storyboard: record(any()).optional(), intent: record(any()).optional(), dryRun: bool().optional(), wpm: num().optional(), narration: str().optional(), mode: str().optional(), action: str().optional(), asset: str().optional(), task: str().optional(), overrides: record(any()).optional(), rebase: bool().optional(), semantic: bool().optional(), id: str().optional(), genre: str().optional(), goal: str().optional(), constraints: record(any()).optional(), until: str().optional(), section: str().optional(), profile: str().optional(), name: str().optional(), memoryMB: num().optional(), requirement: str().optional(), path: str().optional(), url: str().optional(), assets: arr(str()).optional(), direction: any().optional(), ...project }),
+    description: `Build an edit from transcript+template, compile high-level intent/presets (${PRESET_KINDS.join('|')}), or compile script/storyboard JSON. off: sfx,graphics,zooms,transitions. mode=structured: inspectable plan from footage intelligence (action build|show|refresh|override|compile). mode=produce: persistent pipeline ingest->...->preview->inspect->correct->final (action start|resume|revise|status|report|approve|fulfill|capture|critique; asset or assets[]; genre ${GENRES.join('|')}; goal; understanding (frame.understanding/1); direction (frame.direction/2, beats:[{at, kind ${BEAT_KINDS.join('|')}, ...}]); capture uses url, hosts, selector, title, tags; critique submits findings[] from video_inspect {what:"review"}; constraints, reference, overrides, until, section).`,
+    schema: obj({ reference: str().optional(), src: union([str(), arr(str())]).optional(), template: str().optional(), target: num().optional(), ratio: str().optional(), title: str().optional(), sub: str().optional(), music: str().optional(), captions: record(any()).optional(), off: arr(str()).optional(), script: str().optional(), storyboard: record(any()).optional(), intent: record(any()).optional(), dryRun: bool().optional(), wpm: num().optional(), narration: str().optional(), mode: str().optional(), action: str().optional(), asset: str().optional(), task: str().optional(), overrides: record(any()).optional(), rebase: bool().optional(), semantic: bool().optional(), id: str().optional(), genre: str().optional(), goal: any().optional(), constraints: record(any()).optional(), until: str().optional(), section: str().optional(), profile: str().optional(), name: str().optional(), memoryMB: num().optional(), requirement: str().optional(), path: str().optional(), url: str().optional(), hosts: arr(str()).optional(), selector: str().optional(), tags: arr(str()).optional(), assets: arr(str()).optional(), direction: any().optional(), understanding: any().optional(), findings: arr(any()).optional(), ...project }),
   },
   {
     name: 'video_edit',
@@ -50,8 +53,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'video_inspect',
-    description: 'Selective state read. what project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|footage|brief|library (action list|search find=query|dups|recommend asset=v1). qa: pass file for a rendered MP4; renderedRange=[start,end] uses the actual span returned by a segment render. Includes an evidence-backed critique with explicit coverage limits. footage/brief: local analysis of a video asset (cached); brief task informative|sports|cinematic|product|podcast|educational|generic; faces/ocr use local OpenCV/tesseract; temporalText = OCR every second; semantic = local MediaPipe objects/pose/tracking/scene types (models via video_doctor).',
-    schema: obj({ what: str().optional(), asset: str().optional(), from: num().optional(), to: num().optional(), find: str().optional(), words: bool().optional(), max: num().optional(), rev: num().optional(), scene: str().optional(), spec: record(any()).optional(), file: str().optional(), renderedRange: arr(num({ min: 0 }), { min: 2, max: 2 }).optional(), targetLufs: num().optional(), task: str().optional(), faces: bool().optional(), ocr: bool().optional(), temporalText: bool().optional(), semantic: bool().optional(), gestures: bool().optional(), action: str().optional(), kind: str().optional(), minScore: num().optional(), product: str().optional(), force: bool().optional(), maxSeconds: num().optional(), ...project, ...detail }),
+    description: 'Selective state read. what project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|review|footage|brief|library (action list|search|locate find=query|dups|recommend asset=v1). review: renders >=540px beat-aligned PNG frames + contact sheet + rubric for multimodal critique (width). qa: rendered MP4 inspection + creative critique (pass genre/goal/direction/glossary). footage/brief: cached local vision/audio/semantic analysis.',
+    schema: obj({ what: str().optional(), asset: str().optional(), from: num().optional(), to: num().optional(), find: str().optional(), words: bool().optional(), max: num().optional(), rev: num().optional(), scene: str().optional(), spec: record(any()).optional(), file: str().optional(), renderedRange: arr(num({ min: 0 }), { min: 2, max: 2 }).optional(), targetLufs: num().optional(), width: num().optional(), task: str().optional(), genre: str().optional(), goal: any().optional(), direction: any().optional(), glossary: arr(str()).optional(), faces: bool().optional(), ocr: bool().optional(), temporalText: bool().optional(), semantic: bool().optional(), gestures: bool().optional(), action: str().optional(), kind: str().optional(), minScore: num().optional(), product: str().optional(), force: bool().optional(), maxSeconds: num().optional(), ...project, ...detail }),
     annotations: { readOnlyHint: true },
   },
   {
@@ -66,7 +69,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'video_help',
-    description: 'Reference: workflow|ops|anchors|presets|templates|sfx|icons|captions|storyboard|scene.',
+    description: 'Reference: workflow|production|direction|design|motion|ops|anchors|presets|templates|sfx|icons|captions|storyboard|scene.',
     schema: obj({ topic: str().optional(), schema: bool().optional() }),
     annotations: { readOnlyHint: true },
   },

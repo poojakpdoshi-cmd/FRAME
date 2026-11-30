@@ -135,8 +135,8 @@ export function soundCues(entrances: { t: number; id: string }[], words: WordLik
     if ((o.quiet ?? []).some(([a, b]) => e.t >= a && e.t <= b)) { skipped.push({ for: e.id, why: 'quiet, preserved moment: silence serves it' }); continue; }
     if (e.t - last < (o.gap ?? 4)) { skipped.push({ for: e.id, why: `another cue ${r2(e.t - last)} s earlier` }); continue; }
     if (onWord && density > 2.2) { skipped.push({ for: e.id, why: `lands on a spoken word in dense speech (${r2(density)} words/s): it would mask dialogue` }); continue; }
-    const vol = density > 1.5 ? 0.22 : density > 0 ? 0.3 : 0.4;
-    cues.push({ at: r2(e.t), kind: o.kind, vol, for: e.id, why: density ? `entrance in a speech gap (${r2(density)} words/s nearby): a subtle cue at ${vol}` : 'entrance without speech: a clear cue' });
+    const vol = density > 1.5 ? -24 : density > 0 ? -20 : -16;
+    cues.push({ at: r2(e.t), kind: o.kind, vol, for: e.id, why: density ? `entrance in a speech gap (${r2(density)} words/s nearby): a subtle cue at ${vol} dB` : `entrance without speech: a clear cue at ${vol} dB` });
     last = e.t;
   }
   return { cues, skipped };

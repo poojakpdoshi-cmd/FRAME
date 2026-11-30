@@ -15,18 +15,64 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { TmepError } from '../../core/src/index.ts';
 
+import { tmpdir as _osTmpdir } from 'node:os';
+import { ChromePage, findChrome } from './chrome.ts';
+import { ffmpegInfo } from './ffmpeg.ts';
+import { run as _runExec } from './exec.ts';
+
+export interface CaptureRegion { text: string; role: string; box: { x: number; y: number; w: number; h: number } }
+export interface CaptureMarker { t: number; label: string; box?: { x: number; y: number; w: number; h: number } }
+export interface CaptureStep {
+  action: 'click' | 'type' | 'scroll' | 'hover' | 'wait';
+  selector?: string;
+  text?: string;
+  value?: string;
+  holdMs?: number;
+}
 export interface CaptureOptions {
   /** Hosts the user authorized for capture (exact hostnames). */
   hosts: string[];
   viewport?: { w: number; h: number };
+  deviceScaleFactor?: number;
+  mobile?: boolean;
+  colorScheme?: 'dark' | 'light';
+  fullPage?: boolean;
   /** CSS selector of the interface region to capture (else the viewport). */
   selector?: string;
-  /** CSS selector to highlight (an outline drawn on the page; recorded as an annotation). */
+  waitFor?: string;
+  scrollTo?: string | number;
+  /** CSS selector whose bounding box is recorded as highlightBox (does not paint cyan pixels unless bakeHighlight is true). */
   highlight?: string;
+  bakeHighlight?: boolean;
+  /** CSS selectors whose contents are redacted in the rendered DOM before capture. */
+  redact?: string[];
+  steps?: CaptureStep[];
+  recordVideo?: boolean;
   timeoutMs?: number;
   maxBytes?: number;
 }
-export interface Capture { /** Requests refused by the network policy (SSRF guard). */ blocked: string[]; /** Visible text of the captured region (untrusted; used only to check it shows what was asked). */ text: string; file: string; w: number; h: number; bytes: number; sha256: string; url: string; finalUrl: string; title: string; selector?: string; annotated: boolean; at: string }
+export interface Capture {
+  /** Requests refused by the network policy (SSRF guard). */
+  blocked: string[];
+  /** Visible text of the captured region (untrusted; used only to check it shows what was asked). */
+  text: string;
+  file: string;
+  kind?: 'image' | 'video';
+  w: number;
+  h: number;
+  dur?: number;
+  bytes: number;
+  sha256: string;
+  url: string;
+  finalUrl: string;
+  title: string;
+  selector?: string;
+  annotated: boolean;
+  highlightBox?: { x: number; y: number; w: number; h: number };
+  regions?: CaptureRegion[];
+  markers?: CaptureMarker[];
+  at: string;
+}
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -96,23 +142,282 @@ async function loadPlaywright(): Promise<any> {
   try { return createRequire(import.meta.url)(name); } catch { return undefined; }
 }
 
-/** Is a local Playwright + Chromium available? (capability discovery; no install, no download). */
-export async function browserCapability(): Promise<{ available: boolean; why: string }> {
+/** Is a local Playwright or Chromium/Edge CDP browser available? (capability discovery; no install, no download). */
+export async function browserCapability(): Promise<{ available: boolean; why: string; engine?: 'playwright' | 'cdp' }> {
   const pw = await loadPlaywright();
-  return pw?.chromium ? { available: true, why: 'local Playwright + Chromium' } : { available: false, why: 'Playwright is not installed on this machine' };
+  if (pw?.chromium) return { available: true, why: 'local Playwright + Chromium', engine: 'playwright' };
+  const bin = findChrome();
+  if (bin) return { available: true, why: `local Chromium/Edge via CDP (${path.basename(bin)})`, engine: 'cdp' };
+  return { available: false, why: 'neither Playwright nor a Chromium/Edge executable was found' };
+}
+
+function inspectDomScript(selector: string | undefined, highlight: string | undefined, redact: string[]): string {
+  return `(() => {
+    const sel = ${JSON.stringify(selector ?? null)};
+    const hl = ${JSON.stringify(highlight ?? null)};
+    const red = ${JSON.stringify(redact)};
+    for (const r of red) {
+      try {
+        document.querySelectorAll(r).forEach((el) => {
+          el.style.setProperty('filter', 'blur(8px)', 'important');
+          el.style.setProperty('color', 'transparent', 'important');
+          el.style.setProperty('background', '#0f172a', 'important');
+          el.style.setProperty('border-radius', '4px', 'important');
+          if ('value' in el && typeof el.value === 'string') el.value = '••••••••';
+          if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', '[redacted]');
+          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let n;
+          while ((n = tw.nextNode())) {
+            if (n.nodeValue && n.nodeValue.trim()) n.nodeValue = '\\u2022'.repeat(Math.min(12, n.nodeValue.trim().length));
+          }
+        });
+      } catch {}
+    }
+    const root = sel ? document.querySelector(sel) : null;
+    if (sel && !root) return { missingSelector: sel };
+    const rr = root ? root.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const rw = Math.max(1, rr.width), rh = Math.max(1, rr.height);
+    const norm = (box) => ({
+      x: Math.max(0, Math.min(1, Number(((box.left + box.width / 2 - rr.left) / rw).toFixed(4)))),
+      y: Math.max(0, Math.min(1, Number(((box.top + box.height / 2 - rr.top) / rh).toFixed(4)))),
+      w: Math.max(0.01, Math.min(1, Number((box.width / rw).toFixed(4)))),
+      h: Math.max(0.01, Math.min(1, Number((box.height / rh).toFixed(4)))),
+    });
+    const hasPw = !!document.querySelector('input[type="password"]');
+    const bodyText = (document.body?.innerText || '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim();
+    const wordCount = bodyText ? bodyText.split(/\\s+/).length : 0;
+    const isAuthUrl = /\\/(login|signin|sign-in|auth|sso|oauth)(\\/|$|\\?)/i.test(location.pathname) || /accounts\\.google\\.com|login\\.microsoftonline\\.com/i.test(location.hostname);
+    if (hasPw && (isAuthUrl || wordCount < 90)) return { authRequired: true, authReason: 'login page detected' };
+    const regions = [];
+    const seen = new Set();
+    const els = document.querySelectorAll('button,a,h1,h2,h3,[role=button],[role=tab],[role=menuitem],input,select,textarea,pre,code,table,[data-testid],[aria-label]');
+    for (const el of els) {
+      if (regions.length >= 200) break;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width < 8 || b.height < 8 || b.right < rr.left || b.left > rr.left + rw || b.bottom < rr.top || b.top > rr.top + rh) continue;
+      const txt = ((el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || '') + '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+      if (!txt) continue;
+      const role = el.getAttribute('role') || el.tagName.toLowerCase();
+      const box = norm(b);
+      const k = txt + ':' + box.x + ':' + box.y;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      regions.push({ text: txt, role, box });
+    }
+    let highlightBox = undefined;
+    if (hl) {
+      const hel = document.querySelector(hl);
+      if (hel) {
+        const hb = hel.getBoundingClientRect();
+        if (hb.width > 0 && hb.height > 0) highlightBox = norm(hb);
+      }
+    }
+    const text = ((root ? root.innerText : bodyText) || '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').slice(0, 20000);
+    return { title: (document.title || '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').slice(0, 120), text, regions, highlightBox, w: Math.round(rr.width), h: Math.round(rr.height), rect: { left: rr.left, top: rr.top, width: rr.width, height: rr.height } };
+  })()`;
+}
+
+function captureSize(o: CaptureOptions) {
+  const vw = Math.max(320, Math.min(3840, o.viewport?.w ?? (o.mobile ? 390 : 1440)));
+  const vh = Math.max(240, Math.min(2160, o.viewport?.h ?? (o.mobile ? 844 : 900)));
+  const dpr = Math.max(1, Math.min(3, o.deviceScaleFactor ?? (o.selector ? 2 : 2)));
+  return { vw, vh, dpr, timeout: Math.max(2000, Math.min(60_000, o.timeoutMs ?? 20_000)), maxBytes: o.maxBytes ?? (o.recordVideo || /\.mp4$/i ? 80 << 20 : 20 << 20) };
+}
+
+async function encodeCapturedFrames(framesDir: string, out: string, fps: number): Promise<{ dur: number; w: number; h: number }> {
+  const { ffmpeg } = await ffmpegInfo();
+  await fsp.mkdir(path.dirname(out), { recursive: true });
+  const r = await _runExec(ffmpeg, ['-v', 'error', '-y', '-framerate', String(fps), '-i', path.join(framesDir, '%04d.png'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { timeoutMs: 120_000 });
+  if (r.code !== 0) throw new TmepError('E_ENGINE_FAILED', `failed to encode captured recording: ${r.stderr.slice(0, 300)}`);
+  const files = (await fsp.readdir(framesDir)).filter((f) => f.endsWith('.png'));
+  return { dur: Math.round((files.length / fps) * 1000) / 1000, w: 0, h: 0 };
+}
+
+async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<Capture> {
+  const { vw, vh, dpr, timeout, maxBytes } = captureSize(o);
+  const allowed = new Set(o.hosts.map((h) => h.toLowerCase()));
+  const dnsCache = new Map<string, boolean>();
+  const blocked: string[] = [];
+  let redirectedOff = '', finalNav = '', rebound = '';
+  const page = await ChromePage.launch({ allowFileAccess: false });
+  const framesDir = (o.recordVideo || /\.mp4$/i.test(out)) ? await fsp.mkdtemp(path.join(_osTmpdir(), 'frame-cap-')) : undefined;
+  try {
+    await page.send('Page.enable');
+    await page.send('Runtime.enable');
+    await page.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => undefined);
+    const tree = (await page.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } };
+    const mainFrameId = tree.frameTree.frame.id;
+    await page.send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: dpr, mobile: !!o.mobile });
+    if (o.colorScheme) await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: o.colorScheme }] }).catch(() => undefined);
+    await page.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => { const allow = new Set(${JSON.stringify([...allowed])}); const Orig = window.WebSocket; window.WebSocket = function(u, p) { try { const h = new URL(u, location.href).hostname.toLowerCase(); if (!allow.has(h)) throw new DOMException('Blocked by capture policy', 'SecurityError'); } catch (e) { throw e; } return new Orig(u, p); }; window.WebSocket.prototype = Orig.prototype; })()`,
+    });
+    const inflight = new Set<Promise<void>>();
+    page.on('Fetch.requestPaused', (rawParams) => {
+      const params = rawParams as { requestId: string; request: { url: string; method: string; headers?: Record<string, string> }; resourceType?: string; frameId?: string };
+      const p = (async () => {
+        const { requestId, request, resourceType, frameId } = params;
+        const url = request.url;
+        if (url.startsWith('data:') || url.startsWith('blob:')) {
+          await page.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+          return;
+        }
+        const nav = resourceType === 'Document' && frameId === mainFrameId;
+        let h = ''; try { h = new URL(url).hostname.toLowerCase(); } catch { /* invalid */ }
+        if (nav) {
+          if (!allowed.has(h)) { blocked.push(url); redirectedOff = redirectedOff || url; await page.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => undefined); return; }
+          if (!(await authorizedNameIsPublic(h, dnsCache))) { blocked.push(url); rebound = rebound || h; await page.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => undefined); return; }
+        } else if (!(await subresourceAllowed(url, allowed, dnsCache))) {
+          blocked.push(url);
+          await page.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => undefined);
+          return;
+        }
+        try {
+          let next = url;
+          let resp = await fetch(next, { method: request.method || 'GET', headers: request.headers as Record<string, string> | undefined, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+          for (let hop = 0; resp.status >= 300 && resp.status < 400 && resp.headers.get('location'); hop++) {
+            next = new URL(resp.headers.get('location')!, next).href;
+            let nh = ''; try { nh = new URL(next).hostname.toLowerCase(); } catch { /* invalid */ }
+            const ok = hop < 5 && (nav ? allowed.has(nh) && /^https?:$/.test(new URL(next).protocol) && await authorizedNameIsPublic(nh, dnsCache) : await subresourceAllowed(next, allowed, dnsCache));
+            if (!ok) { blocked.push(next); if (nav) redirectedOff = redirectedOff || next; await page.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => undefined); return; }
+            resp = await fetch(next, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+          }
+          if (nav) finalNav = next;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          const responseHeaders: { name: string; value: string }[] = [];
+          resp.headers.forEach((value, name) => {
+            const lower = name.toLowerCase();
+            if (lower !== 'content-encoding' && lower !== 'content-length' && lower !== 'transfer-encoding') responseHeaders.push({ name, value });
+          });
+          await page.send('Fetch.fulfillRequest', { requestId, responseCode: resp.status, responseHeaders, body: buf.toString('base64') }).catch(() => undefined);
+        } catch {
+          await page.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }).catch(() => undefined);
+        }
+      })();
+      inflight.add(p);
+      void p.finally(() => inflight.delete(p));
+    });
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+    let loadFired = false;
+    page.on('Page.loadEventFired', () => { loadFired = true; });
+    const navRes = (await page.send('Page.navigate', { url: u.href }, { timeoutMs: timeout })) as { errorText?: string };
+    const deadline = Date.now() + timeout;
+    while (!loadFired && Date.now() < deadline && !redirectedOff && !rebound && !navRes.errorText) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    if (rebound) throw new TmepError('E_SECURITY', `authorized host ${rebound} resolves to a private address (DNS rebinding or an internal host)`, 'authorize the IP literal or a loopback name explicitly if an internal page is intended');
+    if (redirectedOff) throw new TmepError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
+    if (navRes.errorText && !finalNav) throw new TmepError('E_SECURITY', `navigation refused (${navRes.errorText})`);
+    for (let i = 0; i < 20 && inflight.size > 0; i++) await Promise.race([Promise.allSettled([...inflight]), new Promise((r) => setTimeout(r, 50))]);
+    if (o.waitFor) {
+      const waitDeadline = Date.now() + Math.min(timeout, 10_000);
+      while (Date.now() < waitDeadline) {
+        const found = await page.eval<boolean>(`!!(document.querySelector(${JSON.stringify(o.waitFor)}) || (document.body && document.body.innerText.includes(${JSON.stringify(o.waitFor)})))`).catch(() => false);
+        if (found) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    if (o.scrollTo !== undefined) {
+      await page.eval(typeof o.scrollTo === 'number'
+        ? `window.scrollTo({ top: ${Math.max(0, o.scrollTo)}, behavior: 'instant' })`
+        : `document.querySelector(${JSON.stringify(o.scrollTo)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`).catch(() => undefined);
+    }
+    const markers: CaptureMarker[] = [];
+    const wantVideo = Boolean(framesDir);
+    let frameIndex = 0;
+    const snapFrame = async () => {
+      if (!framesDir) return;
+      const r = (await page.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false })) as { data: string };
+      await fsp.writeFile(path.join(framesDir, `${String(frameIndex++).padStart(4, '0')}.png`), Buffer.from(r.data, 'base64'));
+    };
+    const fps = 10;
+    let simTime = 0;
+    if (wantVideo) await snapFrame();
+    for (const st of o.steps ?? []) {
+      let pt: { x: number; y: number; box?: { x: number; y: number; w: number; h: number } } | undefined;
+      if (st.selector) {
+        pt = await page.eval<typeof pt>(`(() => { const el = document.querySelector(${JSON.stringify(st.selector)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2, box: { x: Number(((b.left + b.width / 2) / window.innerWidth).toFixed(4)), y: Number(((b.top + b.height / 2) / window.innerHeight).toFixed(4)), w: Number((b.width / window.innerWidth).toFixed(4)), h: Number((b.height / window.innerHeight).toFixed(4)) } }; })()`).catch(() => undefined);
+      }
+      if ((st.action === 'click' || st.action === 'hover') && pt) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+        if (st.action === 'click') {
+          await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+        }
+      } else if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
+        if (pt) {
+          await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+        }
+        await page.send('Input.insertText', { text: String(st.text ?? st.value ?? '') });
+      } else if (st.action === 'scroll') {
+        await page.eval(`window.scrollBy({ top: ${Number(st.value ?? 320)}, behavior: 'instant' })`).catch(() => undefined);
+      }
+      if (st.selector || st.text) markers.push({ t: Math.round(simTime * 1000) / 1000, label: st.text ?? st.selector ?? st.action, ...(pt?.box && { box: pt.box }) });
+      const ticks = wantVideo ? Math.max(1, Math.round((st.holdMs ?? 500) / (1000 / fps))) : 1;
+      for (let ti = 0; ti < ticks; ti++) {
+        await new Promise((r) => setTimeout(r, wantVideo ? 100 : (st.holdMs ?? 150)));
+        if (wantVideo) { await snapFrame(); simTime += 1 / fps; }
+      }
+    }
+    const finalUrl = finalNav || await page.eval<string>('location.href').catch(() => u.href);
+    if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new TmepError('E_SECURITY', 'the page redirected to an unauthorized host');
+    if (o.highlight && o.bakeHighlight) {
+      await page.eval(`(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(`${o.highlight}{outline:4px solid #22D3EE !important;outline-offset:3px !important;border-radius:6px}`)}; document.head.appendChild(s); })()`).catch(() => undefined);
+    }
+    const info = await page.eval<{ missingSelector?: string; authRequired?: boolean; authReason?: string; title?: string; text?: string; regions?: CaptureRegion[]; highlightBox?: Capture['highlightBox']; w?: number; h?: number; rect?: { left: number; top: number; width: number; height: number } }>(inspectDomScript(o.selector, o.highlight, o.redact ?? []));
+    if (info?.authRequired) throw new TmepError('E_SECURITY', 'sign-in required: needs a user/agent capture', info.authReason ?? 'sign in locally or capture the screen manually and fulfill the requirement');
+    if (info?.missingSelector) throw new TmepError('E_NOT_FOUND', `selector ${info.missingSelector} not found on the page`);
+    await fsp.mkdir(path.dirname(out), { recursive: true });
+    let kind: 'image' | 'video' = 'image';
+    let dur: number | undefined;
+    if (framesDir) {
+      const enc = await encodeCapturedFrames(framesDir, out, fps);
+      kind = 'video'; dur = enc.dur;
+    } else {
+      const clip = o.selector && info?.rect ? { x: Math.max(0, info.rect.left), y: Math.max(0, info.rect.top), width: Math.max(1, info.rect.width), height: Math.max(1, info.rect.height), scale: 1 } : undefined;
+      const metrics = o.fullPage ? await page.send('Page.getLayoutMetrics').catch(() => undefined) as { cssContentSize?: { width: number; height: number } } | undefined : undefined;
+      const ssParams: Record<string, unknown> = { format: 'png', optimizeForSpeed: true, ...(clip ? { clip } : o.fullPage && metrics?.cssContentSize ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height, scale: 1 } } : {}) };
+      const r = (await page.send('Page.captureScreenshot', ssParams)) as { data: string };
+      const buf = Buffer.from(r.data, 'base64');
+      if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+      await fsp.writeFile(out, buf);
+    }
+    const buf = await fsp.readFile(out);
+    if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+    return {
+      blocked: blocked.slice(0, 50), text: info?.text ?? '', file: out, kind,
+      w: Math.round((info?.w ?? vw) * (kind === 'image' ? dpr : 1)), h: Math.round((info?.h ?? vh) * (kind === 'image' ? dpr : 1)),
+      ...(dur !== undefined && { dur }),
+      bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), url: u.href, finalUrl, title: info?.title ?? '',
+      ...(o.selector && { selector: o.selector }), annotated: Boolean(o.highlight && o.bakeHighlight),
+      ...(info?.highlightBox && { highlightBox: info.highlightBox }),
+      ...(info?.regions?.length && { regions: info.regions }),
+      ...(markers.length && { markers }),
+      at: new Date().toISOString(),
+    };
+  } finally {
+    page.close();
+    if (framesDir) await fsp.rm(framesDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 export async function captureUrl(raw: string, out: string, o: CaptureOptions): Promise<Capture> {
   const u = checkCaptureUrl(raw, o.hosts);
   const pw: { chromium: { launch: (o: Record<string, unknown>) => Promise<any> } } | undefined = await loadPlaywright();
-  if (!pw?.chromium) throw new TmepError('E_ENGINE_MISSING', 'browser capture needs a local Playwright + Chromium', 'or capture the screen yourself and fulfill the requirement with a file');
-  const vw = Math.max(320, Math.min(3840, o.viewport?.w ?? 1440)), vh = Math.max(240, Math.min(2160, o.viewport?.h ?? 900));
-  const timeout = Math.max(2000, Math.min(60_000, o.timeoutMs ?? 20_000)), maxBytes = o.maxBytes ?? 20 << 20;
+  if (!pw?.chromium) {
+    if (findChrome()) return captureWithCdp(u, out, o);
+    throw new TmepError('E_ENGINE_MISSING', 'browser capture needs a local Playwright or Chromium/Edge executable', 'or capture the screen yourself and fulfill the requirement with a file');
+  }
+  const { vw, vh, dpr, timeout, maxBytes } = captureSize(o);
   const exe = process.env.FRAME_CHROMIUM ?? (await fsp.access('/opt/pw-browsers/chromium').then(() => undefined, () => undefined));
   const browser = await pw.chromium.launch({ headless: true, ...(exe && { executablePath: exe }) });
   const allowed = new Set(o.hosts.map((h) => h.toLowerCase()));
+  const framesDir = (o.recordVideo || /\.mp4$/i.test(out)) ? await fsp.mkdtemp(path.join(_osTmpdir(), 'frame-cap-')) : undefined;
   try {
-    const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1, acceptDownloads: false, serviceWorkers: 'block' });
+    const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, isMobile: !!o.mobile, colorScheme: o.colorScheme, acceptDownloads: false, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     // Every main-frame navigation (including redirects) must stay on authorized hosts. Every other request (images,
     // scripts, fetch/XHR, iframes) may reach only authorized hosts or public internet hosts: loopback, private,
@@ -152,16 +457,64 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     if (redirectedOff) throw new TmepError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
     const finalUrl = finalNav || page.url();
     if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new TmepError('E_SECURITY', 'the page redirected to an unauthorized host');
-    if (o.highlight) await page.addStyleTag({ content: `${o.highlight}{outline:4px solid #22D3EE !important;outline-offset:3px !important;border-radius:6px}` }).catch(() => undefined);
+    if (o.waitFor) {
+      await page.waitForFunction(`Boolean(document.querySelector(${JSON.stringify(o.waitFor)}) || document.body?.innerText.includes(${JSON.stringify(o.waitFor)}))`, null, { timeout: Math.min(timeout, 10_000) }).catch(() => undefined);
+    }
+    if (o.scrollTo !== undefined) {
+      await page.evaluate(typeof o.scrollTo === 'number'
+        ? `window.scrollTo({ top: ${Math.max(0, o.scrollTo)}, behavior: 'instant' })`
+        : `document.querySelector(${JSON.stringify(o.scrollTo)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`).catch(() => undefined);
+    }
+    const markers: CaptureMarker[] = [];
+    let frameIndex = 0;
+    const fps = 10;
+    let simTime = 0;
+    const snap = async () => { if (framesDir) await page.screenshot({ path: path.join(framesDir, `${String(frameIndex++).padStart(4, '0')}.png`) }); };
+    if (framesDir) await snap();
+    for (const st of o.steps ?? []) {
+      const box = st.selector ? await page.locator(st.selector).first().boundingBox().catch(() => undefined) : undefined;
+      if (st.action === 'click' && st.selector) await page.locator(st.selector).first().click({ timeout: 5000 }).catch(() => undefined);
+      else if (st.action === 'hover' && st.selector) await page.locator(st.selector).first().hover({ timeout: 5000 }).catch(() => undefined);
+      else if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
+        if (st.selector) await page.locator(st.selector).first().fill(String(st.text ?? st.value ?? '')).catch(() => undefined);
+        else await page.keyboard.type(String(st.text ?? st.value ?? '')).catch(() => undefined);
+      } else if (st.action === 'scroll') await page.evaluate(`window.scrollBy({ top: ${Number(st.value ?? 320)}, behavior: 'instant' })`).catch(() => undefined);
+      if (st.selector || st.text) markers.push({ t: Math.round(simTime * 1000) / 1000, label: st.text ?? st.selector ?? st.action, ...(box && { box: { x: Number(((box.x + box.width / 2) / vw).toFixed(4)), y: Number(((box.y + box.height / 2) / vh).toFixed(4)), w: Number((box.width / vw).toFixed(4)), h: Number((box.height / vh).toFixed(4)) } }) });
+      const ticks = framesDir ? Math.max(1, Math.round((st.holdMs ?? 500) / (1000 / fps))) : 1;
+      for (let ti = 0; ti < ticks; ti++) { await new Promise((r) => setTimeout(r, framesDir ? 100 : (st.holdMs ?? 150))); if (framesDir) { await snap(); simTime += 1 / fps; } }
+    }
+    if (o.highlight && o.bakeHighlight) await page.addStyleTag({ content: `${o.highlight}{outline:4px solid #22D3EE !important;outline-offset:3px !important;border-radius:6px}` }).catch(() => undefined);
+    const info = await page.evaluate(inspectDomScript(o.selector, o.highlight, o.redact ?? []));
+    if (info?.authRequired) throw new TmepError('E_SECURITY', 'sign-in required: needs a user/agent capture', info.authReason ?? 'sign in locally or capture the screen manually and fulfill the requirement');
+    if (info?.missingSelector) throw new TmepError('E_NOT_FOUND', `selector ${info.missingSelector} not found on the page`);
     await fsp.mkdir(path.dirname(out), { recursive: true });
-    const target = o.selector ? await page.$(o.selector) : null;
-    if (o.selector && !target) throw new TmepError('E_NOT_FOUND', `selector ${o.selector} not found on the page`);
-    const buf: Buffer = target ? await target.screenshot({ type: 'png', timeout }) : await page.screenshot({ type: 'png', timeout });
+    let kind: 'image' | 'video' = 'image';
+    let dur: number | undefined;
+    if (framesDir) {
+      const enc = await encodeCapturedFrames(framesDir, out, fps);
+      kind = 'video'; dur = enc.dur;
+    } else {
+      const target = o.selector ? await page.$(o.selector) : null;
+      if (o.selector && !target) throw new TmepError('E_NOT_FOUND', `selector ${o.selector} not found on the page`);
+      const buf: Buffer = target ? await target.screenshot({ type: 'png', timeout }) : await page.screenshot({ type: 'png', fullPage: !!o.fullPage, timeout });
+      if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+      await fsp.writeFile(out, buf);
+    }
+    const buf = await fsp.readFile(out);
     if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
-    await fsp.writeFile(out, buf);
-    const box = target ? await target.boundingBox() : { width: vw, height: vh };
-    const title = String(await page.title().catch(() => '')).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 120);
-    const text = String(await (target ?? (await page.$('body')))?.innerText().catch(() => '') ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 20_000);
-    return { blocked: blocked.slice(0, 50), text, file: out, w: Math.round(box?.width ?? vw), h: Math.round(box?.height ?? vh), bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), url: u.href, finalUrl, title, ...(o.selector && { selector: o.selector }), annotated: !!o.highlight, at: new Date().toISOString() };
-  } finally { await browser.close().catch(() => undefined); }
+    return {
+      blocked: blocked.slice(0, 50), text: info?.text ?? '', file: out, kind,
+      w: Math.round((info?.w ?? vw) * (kind === 'image' ? dpr : 1)), h: Math.round((info?.h ?? vh) * (kind === 'image' ? dpr : 1)),
+      ...(dur !== undefined && { dur }),
+      bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), url: u.href, finalUrl, title: info?.title ?? '',
+      ...(o.selector && { selector: o.selector }), annotated: Boolean(o.highlight && o.bakeHighlight),
+      ...(info?.highlightBox && { highlightBox: info.highlightBox }),
+      ...(info?.regions?.length && { regions: info.regions }),
+      ...(markers.length && { markers }),
+      at: new Date().toISOString(),
+    };
+  } finally {
+    await browser.close().catch(() => undefined);
+    if (framesDir) await fsp.rm(framesDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }

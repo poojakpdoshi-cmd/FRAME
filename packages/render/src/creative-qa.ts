@@ -41,13 +41,15 @@ export function creativeOpportunities(tl: Timeline, words: TlWord[], opts: Edito
   return findings;
 }
 
-export function creativeCritique(findings: { code: string; msg: string; evidence?: string[]; at?: [number, number]; detail?: Record<string, unknown> }[], opts: { rendered: boolean; range?: [number, number]; sources: number; analysed: number }) {
-  return { schema: 'frame.critique/1', method: 'deterministic evidence-backed checks; no universal aesthetic scoring',
-    scope: { encodedOutput: opts.rendered, range: opts.range ?? 'whole production', sources: opts.sources, analysed: opts.analysed },
+export function creativeCritique(findings: { code: string; msg: string; evidence?: string[]; at?: [number, number]; detail?: Record<string, unknown> }[], opts: { rendered: boolean; range?: [number, number]; sources: number; analysed: number; genre?: string; hasPresenter?: boolean }) {
+  return { schema: 'frame.critique/1', method: 'deterministic evidence-backed checks + optional multimodal review; no universal aesthetic scoring',
+    scope: { encodedOutput: opts.rendered, range: opts.range ?? 'whole production', sources: opts.sources, analysed: opts.analysed, ...(opts.genre && { genre: opts.genre }) },
     criteria: CRITERIA.map(([name, codes, limitation]) => {
       const matched = findings.filter((f) => codes.test(f.code));
-      return { name, status: matched.length ? 'findings' : 'limited', findings: matched.map((f) => ({ code: f.code, purpose: f.msg, ...(f.at && { affected: f.at }), evidence: f.evidence ?? f.detail ?? ['existing Inspector measurement'] })), limitation };
+      const notMeasured = (!opts.rendered && /audio|colour|image quality|contrast|repetitive-framing/.test(name)) || (opts.hasPresenter === false && /subject visibility/.test(name));
+      const status = matched.length ? 'findings' : notMeasured ? 'not-measured' : 'measured';
+      return { name, status, findings: matched.map((f) => ({ code: f.code, purpose: f.msg, ...(f.at && { affected: f.at }), evidence: f.evidence ?? f.detail ?? ['existing Inspector measurement'] })), limitation };
     }),
     reviewRequired: ['complete video and audio playback', 'narrative meaning and factual context', 'audience comprehension', 'subjective alternatives and approved choices'],
-    note: 'An empty category means no issue detected by these checks. It is not a professional-quality pass.' };
+    note: 'measured means no defect found by current checks (not aesthetic proof); not-measured means required input/preview was absent.' };
 }

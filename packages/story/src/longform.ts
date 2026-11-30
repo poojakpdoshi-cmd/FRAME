@@ -46,7 +46,12 @@ const bag = (us: Unit[]) => { const m = new Map<string, number>(); for (const u 
 const INTRO = /\b(hi|hello|hey|welcome|today (i|we)|in this (video|episode|tutorial)|let me show you|let's get started)\b/i;
 // Short-form calls to action close a video as surely as a sign-off does ("follow me and comment GUIDE").
 const OUTRO = /\b(thanks? (you )?for watching|that's (it|all)|see you|subscribe|follow for|in conclusion|to wrap up|bye|follow (me|us)|comment (below|down)|link in (the |my )?bio|like and (share|subscribe)|dm me|save this (video|post|reel))\b/i;
-const ORD: [RegExp, number][] = [[/\b(first(ly)?|step one|to start|to begin)\b/i, 1], [/\b(second(ly)?|step two|next)\b/i, 2], [/\b(third(ly)?|step three|after that)\b/i, 3], [/\b(finally|lastly|last step)\b/i, 9]];
+const ORD: [RegExp, number][] = [
+  [/(?:^|[.!?;]\s+)(first(ly)?|step one|part one|to start|to begin)\b/i, 1],
+  [/(?:^|[.!?;]\s+)(second(ly)?|step two|part two|next)\b/i, 2],
+  [/(?:^|[.!?;]\s+)(third(ly)?|step three|part three|after that)\b/i, 3],
+  [/(?:^|[.!?;]\s+)(finally|lastly|last step)\b/i, 9],
+];
 const FILLER = /^(um+|uh+|erm|like|you know)$/i;
 
 /** Sentences (speech) or shots (speech-free footage) as units. */
@@ -132,7 +137,7 @@ export function chaptersOf(units: Unit[], srcs: Map<string, SourceInfo>, o: { mi
     const words = us.reduce((s, u) => s + u.words, 0);
     const freq = [...bag(us)].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) => w);
     const firstText = us.slice(0, 2).map((u) => u.text).join(' '), lastText = us.slice(-2).map((u) => u.text).join(' ');
-    const role: Chapter['attributes']['role'] = INTRO.test(firstText) ? 'intro' : OUTRO.test(lastText) ? 'outro' : 'body';
+    const role: Chapter['attributes']['role'] = OUTRO.test(lastText) && (us.length <= 2 || !INTRO.test(us[0]?.text ?? '')) ? 'outro' : INTRO.test(firstText) ? 'intro' : OUTRO.test(lastText) ? 'outro' : 'body';
     const ordinal = ORD.find(([re]) => re.test(firstText))?.[1];
     const s = srcs.get(us[0]!.src)!;
     const motion = s.analysis ? (s.analysis.observed.motion.slice(Math.floor(us[0]!.t0 * 2), Math.ceil(us.at(-1)!.t1 * 2)).reduce((x, y) => x + y, 0) / Math.max(1, Math.ceil(us.at(-1)!.t1 * 2) - Math.floor(us[0]!.t0 * 2))) : 0;

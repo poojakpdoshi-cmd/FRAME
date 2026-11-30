@@ -1,17 +1,17 @@
 import { createRequire } from 'node:module';
 import {
-  duration, formatIssues, KEY_PROPS, resolveAnchor, sampleKeys, TmepError, validateKeys, visualSceneSchema,
+  duration, ease, formatIssues, KEY_PROPS, layout, resolveAnchor, sampleKeys, TmepError, validateKeys, visualSceneSchema,
   type BRoll, type Effect, type Key, type Timeline, type TlWord, type VisualScene,
 } from '../../core/src/index.ts';
 import { AssDoc, escapeText, tagColor } from './ass.ts';
-import { captionLayout, paginate } from './captions.ts';
+import { captionLayout, makeWidthMeasurer, paginate, type CaptionLayoutOptions } from './captions.ts';
 import { resolveFont, type ResolvedFont } from './fonts.ts';
-import { poly, rect, signedArea } from './icons.ts';
-import { pathBounds, wrapMeasuredText, progressAt, type DrawKey, type VectorLayer, type VectorRun } from './vector.ts';
+import { iconSvgPath, poly, rect, signedArea } from './icons.ts';
+import { parseAccentMarkup, pathBounds, wrapMeasuredText, progressAt, type DrawKey, type VectorLayer, type VectorRun } from './vector.ts';
 import { motionPolyline, pointAt, prepareMorph } from './paths.ts';
 
 export interface SceneGraphic { id: string; at: number; d: number; ass: string; fx: Effect[]; z: number; camera?: Effect[] }
-export interface CompiledScenes { layers: SceneGraphic[]; media: BRoll[]; fonts: ResolvedFont[]; vectors: VectorRun[] }
+export interface CompiledScenes { layers: SceneGraphic[]; media: BRoll[]; fonts: ResolvedFont[]; vectors: VectorRun[]; clipFx?: { clip: string; fx: Effect }[] }
 export type SceneAssets = ReadonlyMap<string, { kind: string; dur: number; path?: string }>;
 export interface SceneDiagnostic {
   code: 'invalid' | 'clipping' | 'safe-area' | 'collision' | 'caption' | 'discontinuity';
@@ -29,7 +29,23 @@ type Parent = { x: number; y: number; s: number; r: number; opacity: number };
 const origin: Parent = { x: 0, y: 0, s: 1, r: 0, opacity: 1 };
 const require = createRequire(import.meta.url);
 const bad = (message: string): never => { throw new TmepError('E_INPUT', message); };
-const chartFont = (weight?: 'regular' | 'bold' | 'heavy') => { const f = resolveFont(weight ?? 'bold'); return { fontName: f.name, ...(f.file && { fontFile: f.file }) }; };
+const chartFont = (weight?: string) => { const f = resolveFont(weight ?? 'bold'); return { fontName: f.name, ...(f.file && { fontFile: f.file }) }; };
+const resolveLocalT = (tl: Timeline, words: TlWord[], val: number | string, baseTime: number): number => {
+  if (typeof val === 'number') return val;
+  const r = resolveAnchor(tl, words, val);
+  return Math.max(0, Math.round((r.t - baseTime) * 1000) / 1000);
+};
+const mergeGroupKeys = (child: Key[], gKeys: Key[]): Key[] => {
+  if (!gKeys.length) return child;
+  const ts = [...new Set([...child.map((k) => k.t), ...gKeys.map((k) => k.t)])].sort((a, b) => a - b);
+  return ts.map((t) => {
+    const cx = child.length ? sampleKeys(child, 'x', t) : 0, cy = child.length ? sampleKeys(child, 'y', t) : 0;
+    const cs = child.length ? sampleKeys(child, 's', t) : 1, cr = child.length ? sampleKeys(child, 'r', t) : 0, co = child.length ? sampleKeys(child, 'o', t) : 1;
+    const gx = sampleKeys(gKeys, 'x', t), gy = sampleKeys(gKeys, 'y', t), gs = sampleKeys(gKeys, 's', t), gr = sampleKeys(gKeys, 'r', t), go = sampleKeys(gKeys, 'o', t);
+    const kSrc = child.find((k) => k.t === t) ?? gKeys.find((k) => k.t === t);
+    return { t, x: cx + gx, y: cy + gy, s: cs * gs, r: cr + gr, o: co * go, ...(kSrc?.e && { e: kSrc.e }) };
+  });
+};
 
 function byId<T extends { id: string }>(values: T[], name: string): Map<string, T> {
   const map = new Map(values.map((value) => [value.id, value]));
@@ -147,7 +163,7 @@ function textFits(
   size: number,
   w: number,
   h: number,
-  opts: { wrap?: boolean; lineHeight?: number; pad?: number; hasBg?: boolean; maxLines?: number; bold?: boolean } = {},
+  opts: { wrap?: boolean; lineHeight?: number; pad?: number; hasBg?: boolean; maxLines?: number; bold?: boolean; italic?: boolean; tracking?: number; upper?: boolean } = {},
 ): boolean {
   let canvas: typeof import('@napi-rs/canvas');
   try {
@@ -160,16 +176,19 @@ function textFits(
     metricFonts.add(font.file);
   }
   const ctx = canvas.createCanvas(1, 1).getContext('2d');
-  // Measure with the weight the Canvas renderer draws with (bold styles are drawn at 700).
-  ctx.font = `${opts.bold ? '700 ' : ''}${size}px "${font.name}"`;
+  const plain0 = parseAccentMarkup(text).plain;
+  const display = opts.upper ? plain0.toLocaleUpperCase() : plain0;
+  // Measure with the weight/style the Canvas renderer draws with (bold styles are drawn at 700).
+  ctx.font = `${opts.italic ? 'italic ' : ''}${opts.bold ? '700 ' : ''}${size}px "${font.name}"`;
+  if (opts.tracking && 'letterSpacing' in ctx) (ctx as unknown as { letterSpacing: string }).letterSpacing = `${opts.tracking}em`;
   const availW = Math.max(8, w - (opts.hasBg ? (opts.pad ?? 16) * 2 : 0));
   const availH = Math.max(8, h - (opts.hasBg ? (opts.pad ?? 16) * 2 : 0));
   if (opts.wrap) {
-    const wrapped = wrapMeasuredText(ctx, text, availW, opts.maxLines, false);
+    const wrapped = wrapMeasuredText(ctx, display, availW, opts.maxLines, false);
     const totalH = wrapped.length * size * (opts.lineHeight ?? 1.22);
     return totalH <= availH + 1;
   }
-  const lines = text.split('\n').map((line) => ctx.measureText(line));
+  const lines = display.split('\n').map((line) => ctx.measureText(line));
   return lines.every((m) => Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight) <= availW)
     && lines.reduce((sum, m) => sum + Math.max(size, m.fontBoundingBoxAscent + m.fontBoundingBoxDescent), 0) <= availH;
 }
@@ -178,17 +197,14 @@ function textFits(
 export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets, onIssue?: (issue: SceneDiagnostic) => void): CompiledScenes {
   const out: CompiledScenes = { layers: [], media: [], fonts: [], vectors: [] };
   if (!tl.scenes?.length) return out;
-  if (tl.scenes.length > 16) {
-    const msg = 'a timeline supports at most 16 visual scenes';
-    if (!onIssue) bad(msg);
-    onIssue!({ scene: '*', code: 'invalid', severity: 'error', layers: [], t: null, msg });
-    return out;
-  }
   const { w, h, fps, ratio } = tl.settings;
-  const cap = captionLayout(tl.captions, w, h);
-  const pages = tl.captions.style === 'none' ? [] : paginate(words, tl.captions, cap.maxChars);
+  const reservePresenter = tl.meta?.presenter as CaptionLayoutOptions['reservePresenter'];
+  const cap = captionLayout(tl.captions, w, h, reservePresenter ? { reservePresenter } : {});
+  const capFont = resolveFont(tl.captions.font ?? 'heavy').name;
+  const pages = tl.captions.style === 'none' ? [] : paginate(words, tl.captions, cap.maxChars, makeWidthMeasurer(capFont, cap.size), cap.maxWidthPx);
   const captionHalf = cap.size * (tl.captions.style === 'kinetic' ? 1.6 : 1.4);
   const captionBand = corners(w, captionHalf * 2).map(([x, y]): Point => [x, y + cap.y - h / 2]);
+  const zDiv = Math.max(1024, tl.scenes.length * 32 + 32);
   for (const [sceneIndex, entry] of tl.scenes.entries()) {
     const report: Report = (code, layers, t, msg) => {
       if (!onIssue) bad(msg);
@@ -238,6 +254,27 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           (cap.y - captionHalf < safe.top * h || cap.y + captionHalf > (1 - safe.bottom) * h)) {
         report('caption', [], Math.max(start, firstCaption.s), `${entry.id}: captions outside vertical safe area`);
       }
+      const groupTotals = new Map<string, number>();
+      for (const l of spec.layers) if (l.group) groupTotals.set(l.group, (groupTotals.get(l.group) ?? 0) + 1);
+      const groupKeysOf = (id: string | undefined, span: number, stack: string[] = []): Key[] => {
+        if (!id) return [];
+        const g = groups.get(id)!;
+        const pKeys = groupKeysOf(g.parent, span, [...stack, id]);
+        const own = g.keys?.length ? keysFor(g.keys.map((k) => ({ ...k, t: resolveLocalT(tl, words, k.t, start) })), span, `${entry.id}/group:${id}`, () => {}) : [];
+        return mergeGroupKeys(own, pKeys);
+      };
+      const staggerOf = (groupId: string | undefined, idx: number, total: number): number => {
+        if (!groupId) return 0;
+        const st = groups.get(groupId)!.stagger;
+        if (typeof st === 'number') return st * idx;
+        const each = st.each ?? 0.06;
+        let ord = idx;
+        if (st.from === 'end') ord = Math.max(0, total - 1 - idx);
+        else if (st.from === 'center') ord = Math.abs(idx - (total - 1) / 2);
+        else if (st.from === 'random') ord = ((idx * 37 + 13) % Math.max(1, total));
+        const maxOrd = Math.max(1, total - 1);
+        return st.ease ? ease(st.ease, ord / maxOrd) * (each * maxOrd) : each * ord;
+      };
       // Path layers in scene frames, by layer index; consecutive ones share one raster overlay.
       const paths = new Map<number, { layer: VectorLayer; id: string; z: number }>();
       const layers = spec.layers.flatMap((layer, layerIndex) => {
@@ -247,13 +284,18 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           const p = parent(layer.group);
           const index = layer.group ? (children.get(layer.group) ?? 0) : 0;
           if (layer.group) children.set(layer.group, index + 1);
-          const stagger = layer.group ? groups.get(layer.group)!.stagger * index : 0;
+          const stagger = staggerOf(layer.group, index, layer.group ? (groupTotals.get(layer.group) ?? 1) : 1);
           const from = Math.round((layer.start + stagger) * fps);
           const to = layer.end === undefined ? frames : Math.round((layer.end + stagger) * fps);
           layerStart = (first + from) / fps;
           if (from >= to || to > frames) bad(`${name}: invalid layer interval after stagger`);
-          const keys = keysFor(layer.keys, (to - from) / fps, name,
-            (t, msg) => report('discontinuity', [layer.id], layerStart + t, msg));
+          const spanSec = (to - from) / fps;
+          const resolvedLayerKeys = layer.keys?.map((k) => ({ ...k, t: resolveLocalT(tl, words, k.t, layerStart) }));
+          const rawKeys = keysFor(resolvedLayerKeys, spanSec, name, (t, msg) => report('discontinuity', [layer.id], layerStart + t, msg));
+          const gKeys = groupKeysOf(layer.group, frames / fps)
+            .map((k) => ({ ...k, t: Math.round((k.t - (layer.start + stagger)) * 1000) / 1000 }))
+            .filter((k) => k.t >= 0 && k.t < spanSec);
+          const keys = mergeGroupKeys(rawKeys, gKeys);
           if (layer.kind === 'video' && (layer.motionPath || layer.reveal || layer.depth)) bad(`${name}: motionPath, reveal and depth are Canvas features; not available on video layers`);
           // A motion path positions the layer centre; keys and groups still add offsets to it.
           const fx = layer.motionPath
@@ -267,10 +309,12 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               motion = { poly: motionPolyline(mp.d), view: [mp.view?.w ?? 1, mp.view?.h ?? 1], keys: mp.keys, orient: mp.orient };
             } catch (err) { bad(`${name}: motionPath ${(err as Error).message}`); }
           }
+          const resolvedReveal = layer.reveal ? { ...layer.reveal, at: resolveLocalT(tl, words, layer.reveal.at, layerStart) } : undefined;
           const motionFields = {
             ...(motion && { motion }),
-            ...(layer.reveal && { reveal: layer.reveal }),
+            ...(resolvedReveal && { reveal: resolvedReveal }),
             ...(layer.depth ? { depth: layer.depth } : {}),
+            ...(layer.blend && { blend: layer.blend }),
           };
           if (p.s !== 1) {
             if (!fx.some((k) => k.s !== undefined)) {
@@ -290,7 +334,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           const width = layer.w * w, height = layer.h * h;
           const at = (first + from) / fps, d = (to - from) / fps;
           const id = `${entry.id}-${layer.id}`;
-          const z = spec.z + (sceneIndex * 16 + layerIndex + 1) / 512;
+          const z = spec.z + (sceneIndex * 32 + layerIndex + 1) / zDiv;
           const effects: Effect[] = fx.length ? [{ type: 'kf', keys: fx }] : [];
           // The camera clock is scene-local, including time before this layer starts.
           const cameraFx: Effect[] | undefined = camera.length ? [{ type: 'kf', keys: camera.map((key) => ({ ...key, t: key.t - from / fps })) }] : undefined;
@@ -300,10 +344,11 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             || Boolean(spec.mblur && layer.keys?.length && layer.kind !== 'image' && layer.kind !== 'video')
             || (layer.kind === 'text' && Boolean(layer.anim))
             || layer.kind === 'path'
+            || layer.kind === 'icon'
             || layer.kind === 'rrect'
             || layer.kind === 'chart'
-            || Boolean(layer.shadow || layer.clip)
-            || (layer.kind === 'text' && Boolean(layer.wrap || layer.bg || layer.gradient || layer.align !== 'center'))
+            || Boolean(layer.shadow || layer.clip || layer.blend)
+            || (layer.kind === 'text' && Boolean(layer.wrap || layer.bg || layer.gradient || layer.align !== 'center' || layer.accentColor || layer.spans?.length || style?.tracking || style?.upper || style?.italic || style?.strokeWidth))
             || ((layer.kind === 'rect' || layer.kind === 'ellipse' || layer.kind === 'polygon') && Boolean(layer.gradient || layer.strokeWidth > 0 || (layer.fill && layer.fill.length === 9)))
             || (layer.kind === 'image' && layer.radius > 0);
 
@@ -315,7 +360,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               layer: {
                 id: layer.id, kind: 'image', from, to, keys: fx, draw: [], box: [width, height],
                 stroke: 0, glow: 0, color: '#FFFFFF', cap: 'round',
-                imagePath: asset!.path!, imageFit: layer.fit, radius: layer.radius,
+                imagePath: asset!.path!, imageFit: layer.fit, ...(layer.crop && { imageCrop: layer.crop }), radius: layer.radius,
                 ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
               },
             });
@@ -323,8 +368,22 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             const asset = assets.get(layer.asset);
             if (asset?.kind !== layer.kind) bad(`${name}: expected a registered ${layer.kind} asset ${layer.asset}`);
             if (layer.kind === 'video' && layer.in + d > asset!.dur + .001) bad(`${name}: overlay exceeds source duration`);
-            out.media.push({ id, src: layer.asset, in: layer.in, ref: { at }, d, fit: 'contain', fx: effects, z,
-              scene: { w: layer.w, h: layer.h, ...(cameraFx && { camera: cameraFx }) } });
+            out.media.push({ id, src: layer.asset, in: layer.in, ref: { at }, d, fit: layer.fit, fx: effects, z,
+              scene: { w: layer.w, h: layer.h, fit: layer.fit, ...(layer.radius > 0 && { radius: layer.radius }), ...(layer.crop && { crop: layer.crop }), ...(cameraFx && { camera: cameraFx }) } });
+          } else if (layer.kind === 'icon') {
+            const iconD = iconSvgPath(layer.name);
+            if (!iconD) bad(`${name}: unknown icon "${layer.name}"`);
+            const resolvedDraw = layer.draw?.map((dk) => ({ ...dk, t: resolveLocalT(tl, words, dk.t, layerStart) }));
+            if (resolvedDraw) drawKeysFor(resolvedDraw, d, name, (kt, msg) => report('discontinuity', [layer.id], at + kt, msg));
+            paths.set(layerIndex, {
+              id, z,
+              layer: {
+                id: layer.id, kind: 'path', from, to, keys: fx, draw: resolvedDraw ?? [], d: iconD!, view: [100, 100],
+                box: [width, height], stroke: layer.stroke, glow: layer.glow, color: style?.color ?? '#FFFFFF',
+                fill: layer.fill ?? style?.color ?? '#FFFFFF', cap: 'round',
+                ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
+              },
+            });
           } else if (layer.kind === 'path') {
             const view: [number, number] = [layer.view?.w ?? 100, layer.view?.h ?? 100];
             const [l, t, r, b] = pathBounds(layer.d);
@@ -332,7 +391,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             if (l < -tol || t < -tol || r > view[0] + tol || b > view[1] + tol) {
               report('clipping', [layer.id], at, `${name}: path leaves its view box`);
             }
-            if (layer.draw) drawKeysFor(layer.draw, d, name, (kt, msg) => report('discontinuity', [layer.id], at + kt, msg));
+            const resolvedDraw = layer.draw?.map((dk) => ({ ...dk, t: resolveLocalT(tl, words, dk.t, layerStart) }));
+            if (resolvedDraw) drawKeysFor(resolvedDraw, d, name, (kt, msg) => report('discontinuity', [layer.id], at + kt, msg));
             let morph: VectorLayer['morph'];
             if (layer.morph) {
               for (let i = 0; i < layer.morph.length; i++) {
@@ -344,18 +404,20 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                 morph = [{ t: 0, shape: shapes[0]! }, ...layer.morph.map((m, i) => ({ t: m.t, ...(m.e && { e: m.e }), shape: shapes[i + 1]! }))];
               } catch (err) { bad(`${name}: morph ${(err as Error).message}`); }
             }
-            paths.set(layerIndex, { id, z, layer: { id: layer.id, kind: 'path', from, to, keys: fx, draw: layer.draw ?? [], d: layer.d, view,
+            paths.set(layerIndex, { id, z, layer: { id: layer.id, kind: 'path', from, to, keys: fx, draw: resolvedDraw ?? [], d: layer.d, view,
               box: [width, height], stroke: layer.stroke, glow: layer.glow, color: style?.color ?? '#FFFFFF',
               ...(layer.fill && { fill: layer.fill }), cap: layer.cap,
               ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...(morph && { morph }), ...motionFields } });
           } else if (layer.kind === 'chart') {
-            if (layer.draw) drawKeysFor(layer.draw, d, name, (kt, msg) => report('discontinuity', [layer.id], at + kt, msg));
+            const resolvedDraw = layer.draw?.map((dk) => ({ ...dk, t: resolveLocalT(tl, words, dk.t, layerStart) }));
+            if (resolvedDraw) drawKeysFor(resolvedDraw, d, name, (kt, msg) => report('discontinuity', [layer.id], at + kt, msg));
             paths.set(layerIndex, {
               id, z,
               layer: {
-                id: layer.id, kind: 'chart', from, to, keys: fx, draw: layer.draw ?? [],
+                id: layer.id, kind: 'chart', from, to, keys: fx, draw: resolvedDraw ?? [],
                 box: [width, height], stroke: 0, glow: 0, color: style?.color ?? '#FFFFFF', cap: 'round',
-                chartSpec: { chartType: layer.chartType, data: layer.data, max: layer.max, unit: layer.unit, accent: layer.accent, trackColor: layer.trackColor, ...chartFont(style?.font) },
+                chartSpec: { chartType: layer.chartType, data: layer.data, max: layer.max, unit: layer.unit, accent: layer.accent, trackColor: layer.trackColor,
+                  ...(layer.textColor && { textColor: layer.textColor }), ...(layer.mutedColor && { mutedColor: layer.mutedColor }), ...chartFont(style?.font) },
                 ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
               },
             });
@@ -363,9 +425,16 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             if (layer.kind === 'text') {
               const font = resolveFont(style?.font ?? 'regular');
               const fontSize = Math.round(style?.size ?? 48);
-              if (!textFits(layer.text, font, fontSize, width, height, { wrap: layer.wrap, lineHeight: layer.lineHeight, pad: layer.pad, hasBg: Boolean(layer.bg), maxLines: layer.maxLines, bold: style?.font !== 'regular' })) {
+              const bold = style ? style.font !== 'regular' && style.font !== 'mono' : false;
+              const checkText = layer.spans?.length ? layer.spans.map((sp) => sp.text).join('') : layer.text;
+              if (!textFits(checkText, font, fontSize, width, height, { wrap: layer.wrap, lineHeight: layer.lineHeight, pad: layer.pad, hasBg: Boolean(layer.bg), maxLines: layer.maxLines, bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper })) {
                 report('clipping', [layer.id], at, `${name}: text clips its box`);
               }
+              const animAt = layer.anim ? resolveLocalT(tl, words, layer.anim.at, layerStart) : 0;
+              const animOut = layer.anim?.out ? { ...layer.anim.out, at: resolveLocalT(tl, words, layer.anim.out.at, layerStart) } : undefined;
+              const spokenTimes = layer.anim?.by === 'spoken'
+                ? words.filter((w) => w.e >= at && w.s <= at + d).map((w) => Math.max(0, Math.round((w.s - at - 0.04) * 1000) / 1000))
+                : undefined;
               paths.set(layerIndex, {
                 id, z,
                 layer: {
@@ -373,10 +442,13 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                   stroke: 0, glow: 0, color: style?.color ?? '#FFFFFF', cap: 'round',
                   ...(layer.gradient && { gradient: layer.gradient }),
                   ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
-                  ...(layer.anim && { textAnim: layer.anim }),
+                  ...(layer.anim && { textAnim: { ...layer.anim, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes }) } }),
                   textSpec: {
                     text: layer.text, fontName: font.name, fontFile: font.file, fontSize,
-                    bold: style?.font !== 'regular', align: layer.align, valign: layer.valign,
+                    bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper,
+                    ...(style?.strokeWidth && { strokeWidth: style.strokeWidth }), ...(style?.strokeColor && { strokeColor: style.strokeColor }),
+                    ...(layer.accentColor && { accentColor: layer.accentColor }), ...(layer.spans && { spans: layer.spans }),
+                    align: layer.align, valign: layer.valign,
                     lineHeight: layer.lineHeight, wrap: layer.wrap, maxLines: layer.maxLines, ellipsis: layer.ellipsis,
                     bg: layer.bg, pad: layer.pad, radius: layer.radius,
                   },
@@ -446,6 +518,19 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         run.members.push(p.layer);
       }
       flush();
+      if (spec.cameraTarget === 'all' && camera.length) {
+        const placedTl = layout(tl);
+        for (const q of placedTl) {
+          if (q.start >= end || q.start + q.dur <= start) continue;
+          const mappedKeys = camera.map((k) => ({ ...k, t: Math.round((start + k.t - q.start) * 1000) / 1000 }))
+            .filter((k) => k.t >= -0.05 && k.t <= q.dur + 0.05)
+            .map((k) => ({ ...k, t: Math.max(0, k.t) }));
+          if (mappedKeys.length) {
+            out.clipFx ??= [];
+            out.clipFx.push({ clip: q.clip.id, fx: { type: 'kf', keys: mappedKeys } });
+          }
+        }
+      }
       validateFrames(layers, camera, frames, fps, w, h, safeBox, captionBand, pages, first, report);
     } catch (e) {
       if (!onIssue || !(e instanceof TmepError)) throw e;

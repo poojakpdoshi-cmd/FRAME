@@ -59,14 +59,20 @@ export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { te
   return worst;
 }
 
-export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }> } = {}): Promise<EditorialFinding[]> {
+export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }>; genre?: string } = {}): Promise<EditorialFinding[]> {
   const out: EditorialFinding[] = [];
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const scenes = tl.scenes ?? [];
-  if (!scenes.length) return out;
   const placed = layout(tl);
-  const [OW, OH] = RATIOS[tl.settings.ratio];
+  const dur = placed.reduce((m, p) => Math.max(m, p.start + p.dur), 0);
   const when = scenes.flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [{ e, t0: a, d: b - a, layers: e.spec.layers as unknown as L[] }]; } catch { return []; } });
+  // Empty first frame check (hook/cover frame at t = 0) when no graphic/title/broll covers opening 1.5s.
+  if (o.genre && ['product', 'informative', 'educational'].includes(o.genre) && dur >= 10) {
+    const hasOpen = when.some((x) => x.t0 <= 1.5) || tl.gfx.some((g) => (resolveRef(placed, g.ref as never) ?? 99) <= 1.5) || tl.broll.some((b) => (resolveRef(placed, b.ref as never) ?? 99) <= 1.5);
+    if (!hasOpen) add({ code: 'empty-hook-frame', class: 'advisory', msg: 'frame 0–1.5 s has no title, hook graphic or b-roll cover: opening frame may read unedited', evidence: ['first 1.5 s contains raw video only'], at: [0, 1.5] });
+  }
+  if (!scenes.length) return out;
+  const [OW, OH] = RATIOS[tl.settings.ratio];
   // Frames are decoded at full output size: thin small type loses its contrast when downscaled.
   const FW = OW, FH = OH;
 
@@ -124,8 +130,41 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
     const next = starts[i + 1];
     if (inTen > 2 || (next && next[0] - starts[i]![1] < 0.8 && next[0] > starts[i]![0])) { add({ code: 'composition-density', class: 'advisory', msg: inTen > 2 ? `${inTen} compositions within 10 s from ${r2(starts[i]![0])} s` : `compositions at ${r2(starts[i]![0])} s and ${r2(next![0])} s leave < 0.8 s of clean footage between them`, evidence: ['about one composition per 5–10 s reads as designed, not busy'], at: [r2(starts[i]![0]), r2((next ?? starts[i]!)[1])] }); break; }
   }
-  // ---- styling coherence across compositions (advisory)
-  const fills = new Set(when.flatMap((x) => x.layers.filter((l) => l.kind === 'text' && (l as { bg?: string }).bg).map((l) => String((l as { bg?: string }).bg).slice(0, 7).toLowerCase())));
-  if (fills.size > 2) add({ code: 'design-incoherent', class: 'advisory', msg: `${fills.size} different accent fills across compositions; one accent reads as one design system`, evidence: [...fills] });
+  // ---- styling coherence, typographic ladder, and template repetition across compositions
+  const plateFills = new Set<string>();
+  const textSizes: number[] = [];
+  const signatures: string[] = [];
+  const portrait = OH > OW;
+  for (const x of when) {
+    const fills: string[] = [];
+    for (const l of x.layers as (L & { fill?: string; bg?: string; gradient?: { stops?: { color: string }[] }; style?: string })[]) {
+      if (l.fill && !l.fill.endsWith('00')) fills.push(l.fill.slice(0, 7).toLowerCase());
+      if (l.bg) fills.push(l.bg.slice(0, 7).toLowerCase());
+      if (l.gradient?.stops?.[0]?.color) fills.push(l.gradient.stops[0].color.slice(0, 7).toLowerCase());
+      if (l.kind === 'text' && l.style) {
+        const st = (x.e.spec.styles ?? []).find((s) => s.id === l.style);
+        if (st?.size) {
+          textSizes.push(st.size);
+          if (portrait && st.size < 26) {
+            add({ code: 'type-too-small', class: st.size < 20 ? 'objective' : 'advisory', msg: `scene ${x.e.id}/${l.id}: ${st.size}px text is small for portrait 9:16 mobile (< 26px)`, evidence: [`${st.size}px at ${OW}x${OH}`], at: [r2(x.t0), r2(x.t0 + x.d)], detail: { scene: x.e.id, layer: l.id } });
+          }
+        }
+      }
+    }
+    fills.forEach((f) => plateFills.add(f));
+    const sig = `${x.layers.map((l) => l.kind).join('+')}:${fills.slice(0, 2).join(',')}`;
+    signatures.push(sig);
+  }
+  if (plateFills.size >= 5) add({ code: 'design-system', class: 'advisory', msg: `${plateFills.size} distinct panel/surface colours across scenes; consolidate to 1–2 surface + 1 accent tokens`, evidence: [...plateFills] });
+  if (textSizes.length >= 3) {
+    const mx = Math.max(...textSizes), mn = Math.min(...textSizes);
+    if (mn > 0 && mx / mn < 1.35) add({ code: 'flat-hierarchy', class: 'advisory', msg: `text size range is narrow (${mn}–${mx}px, ratio ${r2(mx / mn)} < 1.35): establish clearer head vs body hierarchy`, evidence: [`sizes ${mn}..${mx}px`] });
+  }
+  for (let i = 0; i + 3 < signatures.length; i++) {
+    if (signatures[i] === signatures[i + 1] && signatures[i] === signatures[i + 2] && signatures[i] === signatures[i + 3]) {
+      add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); vary treatments/profiles (editorial, bold, minimal, warm, mono, tech)`, evidence: [signatures[i]!] });
+      break;
+    }
+  }
   return out;
 }

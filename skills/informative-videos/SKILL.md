@@ -1,26 +1,26 @@
 ---
 name: informative-videos
-description: Produce clear, restrained educational explainers, tutorials, and informative reels in FRAME.
+description: Turn talking-head explainers, tutorials, and educational reels into visually designed, readable stories.
 ---
 
 # Informative Videos
 
 ## When & Why
-Use for explainers, lessons, product walkthroughs, and commentary where comprehension and legibility come first.
+Use for explainers, educational breakdowns, technical commentary, and tutorials (`genre: "informative" | "educational"`). Pure talking-head footage without visual structure fails viewer comprehension (`under-designed` QA defect).
 
-## How (Supported Operations)
-- **Start from the footage**: `video_inspect {what:"brief", asset, task:"informative"}` (after `video_transcribe`) gives the topic, top statements, candidate trims, stat/list/step cues and free graphic regions. Compile presets with `footage: "<asset>"` so lower thirds and callouts avoid the presenter.
-- `video_script` / `video_storyboard` (`process`, `explanation`, `comparison` scenes) or `video_plan` with `template: "explainer"` / `"cinematic_explainer"` and `zooms: false` when static framing is preferred.
-- `captions` (`clean` or `boxed`) positioned clear of visual diagrams.
+## Workflow
+1. Run `video_transcribe {assets:[...], glossary:[...]}` with technical terms seeded into `--prompt`.
+2. Run `video_inspect {what:"brief", asset, task:"informative"}` or `video_plan {mode:"produce", action:"start", asset, genre:"informative", goal}` (works across `9:16`, `16:9`, `1:1`, `4:5` ratios).
+3. Pull `section:"script"` & `section:"opportunities"` and supply a `frame.direction/2` beat sheet combining:
+   - An opening `hook` + `title` or `keyword` within the first 2 seconds.
+   - `>= 3` designed visual moments per minute: `keyword_pop`, `kinetic_list`, `stat_counter`, `compare`, `animated_diagram`, `dynamic_chart`, or genuine `ui`/`broll`.
+   - `punch`/`shot` alternation across consecutive clips so the camera never stays locked on one static medium shot (`repetitive-framing`).
+   - Ducked `music` bed + legible `captions` positioned away from presenter/graphics.
+4. For scripted/storyboarded explainers without live footage first, pass `video_plan {script: "..."}` or `video_plan {storyboard: {...}}`.
 
-## Limitations & Future Capabilities
-- `planScript` is English-only and estimates duration at `wpm` (default 150).
-- `storyboard.ts` uses fixed `9:16` / `30fps` defaults; generalized multi-ratio Canvas cards/diagrams arrive in Phase 2.
-
-## Common Mistakes & Prohibitions
-- **No excessive zooms** or distracting `flash`/`icon` spam.
-- **No unnecessary background changes** between consecutive explanation steps.
-- **No irrelevant graphics** or sparse sub-1% ink frames.
+## Craft Standards & Prohibitions
+- **No caption-only talking heads**: pair explanations with conceptual diagrams, numbers, or screen proof.
+- **Contrast & hierarchy**: hero titles `>= 80px` at 1080x1920 (`head/sub >= 1.6`), `quietRegions`-aware placement, varied graphic treatments (not one uniform dark plate).
 
 ## Required Validation
-Inspect every scene transition, verify text contrast and safe zones, and confirm captions never collide with diagrams.
+Run `video_inspect {what:"review"}` + `video_inspect {what:"qa", genre:"informative", goal}` and confirm `under-designed`, `repetitive-framing`, `weak-hook`, and `likely-misrecognition` are all clear before `until:"final"`.

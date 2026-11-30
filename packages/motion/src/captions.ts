@@ -82,11 +82,76 @@ export function makeWidthMeasurer(font: string, size: number): (text: string) =>
 
 const FILLER = /^(um+|uh+|erm|er|ah|hmm+|mm+|uhm)$/i;
 const SHORT_FUNC = new Set(['a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'and', 'or', 'is', 'at', 'by', 'with']);
+const normFix = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}']/gu, '');
+const replaceTokenCore = (token: string, rep: string) => {
+  const m = /^([^\p{L}\p{N}']*)(.*?)([^\p{L}\p{N}']*)$/u.exec(token);
+  return m && m[2] ? `${m[1]}${rep}${m[3]}` : rep;
+};
+
+/** Apply single-word and multi-word caption fixes cleanly before pagination so line widths and page timing stay exact. */
+export function applyCaptionFixes(words: TlWord[], fix: [string, string][]): TlWord[] {
+  if (!fix.length || !words.length) return words;
+  let cur = words.map((w) => ({ ...w }));
+  for (const [findRaw, repRaw] of fix) {
+    const findParts = findRaw.trim().split(/\s+/).filter(Boolean);
+    if (!findParts.length) continue;
+    const findNorms = findParts.map(normFix).filter(Boolean);
+    if (!findNorms.length) continue;
+    const repParts = repRaw.trim().split(/\s+/).filter(Boolean);
+    const rawSingleLower = findParts.length === 1 ? findParts[0]!.toLowerCase() : '';
+    const matchesSlice = (slice: TlWord[]) => {
+      if (slice.length !== findNorms.length) return false;
+      if (slice.length === 1) {
+        const w = slice[0]!;
+        const outer = w.w.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
+        return normFix(w.w) === findNorms[0] || outer === rawSingleLower;
+      }
+      return slice.every((w, j) => normFix(w.w) === findNorms[j]);
+    };
+    const next: TlWord[] = [];
+    for (let i = 0; i < cur.length; ) {
+      const slice = cur.slice(i, i + findNorms.length);
+      if (matchesSlice(slice)) {
+        const s0 = slice[0]!.s, eLast = slice.at(-1)!.e;
+        const pre = (/^([^\p{L}\p{N}']*)/u.exec(slice[0]!.w)?.[1]) ?? '';
+        const post = (/([^\p{L}\p{N}']*)$/u.exec(slice.at(-1)!.w)?.[1]) ?? '';
+        if (!repParts.length) { i += findNorms.length; continue; }
+        if (repParts.length === slice.length) {
+          repParts.forEach((rp, j) => {
+            const text = `${j === 0 ? pre : ''}${rp}${j === repParts.length - 1 ? post : ''}`;
+            next.push({ ...slice[j]!, w: text });
+          });
+        } else {
+          const totalDur = Math.max(0.05 * repParts.length, eLast - s0);
+          const weights = repParts.map((rp) => Math.max(1, rp.length));
+          const sumW = weights.reduce((a, b) => a + b, 0);
+          let cursor = s0;
+          repParts.forEach((rp, j) => {
+            const span = j === repParts.length - 1 ? Math.max(0.04, eLast - cursor) : totalDur * (weights[j]! / sumW);
+            const end = j === repParts.length - 1 ? Math.max(cursor + 0.04, eLast) : cursor + span;
+            const text = `${j === 0 ? pre : ''}${rp}${j === repParts.length - 1 ? post : ''}`;
+            next.push({ ...slice[0]!, w: text, s: cursor, e: end });
+            cursor = end;
+          });
+        }
+        i += findNorms.length;
+      } else {
+        next.push(cur[i]!);
+        i++;
+      }
+    }
+    cur = next;
+  }
+  return cur;
+}
 
 export function displayWord(w: string, c: Captions): string {
   let t = w;
   for (const [find, rep] of c.fix) {
-    if (t.replace(/[^\p{L}\p{N}']/gu, '').toLowerCase() === find.toLowerCase()) t = t.replace(/[\p{L}\p{N}']+/u, rep);
+    if (find.trim().includes(' ')) continue;
+    const fNorm = normFix(find);
+    const outer = t.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
+    if ((fNorm && normFix(t) === fNorm) || outer === find.trim().toLowerCase()) t = replaceTokenCore(t, rep);
   }
   if (c.script === 'latin' && hasDevanagari(t)) t = transliterateWord(t);
   t = t.replace(/^[,;:]+|[,;:]+$/g, '');
@@ -101,6 +166,8 @@ export function paginate(
   measure?: (text: string) => number,
   maxWidthPx?: number,
 ): CaptionPage[] {
+  const fixedWords = applyCaptionFixes(words, c.fix);
+  const cNoFix: Captions = { ...c, fix: [] };
   const pages: CaptionPage[] = [];
   let cur: TlWord[] = [];
   let chars = 0;
@@ -109,13 +176,13 @@ export function paginate(
     cur = [];
     chars = 0;
   };
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i]!;
+  for (let i = 0; i < fixedWords.length; i++) {
+    const w = fixedWords[i]!;
     if (FILLER.test(w.w.replace(/[^\w]/g, ''))) continue;
-    const disp = displayWord(w.w, c);
+    const disp = displayWord(w.w, cNoFix);
     const len = disp.length;
     const prev = cur[cur.length - 1];
-    const nextToks = [...cur.map((x) => displayWord(x.w, c)), disp];
+    const nextToks = [...cur.map((x) => displayWord(x.w, cNoFix)), disp];
     const tooWide = measure && maxWidthPx
       ? measure(nextToks.join(' ')) > maxWidthPx * 1.9
       : chars + len + 1 > maxChars * 2;
@@ -131,6 +198,17 @@ export function paginate(
     p.e = next ? Math.min(next.s, p.e + 0.6) : p.e + 0.5;
   }
   return pages;
+}
+
+const EMPH_LEXICON = new Set(['never', 'always', 'free', 'stop', 'secret', 'best', 'worst', 'zero', 'only', 'every', 'guide']);
+function isEmphasizedWord(raw: string, c: Captions): boolean {
+  if (!c.emphasis) return false;
+  const clean = normFix(raw);
+  if (!clean) return false;
+  if (c.emphasisWords?.some((ew) => ew.toLowerCase().split(/\s+/).some((tok) => normFix(tok) === clean))) return true;
+  if (/\d/.test(clean) || /!$/.test(raw)) return true;
+  if (/^[A-Z]{3,}$/.test(raw.replace(/[^A-Za-z]/g, '')) && raw.replace(/[^A-Za-z]/g, '').length >= 3) return true;
+  return EMPH_LEXICON.has(clean);
 }
 
 function lineBreak(tokens: string[], rawWords: string[], maxWidthPx: number, measure: (t: string) => number): number | undefined {
@@ -187,12 +265,14 @@ export function compileCaptions(
     spacing: c.upper ? 1 : 0,
   });
   const pages = paginate(words, c, L.maxChars, measure, L.maxWidthPx);
+  const cNoFix: Captions = { ...c, fix: [] };
   const accent = tagColor(c.accent);
   const base = tagColor(c.color);
   const pos = `\\an5\\pos(${Math.round(L.x)},${Math.round(L.y)})`;
   let n = 0;
   for (const p of pages) {
-    const toks = p.words.map((w) => displayWord(w.w, c));
+    const toks = p.words.map((w) => displayWord(w.w, cNoFix));
+    const emph = p.words.map((w) => isEmphasizedWord(w.w, c));
     const br = lineBreak(toks, p.words.map((w) => w.w), L.maxWidthPx, measure);
     const join = (parts: string[]) => parts.map((t, i) => (br !== undefined && i === br ? `\\N${t}` : i === 0 ? t : ` ${t}`)).join('');
     const end = Math.min(p.e, dur);
@@ -208,7 +288,8 @@ export function compileCaptions(
       continue;
     }
     if (c.style === 'clean' || boxed) {
-      doc.add({ start: p.s, end, style: 'Cap', text: `{${pos}\\fad(70,70)}${join(toks.map(escapeText))}`, layer: 2 });
+      const parts = toks.map((t, j) => (emph[j] ? `{\\c${accent}}${escapeText(t)}{\\c${base}}` : escapeText(t)));
+      doc.add({ start: p.s, end, style: 'Cap', text: `{${pos}\\fad(70,70)}${join(parts)}`, layer: 2 });
       n++;
       continue;
     }
@@ -222,8 +303,10 @@ export function compileCaptions(
       const enter = fadeIn || fadeOut ? `\\fad(${fadeIn},${fadeOut})` : '';
       const parts = toks.map((t, j) =>
         j === i
-          ? `{\\c${accent}\\bord${outline + 2}\\t(0,${ms(0.12)},\\bord${outline})}${escapeText(t)}{\\c${base}\\bord${outline}}`
-          : escapeText(t),
+          ? `{\\c${accent}\\bord${outline + (emph[j] ? 3 : 2)}\\t(0,${ms(0.12)},\\bord${outline})}${escapeText(t)}{\\c${base}\\bord${outline}}`
+          : emph[j]
+            ? `{\\c${accent}}${escapeText(t)}{\\c${base}}`
+            : escapeText(t),
       );
       doc.add({ start: s, end: e, style: 'Cap', text: `{${pos}${enter}}${join(parts)}`, layer: 2 });
       n++;

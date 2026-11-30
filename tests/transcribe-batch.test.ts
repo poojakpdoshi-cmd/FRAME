@@ -21,7 +21,7 @@ test('Whisper.cpp preserves usable token starts and flags reconstructed timing',
   const transcript = makeTranscript('whisper.cpp', parsed.lang, parsed.words, { approx: parsed.approx });
   assert.equal(transcript.approx, true);
   assert.deepEqual(transcript.words.slice(0, 2), [
-    { w: 'Green', s: .02, e: .03 }, { w: 'notebook.', s: .24, e: .5 },
+    { w: 'Green', s: .02, e: .14 }, { w: 'notebook.', s: .24, e: .5 },
   ]);
   assert.equal(transcript.words[2]!.s, 1.2);
 });

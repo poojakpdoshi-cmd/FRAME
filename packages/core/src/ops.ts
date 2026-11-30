@@ -61,7 +61,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   move: obj({ op: str(), clip: str(), index: num({ int: true, min: 0 }) }),
   remove: obj({ op: str(), id: str() }),
   speed: obj({ op: str(), clip: str().optional(), x: num({ min: 0.25, max: 4 }) }),
-  frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional() }),
+  frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional() }),
   zoom: obj({ op: str(), at: anchor, d: num({ min: 0.1, max: 30 }).default(0.9), to: num({ min: 1, max: 3 }).default(1.15), mode: oneOf(['punch', 'smooth'] as const).default('punch') }),
   transition: obj({ op: str(), type: oneOf(TRANSITIONS), d: num({ min: 0, max: 2 }).default(0.35), clip: str().optional(), at: anchor.optional(), all: bool().default(false) }),
   broll: obj({ op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }), in: num({ min: 0 }).default(0), fit: fit.default('cover'), z: num({ int: true, min: -100, max: 100 }).optional() }),
@@ -79,6 +79,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     size: num({ min: 0.4, max: 2.5 }).optional(),
     font: str().optional(),
     emphasis: bool().optional(),
+    emphasisWords: arr(str()).optional(),
     script: oneOf(['latin', 'native'] as const).optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
@@ -90,7 +91,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     op: str(),
     kind: oneOf(FX_KINDS),
     clip: str().optional(),
-    at: num({ min: 0 }).default(0),
+    at: union([num({ min: 0 }), str({ min: 1 })]).default(0),
     d: num({ min: 0.05, max: 600 }).optional(),
     amt: num({ min: -0.9, max: 3 }).optional(),
     e: oneOf(EASES).optional(),
@@ -526,7 +527,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     case 'frame': {
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
       for (const c of targets) {
-        for (const k of ['fit', 'cx', 'cy', 'base', 'push'] as const) if (op[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = op[k];
+        for (const k of ['fit', 'cx', 'cy', 'base', 'push', 'focus'] as const) if (op[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `frame ${targets.length} clips`;
     }
@@ -587,7 +588,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           continue;
         } else {
           const clipDur = 'speed' in c ? (c.out - c.in) / c.speed : c.d;
-          const at = op.at as number;
+          let at = 0;
+          if (typeof op.at === 'string') {
+            const tlT = pt(op.at).t;
+            const pClip = placed().find((p) => p.clip.id === c.id);
+            at = pClip ? Math.max(0, tlT - pClip.start) : 0;
+          } else {
+            at = (op.at as number) ?? 0;
+          }
           const d = (op.d as number | undefined) ?? Math.max(0.05, clipDur - at);
           eff = { type: 'kf', keys: presetKeys(kind as (typeof FX_PRESETS)[number], at, d, op.amt as number | undefined, op.e as never) };
         }
@@ -697,7 +705,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'script'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;

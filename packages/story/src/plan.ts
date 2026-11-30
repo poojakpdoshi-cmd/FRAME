@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { layout, type Timeline, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
-import { chooseTreatments, designSystem } from './treatments.ts';
+import { chooseTreatments, designSystem, presenterBox, shotFraming } from './treatments.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { captionBand } from './director.ts';
 import { detectList, detectStat, splitSentences } from './rules.ts';
@@ -126,12 +126,18 @@ export function buildPlan(i: PlanInputs): EditPlan {
     // Phase 7: only where the jump shows (≥ 0.4 s removed) and at most one every 4 s, so the punches
     // follow the speech instead of a fixed alternation on every removed pause.
     let lastJump = -Infinity;
+    const srcW = a.asset.w || 1080;
+    const pres = presenterBox(a, i.ratio);
+    const shotAlt = shotFraming(pres, srcW < 720 ? 'medium' : 'close');
     for (let k = 1; k < ret.ranges.length; k++) {
       const t = ret.ranges[k]![0], prev = ret.ranges[k - 1]![1];
       if (t - prev < 0.4 || t - lastJump < 4) continue;
       const shot = a.observed.shots.find((s) => s.t0 <= prev && s.t1 >= t);
       const type = shot && inf.sceneTypes?.find((x) => x.shot === shot.id)?.label;
-      if (shot && (type === 'talking-head' || inf.presenter) && (lastJump = t)) add({ kind: 'jump-cut', at: [r2(prev), r2(t)], ops: [{ op: 'punch', at: `tl:${t}`, to: k % 2 ? 1.08 : 1.0, d: 0 }], reason: 'a pause was removed inside one shot; alternate framing hides the jump', evidence: [`shot ${shot.id}${type ? ` (${type})` : ''} spans the removed pause ${r2(prev)}–${r2(t)} s`], confidence: 0.5, deps: ['footage', 'transcript'] });
+      if (shot && (type === 'talking-head' || pres) && (lastJump = t)) {
+        const tight = k % 2 === 1;
+        add({ kind: 'jump-cut', at: [r2(prev), r2(t)], ops: [{ op: 'frame', at: `tl:${t}`, base: tight ? shotAlt.base : 1, ...(tight && { focus: shotAlt.focus }) }], reason: 'a pause was removed inside one shot; alternate held framing hides the jump', evidence: [`shot ${shot.id}${type ? ` (${type})` : ''} spans the removed pause ${r2(prev)}–${r2(t)} s`], confidence: 0.5, deps: ['footage', 'transcript'] });
+      }
     }
   }
 
@@ -174,7 +180,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
   const darkSec = a.observed.quality.filter((q) => q.flags.includes('dark')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
   const overSec = a.observed.quality.filter((q) => q.flags.includes('overexposed')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
   if (darkSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: 0.3 }], reason: 'most of the source is dark', evidence: [`${r2(darkSec)} s of ${r2(i.dur)} s flagged dark (mean luma < 40)`], confidence: 0.6, deps: ['footage'] });
-  else if (overSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: -0.2, highlights: -0.3 }], reason: 'most of the source clips highlights', evidence: [`${r2(overSec)} s of ${r2(i.dur)} s flagged overexposed`], confidence: 0.6, deps: ['footage'] });
+  else if (overSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: -0.35, highlights: -0.45 }], reason: 'most of the source clips highlights', evidence: [`${r2(overSec)} s of ${r2(i.dur)} s flagged overexposed`], confidence: 0.6, deps: ['footage'] });
 
   // Assets from the library for what is said; requests where nothing fits.
   let requests: AssetRequest[] = [];
@@ -285,7 +291,16 @@ export function compilePlan(plan: EditPlan, resolveLibrary: (id: string) => stri
         }
       }
       if (bad) skipped.push({ id: it.id, why: bad });
-      else if (it.source && opts.timeline && ['reframe', 'audio', 'color'].includes(String(o.op)) && !o.clip) {
+      else if (o.op === 'frame' && typeof o.at === 'number' && opts.timeline) {
+        const targetT = o.at;
+        const match = placed.find((p) => (!it.source || p.clip.src === it.source) && Math.abs(p.start - targetT) <= 0.25)
+          ?? placed.find((p) => (!it.source || p.clip.src === it.source) && targetT >= p.start - 1e-3 && targetT < p.start + p.dur);
+        if (!match) skipped.push({ id: it.id, why: `no placed clip at ${targetT} s for framing` });
+        else {
+          const { at: _drop, ...rest } = o;
+          ops.push({ ...rest, clip: match.clip.id });
+        }
+      } else if (it.source && opts.timeline && ['reframe', 'audio', 'color'].includes(String(o.op)) && !o.clip) {
         for (const q of placed.filter((p) => p.clip.src === it.source)) ops.push({ ...o, clip: q.clip.id });
       } else ops.push(o);
     }

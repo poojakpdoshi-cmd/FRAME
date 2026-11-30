@@ -16,7 +16,23 @@ import type { Opportunity } from './understanding.ts';
 import { detectList, splitSentences } from './rules.ts';
 import { mapToTimeline } from './plan.ts';
 
-export interface Design { profile: keyof typeof STYLE_PROFILES & string; accent?: string; reason: string; maxPerTenSeconds: number }
+export interface Design {
+  profile: keyof typeof STYLE_PROFILES & string;
+  accent?: string;
+  accent2?: string;
+  panel?: string;
+  text?: string;
+  muted?: string;
+  headFamily?: string;
+  bodyFamily?: string;
+  textMotion?: string;
+  captionStyle?: string;
+  plate?: 'auto' | 'always' | 'never';
+  rule?: 'auto' | 'none' | 'underline' | 'bar';
+  brand?: { logo?: string; colors?: string[]; fonts?: { head?: string; body?: string } };
+  reason: string;
+  maxPerTenSeconds: number;
+}
 export interface Treatment {
   opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'media-pip' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'none';
   score: number; reasons: string[]; ops: Record<string, unknown>[]; alternatives: { kind: string; score: number; why: string }[];
@@ -31,18 +47,59 @@ export const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(
  * the footage is (bright footage → light panels), and a user reference when present. Every profile's text/panel and
  * accent/accent-text pairs are checked for contrast (WCAG AA 4.5:1).
  */
-export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: { genre?: string; referenceAccent?: string } = {}): Design {
+export interface DesignOptions {
+  genre?: string;
+  tone?: string;
+  referenceAccent?: string;
+  designOverride?: {
+    profile?: string; accent?: string; accent2?: string; panel?: string;
+    rule?: 'auto' | 'none' | 'underline' | 'bar'; plate?: 'auto' | 'always' | 'never';
+    fonts?: { head?: string; body?: string }; captionStyle?: string;
+  };
+  brand?: { logo?: string; colors?: string[]; fonts?: { head?: string; body?: string } };
+}
+
+/**
+ * One design system per production, from evidence: user overrides / brand first, then tone, content,
+ * footage brightness, and reference palette. Every profile's text/panel and accent pairs are checked for WCAG AA 4.5:1.
+ */
+export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: DesignOptions = {}): Design {
   const luma = a.observed.shots.length ? a.observed.shots.reduce((s, q) => s + q.luma * (q.t1 - q.t0), 0) / Math.max(1e-6, a.observed.shots.reduce((s, q) => s + q.t1 - q.t0, 0)) : 100;
   const product = opps.some((o) => o.kind === 'supporting-visual');
+  const ov = opts.designOverride;
   let profile: Design['profile'] = 'editorial', why = 'neutral editorial palette';
-  if (opts.genre === 'sports') { profile = 'sports'; why = 'sports content'; }
-  else if (product) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
+  if (ov?.profile && STYLE_PROFILES[ov.profile]) { profile = ov.profile; why = `user-selected ${profile} profile`; }
+  else if (opts.genre === 'sports') { profile = 'sports'; why = 'sports content'; }
+  else if (opts.tone === 'energetic' || opts.tone === 'playful') { profile = 'bold'; why = `${opts.tone} tone: bold display contrast`; }
+  else if (opts.tone === 'calm' && luma > 150) { profile = 'minimal'; why = `calm bright footage (luma ${Math.round(luma)}): light minimal panels`; }
+  else if (product && luma <= 165) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
   else if (luma > 150) { profile = 'minimal'; why = `bright footage (mean luma ${Math.round(luma)}): light panels`; }
   else if (opts.genre === 'cinematic') { profile = 'documentary'; why = 'cinematic footage: muted, low-saturation graphics'; }
-  const P = STYLE_PROFILES[profile]!.palette;
-  const accent = opts.referenceAccent && contrast(opts.referenceAccent, P.accentText.slice(0, 7)) >= 4.5 ? opts.referenceAccent : undefined;
-  if (contrast(P.text.slice(0, 7), P.panel.slice(0, 7)) < 4.5) profile = 'editorial';
-  return { profile, ...(accent && { accent }), reason: `${why}${accent ? '; accent from the reference' : ''}`, maxPerTenSeconds: 2 };
+  const P = STYLE_PROFILES[profile]!;
+  const pal = P.palette;
+  const candAccent = ov?.accent ?? opts.brand?.colors?.[0] ?? opts.referenceAccent;
+  const accent = candAccent && contrast(candAccent.slice(0, 7), pal.accentText.slice(0, 7)) >= 3.5 ? candAccent : undefined;
+  const accent2 = ov?.accent2 ?? opts.brand?.colors?.[1] ?? pal.accent2;
+  if (contrast(pal.text.slice(0, 7), pal.panel.slice(0, 7)) < 4.5) profile = 'editorial';
+  const headFamily = ov?.fonts?.head ?? opts.brand?.fonts?.head ?? STYLE_PROFILES[profile]!.head;
+  const bodyFamily = ov?.fonts?.body ?? opts.brand?.fonts?.body ?? STYLE_PROFILES[profile]!.body;
+  return {
+    profile,
+    ...(accent && { accent }),
+    accent2,
+    panel: ov?.panel ?? pal.panel,
+    text: pal.text,
+    muted: pal.muted,
+    headFamily,
+    bodyFamily,
+    textMotion: STYLE_PROFILES[profile]!.textMotion,
+    captionStyle: ov?.captionStyle ?? (profile === 'minimal' || profile === 'documentary' ? 'clean' : 'kinetic'),
+    ...(ov?.plate && { plate: ov.plate }),
+    ...(ov?.rule && { rule: ov.rule }),
+    ...(opts.brand && { brand: opts.brand }),
+    reason: `${why}${accent ? `; accent ${accent}` : ''}`,
+    maxPerTenSeconds: 2,
+  };
 }
 
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
@@ -53,10 +110,24 @@ export function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
   const p = a.inferred.presenter;
   const out: Box[] = [];
   if (p && p.confidence >= 0.4) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+  else {
+    const g = gridPresenter(a);
+    if (g) out.push(g);
+    if (p) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+  }
   // In a vertical crop of landscape footage the subject sits in the centre column.
   if (!out.length && ratio === '9:16' && a.asset.w > a.asset.h) out.push({ x: 0.5, y: 0.6, w: 0.5, h: 0.45 });
-  if (!out.length) { const g = gridPresenter(a); if (g) out.push(g); }
   return out;
+}
+
+/** Unified presenter region (high-confidence face/semantic presenter, else grid activity or union). */
+export function presenterBox(a: FootageAnalysis, ratio = '9:16'): Box | undefined {
+  const boxes = subjectBoxes(a, ratio);
+  if (!boxes.length) return undefined;
+  if (boxes.length === 1) return boxes[0];
+  const x0 = Math.min(...boxes.map((b) => b.x - b.w / 2)), x1 = Math.max(...boxes.map((b) => b.x + b.w / 2));
+  const y0 = Math.min(...boxes.map((b) => b.y - b.h / 2)), y1 = Math.max(...boxes.map((b) => b.y + b.h / 2));
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
 }
 
 /**
@@ -67,12 +138,29 @@ export function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
  */
 export function gridPresenter(a: FootageAnalysis): Box | undefined {
   const g = a.observed.gridActivity;
-  if (!g || g.length !== 9 || a.inferred.presenter) return undefined;
+  if (!g || g.length !== 9 || (a.inferred.presenter && a.inferred.presenter.confidence >= 0.4)) return undefined;
   const col = [g[1]!, g[4]!, g[7]!], side = [g[0]!, g[2]!, g[3]!, g[5]!];
   const peak = Math.max(...col), sideMean = side.reduce((x, y) => x + y, 0) / side.length;
   if (peak < 0.5 || col[0]! > 0.45 || sideMean > peak * 0.5) return undefined;
   const row = col[1]! >= col[0]! ? 1 : 0;
   return { x: 0.5, y: row === 1 ? 0.5 : 0.2, w: 0.46, h: 0.36 };
+}
+
+/** Named shot sizes as scale over the source framing (a talking-head source is usually a medium-wide). */
+export const SHOT_SCALE = { wide: 1, medium: 1.12, close: 1.34, extreme: 1.62 } as const;
+export type ShotSize = keyof typeof SHOT_SCALE;
+
+/**
+ * Framing for a shot size around a subject box: the scale, and the zoom's fixed point chosen so the top of the
+ * subject keeps professional headroom (~12 % of the frame) and the subject stays horizontally centred on itself.
+ * Upscaling a low-resolution source costs sharpness: callers should prefer medium/close on sources ≥ 720 px wide.
+ */
+export function shotFraming(subject: Box | undefined, size: ShotSize): { base: number; focus: { x: number; y: number } } {
+  const z = SHOT_SCALE[size];
+  if (!subject || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 } };
+  const top = subject.y - subject.h / 2, headroom = 0.12;
+  const clamp = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
+  return { base: z, focus: { x: clamp(subject.x), y: clamp((top * z - headroom) / (z - 1)) } };
 }
 
 /** Measured mean luma of the footage at source time t (its shot), or of the whole asset: the backdrop of overlaid type. */

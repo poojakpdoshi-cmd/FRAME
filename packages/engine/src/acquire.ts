@@ -12,9 +12,9 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { TmepError, hashOf } from '../../core/src/index.ts';
-import type { LibraryEntry } from '../../media/src/library.ts';
+import { hamming, type LibraryEntry } from '../../media/src/library.ts';
 import { runBinary } from '../../media/src/exec.ts';
-import { browserCapability, captureUrl } from '../../media/src/capture.ts';
+import { browserCapability, captureUrl, type CaptureStep } from '../../media/src/capture.ts';
 import type { Opportunity } from '../../story/src/understanding.ts';
 
 export interface CaptureAuth {
@@ -25,6 +25,12 @@ export interface CaptureAuth {
   /** Optional interface region and highlight by requirement id or product. */
   selector?: Record<string, string>; highlight?: Record<string, string>;
   viewport?: { w: number; h: number };
+  deviceScaleFactor?: number;
+  mobile?: boolean;
+  colorScheme?: 'dark' | 'light';
+  redact?: string[];
+  steps?: Record<string, CaptureStep[]>;
+  recordVideo?: Record<string, boolean>;
 }
 export interface Provider { name: 'library' | 'browser-capture' | 'agent' | 'user' | 'stock' | 'generation'; available: boolean; why: string }
 export interface Requirement {
@@ -66,50 +72,110 @@ export function requirementsFrom(opps: Opportunity[], prev: Acquisition | undefi
 }
 
 /** Verify an acquired file before it may enter the library. Returns rejection reasons (empty when acceptable). */
-export async function verifyAcquired(ffmpeg: string, file: string, lib: LibraryEntry[], probe: { kind?: string; w?: number; h?: number; bytes: number; sha256: string }): Promise<string[]> {
+export async function verifyAcquired(ffmpeg: string, file: string, lib: LibraryEntry[], probe: { kind?: string; w?: number; h?: number; dur?: number; dhash?: string; bytes: number; sha256: string }): Promise<string[]> {
   const why: string[] = [];
   if (probe.kind !== 'image' && probe.kind !== 'video') why.push(`not an image or video (${probe.kind ?? 'unknown'})`);
   if (probe.bytes > (probe.kind === 'video' ? LIMITS.videoBytes : LIMITS.imageBytes)) why.push(`too large (${probe.bytes} bytes)`);
-  if ((probe.w ?? 0) < LIMITS.minW || (probe.h ?? 0) < LIMITS.minH) why.push(`too small to be readable (${probe.w}×${probe.h}; needs ≥ ${LIMITS.minW}×${LIMITS.minH})`);
+  const minDim = Math.min(probe.w ?? 0, probe.h ?? 0), maxDim = Math.max(probe.w ?? 0, probe.h ?? 0);
+  if (minDim < LIMITS.minH || maxDim < LIMITS.minW) why.push(`too small to be readable (${probe.w}×${probe.h}; needs ≥ ${LIMITS.minW}×${LIMITS.minH} or mobile ${LIMITS.minH}×${LIMITS.minW})`);
   const dup = lib.find((e) => e.sha256 === probe.sha256);
   if (dup) why.push(`duplicate of ${dup.id}`);
-  // Blank / failed captures: a flat frame (a white page, a black window) shows nothing.
-  const g = await runBinary(ffmpeg, ['-v', 'error', '-i', file, '-frames:v', '1', '-vf', 'scale=64:36:flags=area,format=gray', '-f', 'rawvideo', '-'], { maxBytes: 64 * 36 + 16 }).catch(() => undefined);
-  if (!g || g.length < 64 * 36) why.push('the file cannot be decoded');
-  else { const px = [...g.subarray(0, 64 * 36)]; const m = px.reduce((s, v) => s + v, 0) / px.length; const sd = Math.sqrt(px.reduce((s, v) => s + (v - m) ** 2, 0) / px.length); if (sd < 4) why.push(`blank capture (luma σ ${sd.toFixed(1)})`); }
+  else if (probe.dhash) {
+    const near = lib.find((e) => e.dhash && hamming(probe.dhash!, e.dhash) <= 3);
+    if (near) why.push(`near-duplicate of ${near.id}`);
+  }
+  // Blank / failed captures: sample up to 4 frames for video so a dark fade-in isn't misread and static blanks fail.
+  const vf = probe.kind === 'video' ? 'fps=1,scale=64:36:flags=area,format=gray' : 'scale=64:36:flags=area,format=gray';
+  const g = await runBinary(ffmpeg, ['-v', 'error', ...(probe.kind === 'video' ? ['-t', '4'] : []), '-i', file, ...(probe.kind === 'video' ? ['-frames:v', '4'] : ['-frames:v', '1']), '-vf', vf, '-f', 'rawvideo', '-'], { maxBytes: 4 * 64 * 36 + 64 }).catch(() => undefined);
+  const frameSz = 64 * 36;
+  if (!g || g.length < frameSz) why.push('the file cannot be decoded');
+  else {
+    const nFrames = Math.floor(g.length / frameSz);
+    let maxSd = 0;
+    for (let fi = 0; fi < nFrames; fi++) {
+      const px = [...g.subarray(fi * frameSz, (fi + 1) * frameSz)];
+      const m = px.reduce((s, v) => s + v, 0) / px.length;
+      const sd = Math.sqrt(px.reduce((s, v) => s + (v - m) ** 2, 0) / px.length);
+      if (sd > maxSd) maxSd = sd;
+    }
+    if (maxSd < 4) why.push(`blank capture (luma σ ${maxSd.toFixed(1)})`);
+  }
   return why;
 }
 
 export const authFrom = (c: unknown): CaptureAuth | undefined => {
   const a = c as CaptureAuth | undefined;
   if (!a || !Array.isArray(a.hosts) || !a.hosts.length) return undefined;
-  return { hosts: a.hosts.filter((h) => typeof h === 'string' && /^[a-z0-9.:[\]-]{1,253}$/i.test(h)).slice(0, 20), ...(a.urls && { urls: a.urls }), ...(a.selector && { selector: a.selector }), ...(a.highlight && { highlight: a.highlight }), ...(a.viewport && { viewport: a.viewport }) };
+  return {
+    hosts: a.hosts.filter((h) => typeof h === 'string' && /^[a-z0-9.:[\]-]{1,253}$/i.test(h)).slice(0, 20),
+    ...(a.urls && { urls: a.urls }), ...(a.selector && { selector: a.selector }), ...(a.highlight && { highlight: a.highlight }),
+    ...(a.viewport && { viewport: a.viewport }), ...(a.deviceScaleFactor && { deviceScaleFactor: a.deviceScaleFactor }),
+    ...(a.mobile !== undefined && { mobile: a.mobile }), ...(a.colorScheme && { colorScheme: a.colorScheme }),
+    ...(a.redact && { redact: a.redact }), ...(a.steps && { steps: a.steps }), ...(a.recordVideo && { recordVideo: a.recordVideo }),
+  };
 };
 
 /** Capture one requirement with the authorized browser; returns the written file or a reason. */
 export async function captureFor(r: Requirement, auth: CaptureAuth, dir: string): Promise<{ file?: string; meta?: Record<string, unknown>; why?: string }> {
-  const key = (m?: Record<string, string>) => m?.[r.id] ?? (r.product && Object.entries(m ?? {}).find(([k]) => k.toLowerCase() === r.product!.toLowerCase())?.[1]) ?? m?.['*'];
-  const url = key(auth.urls);
+  const pick = <T>(m?: Record<string, T>): T | undefined => m?.[r.id] ?? (r.product ? Object.entries(m ?? {}).find(([k]) => k.toLowerCase() === r.product!.toLowerCase())?.[1] : undefined) ?? m?.['*'];
+  const url = pick(auth.urls);
   if (!url) return { why: 'no authorized URL' };
-  // Requirement ids are logical ids (multi-source ids can contain ':'); filenames must also work
-  // on Windows. Hashing avoids both reserved characters and collisions after sanitization.
-  const out = path.join(dir, `${hashOf(r.id).slice(0, 20)}-${Date.now().toString(36)}.png`);
+  const steps = pick(auth.steps);
+  const recordVideo = Boolean(pick(auth.recordVideo) || (steps?.length && r.treatment === 'ui_demo'));
+  const ext = recordVideo ? '.mp4' : '.png';
+  const out = path.join(dir, `${hashOf(r.id).slice(0, 20)}-${Date.now().toString(36)}${ext}`);
   try {
-    const c = await captureUrl(url, out, { hosts: auth.hosts, ...(auth.viewport && { viewport: auth.viewport }), ...(key(auth.selector) && { selector: key(auth.selector) }), ...(key(auth.highlight) && { highlight: key(auth.highlight) }) });
+    const c = await captureUrl(url, out, {
+      hosts: auth.hosts,
+      ...(auth.viewport && { viewport: auth.viewport }),
+      ...(auth.deviceScaleFactor && { deviceScaleFactor: auth.deviceScaleFactor }),
+      ...(auth.mobile !== undefined && { mobile: auth.mobile }),
+      ...(auth.colorScheme && { colorScheme: auth.colorScheme }),
+      ...(auth.redact?.length && { redact: auth.redact }),
+      ...(pick(auth.selector) && { selector: pick(auth.selector) }),
+      ...(pick(auth.highlight) && { highlight: pick(auth.highlight) }),
+      ...(steps?.length && { steps }),
+      ...(recordVideo && { recordVideo }),
+    });
     // The page must show what the requirement names: a product URL is not evidence of a specific screen.
     const miss = shownParts(r, c.text);
     if (miss.length) { await fsp.rm(out, { force: true }); return { why: `the captured page does not show ${miss.join(', ')}` }; }
-    return { file: c.file, meta: { source: c.finalUrl, annotated: c.annotated, title: c.title, selector: c.selector } };
+    return {
+      file: c.file,
+      meta: {
+        source: c.finalUrl, annotated: c.annotated, title: c.title, selector: c.selector,
+        ...(c.highlightBox && { highlightBox: c.highlightBox }),
+        ...(c.regions?.length && { regions: c.regions }),
+        ...(c.markers?.length && { markers: c.markers }),
+      },
+    };
   } catch (e) { await fsp.rm(out, { force: true }); return { why: (e as Error).message.slice(0, 200) }; }
 }
 
 export const capability = browserCapability;
-const ACTIONS = new Set('click tap press select open type drag scroll choose enter go hit use'.split(' '));
+const ACTIONS = new Set('click tap press select open type drag scroll choose enter go hit use show see look'.split(' '));
+const fuzzyWordMatch = (tok: string, words: string[]): boolean => {
+  const stem = tok.slice(0, Math.max(4, tok.length - 2));
+  if (words.some((w) => w.includes(stem))) return true;
+  if (tok.length < 5) return false;
+  return words.some((w) => {
+    if (Math.abs(w.length - tok.length) > 1) return false;
+    let i = 0, j = 0, d = 0;
+    while (i < tok.length && j < w.length) {
+      if (tok[i] === w[j]) { i++; j++; continue; }
+      if (++d > 1) return false;
+      if (tok.length > w.length) i++; else if (w.length > tok.length) j++; else { i++; j++; }
+    }
+    return d + (tok.length - i) + (w.length - j) <= 1;
+  });
+};
 /** Interface parts a requirement names that the captured text does not contain (actions are not visible things). */
 export function shownParts(r: Pick<Requirement, 'parts'>, text: string): string[] {
   const t = text.toLowerCase();
+  const words = t.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const parts = r.parts.map((x) => x.toLowerCase()).filter((x) => !ACTIONS.has(x) && x.length > 2);
-  return parts.filter((x) => !t.includes(x.slice(0, Math.max(4, x.length - 2))));
+  if (!parts.length) return [];
+  return parts.filter((x) => !t.includes(x.slice(0, Math.max(4, x.length - 2))) && !fuzzyWordMatch(x, words));
 }
 export function assertRequirement(acq: Acquisition | undefined, id: unknown): Requirement {
   const r = acq?.requirements.find((x) => x.id === id);

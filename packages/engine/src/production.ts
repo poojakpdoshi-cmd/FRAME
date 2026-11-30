@@ -28,9 +28,10 @@ import * as api from './api.ts';
 import { route, routeSummary, type Route } from './router.ts';
 import { editingBrief } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
-import { direct, GENRES, type Constraints, type Genre, type Strategy } from '../../story/src/director.ts';
-import { understand } from '../../story/src/understanding.ts';
-import { colourStats, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
+import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy } from '../../story/src/director.ts';
+import { understand, mergeUnderstanding, type ExternalUnderstanding, type StructuredGoal } from '../../story/src/understanding.ts';
+import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
+import { captureUrl } from '../../media/src/capture.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { scoreSentence, sentences, keywords } from '../../speech/src/analyze.ts';
 
@@ -41,20 +42,24 @@ const EDIT_STAGES: Stage[] = ['roughcut', 'assets', 'motion', 'fine', 'finish', 
 const MAX_CORRECTION_CYCLES = 2;
 const MAX_CREATIVE = 3;
 
-export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; drop?: string[] }
+export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; append?: Record<string, unknown>[]; drop?: string[] }
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'fulfill';
-  /** Phase 13 fulfill: the requirement id and the acquired file (path) or an authorized URL to capture. */
-  requirement?: string; path?: string; url?: string;
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'fulfill' | 'capture' | 'critique';
+  /** Phase 13 fulfill / ad-hoc capture: requirement id, file path, or authorized URL (plus selector/title/tags/hosts). */
+  requirement?: string; path?: string; url?: string; hosts?: string[]; selector?: string; title?: string; tags?: string[];
+  /** Multimodal / agent critique findings submitted via action:"critique". */
+  findings?: unknown[];
   id?: string;
   /** Source asset (imported video with speech or footage). */
   asset?: string;
   /** Phase 15: several sources (any order): recordings, angles, audio, images. The first is the policy reference. */
   assets?: string[];
-  /** Creative direction (frame.direction/1) from an AI Creative Director or editor; null removes it. */
+  /** Creative direction (frame.direction/1 or frame.direction/2) from an AI Creative Director or editor; null removes it. */
   direction?: unknown;
+  /** Semantic understanding (frame.understanding/1) from an agent or editor; null removes it. */
+  understanding?: unknown;
   genre?: Genre;
-  goal?: string;
+  goal?: string | StructuredGoal;
   constraints?: Constraints;
   /** A reference video asset whose measurable style informs (not dictates) the strategy. */
   reference?: string;
@@ -74,7 +79,7 @@ export interface ProductionInput {
 interface StageState { status: 'pending' | 'running' | 'done' | 'skipped' | 'failed' | 'cancelled'; hash?: string; rev?: number; ms?: number; error?: string; out?: Record<string, unknown> }
 export interface Production {
   schema: typeof PRODUCTION_SCHEMA; id: string; created: string; updated: string;
-  asset: string; genre: Genre; goal?: string; constraints: Constraints; reference?: string; overrides: Partial<Record<Stage, StageOverride>>;
+  asset: string; genre: Genre; goal?: string | StructuredGoal; constraints: Constraints; reference?: string; overrides: Partial<Record<Stage, StageOverride>>;
   stages: Record<Stage, StageState>;
   strategy?: Strategy; style?: StyleProfile; plan?: EditPlan;
   history: { at: string; event: string }[];
@@ -86,8 +91,11 @@ export interface Production {
   /** Phase 13: visual requirements and their acquisition state. */
   acquisition?: Acquisition;
   /** Phase 15: multi-source production — the sources and the long-form plan (index, takes, chapters, order). */
-  /** Creative direction and the per-beat compile results of the last run. */
+  /** Creative direction and external understanding persisted in the production. */
   direction?: Direction; directionResults?: BeatResult[];
+  externalUnderstanding?: ExternalUnderstanding;
+  externalCritique?: Finding[];
+  externalCritiqueRev?: number;
   assets?: string[]; longform?: LongformPlan; longformOps?: { keep: Record<string, unknown>[] };
   sourceUnderstanding?: Record<string, ReturnType<typeof understand>>;
   /** Phase 14: boundary evidence, transition decisions and sound-cue decisions of the current edit. */
@@ -112,16 +120,17 @@ function strategySection(st: Stage, s?: Strategy): unknown {
   }
 }
 
-function stageHash(pr: Production, st: Stage, upstream: string, lib = ''): string {
+function stageHash(pr: Production, st: Stage, upstream: string, lib = '', trSig = ''): string {
   const c = pr.constraints, o = pr.overrides[st];
   // A director's beats are inputs of the stages that place visuals, cues and transitions (and nothing earlier).
   const dir = pr.direction ? hashOf(pr.direction) : null;
+  const extU = pr.externalUnderstanding ? hashOf(pr.externalUnderstanding) : null;
   const rel: Partial<Record<Stage, unknown>> = {
-    ingest: [pr.asset, pr.assets], intelligence: [pr.asset, pr.assets], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, 'creative-sources-v1'],
+    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, 'creative-sources-v1'],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
     // Phase 15: a multi-source rough cut depends on the long-form plan's operations (a chapter revision changes them).
-    roughcut: [c.target, c.keep, c.avoid, lib, pr.longformOps ? hashOf(pr.longformOps) : null, pr.longform ? hashOf(pr.longform.cutaways) : null, 'source-placement-v1'], assets: [lib, dir], motion: [c.graphics, dir], fine: [c.zooms, c.captions, c.transitions, dir], finish: [c.music, c.allowLook],
+    roughcut: [c.target, c.keep, c.avoid, lib, pr.longformOps ? hashOf(pr.longformOps) : null, pr.longform ? hashOf(pr.longform.cutaways) : null, dir && pr.direction?.structure ? hashOf(pr.direction.structure) : null, 'source-placement-v1'], assets: [lib, dir], motion: [c.graphics, dir], fine: [c.zooms, c.captions, c.transitions, c.fixes, dir], finish: [c.music, c.allowLook],
     preview: [], inspect: [], correct: [], final: [],
   };
   return hashOf({ st, upstream, rel: rel[st] ?? null, o: o ?? null });
@@ -184,7 +193,7 @@ export function itemsFor(stage: Stage, plan: EditPlan, s: Strategy, minutes: num
     const jumps = s.jumpCuts === 'punch-alternate' ? pick(['jump-cut']) : [];
     const graphics = s.graphics.allowed ? pick(['graphic']).length : 0;
     const budget = Math.max(0, Math.floor(s.effectBudgetPerMinute * Math.max(0.5, minutes)) - moments.length - graphics);
-    return [...moments, ...jumps.slice(0, Math.max(budget, 0) + jumps.filter((j) => j.ops[0]?.to === 1).length)];
+    return [...moments, ...jumps.slice(0, Math.max(budget, 0) + jumps.filter((j) => j.ops[0]?.to === 1 || j.ops[0]?.base === 1).length)];
   }
   if (stage === 'finish') return pick(['audio', 'colour']);
   return [];
@@ -211,6 +220,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     pr = { schema: PRODUCTION_SCHEMA, id, created: now(), updated: now(), asset: inp.asset, genre: inp.genre, ...(inp.goal && { goal: inp.goal }), constraints: inp.constraints ?? {}, ...(inp.reference && { reference: inp.reference }), overrides: inp.overrides ?? {}, stages: Object.fromEntries(STAGES.map((s) => [s, { status: 'pending' }])) as Production['stages'], history: [{ at: now(), event: 'start' }] };
     if (inp.assets && inp.assets.length > 1) pr.assets = [...inp.assets];
     if (inp.direction) pr.direction = validateDirection(inp.direction);
+    if (inp.understanding) pr.externalUnderstanding = inp.understanding as ExternalUnderstanding;
     if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
@@ -248,6 +258,64 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       pr.history.push({ at: now(), event: `fulfilled ${r.id} with ${res.id}` });
       if (!inp.until) inp = { ...inp, until: ([...STAGES].reverse().find((st) => pr.stages[st].status === 'done') ?? 'correct') as Stage };
     }
+    if (action === 'capture') {
+      if (!inp.url) throw new TmepError('E_INPUT', 'capture needs url');
+      const auth = authFrom((pr.constraints as { capture?: unknown }).capture) ?? (inp.hosts?.length ? authFrom({ hosts: inp.hosts }) : undefined);
+      if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
+      const dir = path.join(p.root, '.tmep', 'acquired');
+      const out = path.join(dir, `adhoc-${Date.now().toString(36)}.png`);
+      const c = await captureUrl(inp.url, out, {
+        hosts: auth.hosts,
+        ...(auth.viewport && { viewport: auth.viewport }),
+        ...(auth.deviceScaleFactor && { deviceScaleFactor: auth.deviceScaleFactor }),
+        ...(auth.mobile !== undefined && { mobile: auth.mobile }),
+        ...(auth.colorScheme && { colorScheme: auth.colorScheme }),
+        ...(auth.redact?.length && { redact: auth.redact }),
+        ...(inp.selector && { selector: inp.selector }),
+      });
+      const probe = await describeAsset(c.file, {}, 'probe').catch(() => undefined);
+      if (!probe) throw new TmepError('E_MEDIA', 'captured file unreadable');
+      const lib = (await api.readLibrary(p)).entries;
+      const why = await verifyAcquired((await ffmpegInfo()).ffmpeg, c.file, lib, probe);
+      if (why.length) { await fsp.rm(c.file, { force: true }).catch(() => undefined); return { ok: 0, id: pr.id, rejected: why }; }
+      const added = await api.library({ ...ctx, ...(ctx.mediaRoots && { mediaRoots: [...ctx.mediaRoots, p.root] }) }, { action: 'add', paths: [c.file], meta: {
+        kind: c.kind ?? probe.kind, title: inp.title ?? (c.title || new URL(c.finalUrl).hostname),
+        tags: [...new Set([...(inp.tags ?? []), ...(pr.constraints.product ? [pr.constraints.product.toLowerCase()] : []), ...(c.regions ?? []).slice(0, 6).map((rg) => rg.text.toLowerCase())])],
+        provenance: 'screen-capture', genuine: true,
+        ...(c.regions?.length && { regions: c.regions }), ...(c.markers?.length && { markers: c.markers }),
+        licence: { id: 'screen-capture', source: c.finalUrl },
+        acquisition: { method: 'browser', source: c.finalUrl, production: pr.id, authenticity: 'captured', title: c.title, at: now() },
+      } as never }) as { added?: { id: string }[] };
+      const assetId = added.added?.[0]?.id;
+      pr.history.push({ at: now(), event: `captured ${c.finalUrl} as ${assetId ?? '?'}` });
+      await writeJson(file(p.root, pr.id), pr, false);
+      return { ok: 1, id: pr.id, asset: assetId, url: c.finalUrl, title: c.title, regions: c.regions?.length ?? 0 };
+    }
+    if (action === 'critique') {
+      if (!Array.isArray(inp.findings)) throw new TmepError('E_INPUT', 'critique needs findings:[{code, class, msg, at?, evidence?, fixOps?}]');
+      const cleaned: Finding[] = inp.findings.map((raw, idx) => {
+        const f = raw as Record<string, unknown>;
+        if (!f || typeof f.code !== 'string' || typeof f.msg !== 'string') throw new TmepError('E_INPUT', `finding ${idx} needs code and msg`);
+        const cls = f.class === 'objective' ? 'objective' : 'advisory';
+        return {
+          code: f.code,
+          class: cls,
+          severity: cls === 'objective' ? 'defect' : 'advisory',
+          msg: f.msg,
+          evidence: Array.isArray(f.evidence) ? f.evidence.map(String) : ['external multimodal critique'],
+          ...(Array.isArray(f.at) && f.at.length === 2 && { at: [Number(f.at[0]), Number(f.at[1])] as [number, number] }),
+          ...(Array.isArray(f.fixOps) && { fixOps: f.fixOps as Record<string, unknown>[] }),
+        };
+      });
+      pr.externalCritique = cleaned;
+      pr.externalCritiqueRev = (await p.manifest()).head;
+      if (pr.stages.inspect.out) (pr.stages.inspect.out as Record<string, unknown>).external = cleaned;
+      pr.stages.correct.status = 'pending';
+      pr.stages.final.status = 'pending';
+      pr.history.push({ at: now(), event: `submitted ${cleaned.length} external critique finding(s)` });
+      await writeJson(file(p.root, pr.id), pr, false);
+      if (inp.until !== 'correct' && inp.until !== 'final') return { ok: 1, id: pr.id, accepted: cleaned.length, next: 'resume to verify fixOps in correct/final' };
+    }
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
     if (action === 'revise') {
@@ -255,6 +323,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       if (inp.overrides) pr.overrides = { ...pr.overrides, ...inp.overrides };
       if (inp.goal) pr.goal = inp.goal;
       if (inp.direction !== undefined) { if (inp.direction === null) delete pr.direction; else pr.direction = validateDirection(inp.direction); }
+      if (inp.understanding !== undefined) { if (inp.understanding === null) delete pr.externalUnderstanding; else pr.externalUnderstanding = inp.understanding as ExternalUnderstanding; }
       pr.history.push({ at: now(), event: `revise ${JSON.stringify({ constraints: inp.constraints, overrides: inp.overrides })}`.slice(0, 300) });
     }
   }
@@ -293,6 +362,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
 
   let upstream = '', lastRev = 0, intelHash = '';
   libSigV = await libSig();
+  const trSig = hashOf(await Promise.all([pr.asset, ...(pr.assets ?? [])].filter((v, i, a) => a.indexOf(v) === i).map(async (id) => [id, (await p.asset(id).catch(() => undefined))?.tr ?? null])));
   const recomputed: Stage[] = [];
   for (const [k, st] of STAGES.entries()) {
     if (k > stop) break;
@@ -300,7 +370,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     // Editing stages chain on each other plus their own strategy section; the strategy stage itself is
     // not in their chain, so only the stages whose section changed (and later ones) recompute.
     const up = st === 'roughcut' ? hashOf([intelHash, strategySection(st, pr.strategy)]) : EDIT_STAGES.includes(st) && st !== 'correct' ? hashOf([upstream, strategySection(st, pr.strategy)]) : upstream;
-    const h = stageHash(pr, st, up, libSigV);
+    const h = stageHash(pr, st, up, libSigV, trSig);
     const cur = pr.stages[st];
     const needData = ['intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'correct'].includes(st);
     if (needData && !analysis && k >= 1) {
@@ -323,7 +393,12 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     }
     if (cur.hash === h && (cur.status === 'done' || cur.status === 'skipped')) { if (st === 'intelligence') intelHash = h; if (st !== 'brief' && st !== 'strategy') upstream = h; if (cur.rev !== undefined) lastRev = cur.rev; continue; }
     // Editing stage re-run: start from the revision the previous editing stage left (history kept).
-    if (EDIT_STAGES.includes(st) && lastRev && (await p.manifest()).head !== lastRev) await api.edit(ctx, { checkout: lastRev });
+    const curHead = (await p.manifest()).head;
+    if (EDIT_STAGES.includes(st) && lastRev && curHead !== lastRev) {
+      const lastManaged = Math.max(0, ...EDIT_STAGES.map((s) => pr.stages[s].rev ?? 0));
+      if (lastManaged && curHead > lastManaged) pr.history.push({ at: now(), event: `note: manual edit rev ${curHead} outside production before ${st}; checking out stage base rev ${lastRev} (use overrides.${st}.append to persist extra ops)` });
+      await api.edit(ctx, { checkout: lastRev });
+    }
     pr.stages[st] = { status: 'running' }; await save();
     const t0 = Date.now();
     try {
@@ -353,7 +428,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     const a = analysis!;
     const ov = pr.overrides[st];
     const applyOps = async (ops: Record<string, unknown>[], note: string) => {
-      const final = ov?.ops ?? ops;
+      const base = ov?.ops ?? ops;
+      const final = ov?.append?.length ? [...base, ...ov.append] : base;
       if (!final.length) return { ops: 0, rev: (await p.manifest()).head };
       const r = await api.edit(ctx, { ops: final, note: `production ${pr.id}: ${note}` }) as { rev: number; did?: string[] };
       return { ops: final.length, rev: r.rev, did: r.did };
@@ -365,17 +441,18 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       case 'strategy': {
         if (pr.reference) {
           const ra = (await api.footageAnalysis(p, { asset: pr.reference, temporalText: true, semantic: inp.semantic })).analysis;
-          pr.style = styleFromAnalysis(ra, await colourStats((await p.asset(pr.reference)).path));
+          const refPath = (await p.asset(pr.reference)).path;
+          pr.style = styleFromAnalysis(ra, await colourStats(refPath), await extractReferencePalette(refPath));
         }
         const lib = (await api.readLibrary(p)).entries;
         // Recommendable visuals: declared or verified licences only (Phase 6 rule). Music: audio the user imported
         // into the project (their own authorization); never fetched.
         const assetTerms = lib.filter((e) => e.licence?.status !== 'unknown').flatMap((e) => [...e.tags, ...(e.modelTags ?? []), ...(e.title ? e.title.split(/\s+/) : [])]);
         const music = (await p.assets()).filter((x) => x.kind === 'audio' && x.id !== pr.asset).map((x) => ({ id: x.id, tags: [x.name] }));
-        // Phase 11: segment-level understanding and opportunities, before the strategy is set.
-        const understandingOpts = { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre };
+        // Phase 11: segment-level understanding and opportunities, merged with optional external frame.understanding/1.
+        const understandingOpts = { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre, ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }), ...(pr.goal && { goal: pr.goal }) };
         pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib, understandingOpts);
-        let understanding = pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts);
+        let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding);
         // Phase 13: visual requirements; authorized browser capture fills open genuine needs automatically.
         const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
         const browser = auth ? await capability() : { available: false, why: 'no capture authorization (constraints.capture.hosts)' };
@@ -390,7 +467,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         if (captured) {
           const lib2 = (await api.readLibrary(p)).entries;
           pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib2, understandingOpts);
-          understanding = pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib2, understandingOpts);
+          understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib2, understandingOpts), pr.externalUnderstanding);
           const prevAcq: Acquisition = { requirements: reqs, updated: now() };
           reqs = requirementsFrom(understanding.opportunities, prevAcq, { production: pr.id, browser, ...(auth && { capture: auth }) });
           for (const r of reqs) if (r.status === 'satisfied' && prevAcq.requirements.find((x) => x.id === r.id)?.attempts.some((t) => t.result.startsWith('acquired'))) r.status = 'acquired';
@@ -404,13 +481,29 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           pr.longform = lf.plan; pr.longformOps = { keep: lf.keep };
         }
         pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
+        // Duration-weighted multi-source captionBand vote when multiple video sources exist.
+        if (pr.assets && pr.assets.length > 1) {
+          let upperSec = 0, lowerSec = 0;
+          for (const sid of pr.assets) {
+            const sa = analyses.get(sid);
+            if (!sa) continue;
+            const band = captionBand(sa);
+            if (band === 'upper') upperSec += sa.asset.dur; else lowerSec += sa.asset.dur;
+          }
+          if (upperSec > lowerSec) pr.strategy.captions.position = 'upper';
+        }
         return { decisions: pr.strategy.decisions.length, open: pr.strategy.open };
       }
       case 'roughcut': {
         const s = pr.strategy!;
         // Scene validation runs before fine-editing. Apply the selected caption policy now so a
         // declined/default caption track cannot invalidate a composition on its way to that stage.
-        const captionSetup = s.captions.burn ? { op: 'captions', style: 'kinetic', pos: s.captions.position } : { op: 'captions', style: 'none' };
+        const dirCap = pr.direction?.captions;
+        const fixesAll = [...(pr.constraints.fixes ?? []), ...(pr.direction?.fixes ?? [])];
+        const fixOpsList = fixesAll.map(([find, replace]) => ({ op: 'fix', find, replace }));
+        const captionSetup = s.captions.burn
+          ? { op: 'captions', style: dirCap?.style ?? 'kinetic', pos: dirCap?.pos ?? s.captions.position, ...(dirCap?.emphasisWords && { emphasisWords: dirCap.emphasisWords }) }
+          : { op: 'captions', style: 'none' };
         if ((await p.manifest()).head === 0 || !(await p.timeline().catch(() => undefined))) await api.edit(ctx, { ratio: s.ratio as never, ops: [] }).catch(() => undefined);
         if (pr.longform && pr.longformOps) {
           // Phase 15: the multi-source rough cut — chapters in narrative order, each paced by its own strategy, then
@@ -418,7 +511,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const prevTl0 = await p.timeline().catch(() => undefined);
           const clear0 = prevTl0 ? [...prevTl0.broll, ...prevTl0.gfx, ...prevTl0.sfx, ...(prevTl0.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id })) : [];
           if (!pr.longformOps.keep.length) throw new TmepError('E_STATE', 'the long-form plan keeps nothing', 'check section:"chapters" and constraints.chapters');
-          let res = await applyOps([{ op: 'format', ratio: s.ratio }, ...pr.longformOps.keep, ...clear0, captionSetup], 'multi-source rough cut');
+          let res = await applyOps([{ op: 'format', ratio: s.ratio }, ...pr.longformOps.keep, ...clear0, captionSetup, ...fixOpsList], 'multi-source rough cut');
           const tl1 = await p.timeline();
           const cut = pr.longform.cutaways.flatMap((c) => { const t = srcTimeOnTimeline(tl1, c.at.src, c.at.t); return t === undefined ? [] : [{ op: 'broll', src: c.from, at: Math.round(t * 1000) / 1000, d: c.d, in: c.in, fit: 'cover' }]; });
           if (cut.length) res = await applyOps(cut, 'synced cutaways');
@@ -437,7 +530,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         // A production starts from its own rough cut: overlays left by an earlier production in this project are removed.
         const prevTl = await p.timeline().catch(() => undefined);
         const clear = prevTl ? [...prevTl.broll, ...prevTl.gfx, ...prevTl.sfx, ...(prevTl.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id })) : [];
-        const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...retain.ops, ...clear, captionSetup], 'rough cut');
+        const res = await applyOps([{ op: 'format', ratio: s.ratio }, ...retain.ops, ...clear, captionSetup, ...fixOpsList], 'rough cut');
         return { ...res, ranges: fit.ranges.length, seconds: Math.round(fit.ranges.reduce((x, [u, v]) => x + v - u, 0) * 10) / 10, droppedSentences: fit.dropped + (story?.dropped ?? 0), ...((fit as { beats?: unknown[] }).beats?.length && { beats: (fit as { beats?: unknown[] }).beats }), ...(story && { structure: story.structure }) };
       }
       case 'assets': case 'motion': case 'fine': case 'finish': {
@@ -491,7 +584,14 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           for (const d of ds) if (pr.direction?.transitions !== 'director' && !d.ops.some((o) => mine.has(String(o.clip)))) ops.push(...d.ops);
           pr.temporal = { ...(pr.temporal ?? { cues: [], cueSkips: [] }), boundaries: bs, transitions: ds };
         }
-        if (st === 'fine') ops.push(s.captions.burn ? { op: 'captions', pos: s.captions.position } : { op: 'captions', style: 'none' });
+        if (st === 'fine') {
+          const dirCap = pr.direction?.captions;
+          const fixesAll = [...(pr.constraints.fixes ?? []), ...(pr.direction?.fixes ?? [])];
+          ops.push(s.captions.burn
+            ? { op: 'captions', ...(dirCap?.style && { style: dirCap.style }), pos: dirCap?.pos ?? s.captions.position, ...(dirCap?.emphasisWords && { emphasisWords: dirCap.emphasisWords }) }
+            : { op: 'captions', style: 'none' });
+          for (const [find, replace] of fixesAll) ops.push({ op: 'fix', find, replace });
+        }
         if (st === 'finish') { if (s.colour.look?.saturation) ops.push({ op: 'color', saturation: s.colour.look.saturation }); if (s.audio.music) ops.push({ op: 'music', src: s.audio.music }); }
         items = items.filter((i) => !skipped.some((x) => x.id === i.id));
         const res = await applyOps(ops, st);
@@ -510,7 +610,23 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600, ...budget }) as { state: string; s?: number; result?: { units?: number; unitsCached?: number } };
         if (r.state !== 'done') throw new TmepError('E_INTERNAL', `final render ${r.state}`);
         const checked = await qaReport(path.relative(p.root, out));
-        return { file: path.relative(p.root, out), seconds: r.s, ...unitStats(r), verification: { findings: checked.findings, metrics: checked.metrics, ok: checked.ok }, critique: checked.critique };
+        // Provenance report: sources, library assets + licences/rights, transcript engine and QA verification.
+        const tlFinal = await p.timeline().catch(() => undefined);
+        const libEntries = (await api.readLibrary(p)).entries;
+        const provFile = path.join(p.root, 'renders', `${pr.id}.provenance.json`);
+        const prov = {
+          schema: 'frame.provenance/1',
+          production: pr.id,
+          genre: pr.genre,
+          rendered: path.relative(p.root, out),
+          at: now(),
+          sources: (await p.assets()).map((x) => ({ id: x.id, name: x.name, kind: x.kind, hash: x.hash, dur: x.dur })),
+          libraryAssets: libEntries.map((e) => ({ id: e.id, provenance: e.provenance, genuine: e.genuine ?? false, licence: e.licence, ...(e.acquisition && { acquisition: e.acquisition }) })),
+          chapters: pr.longform?.chapters?.map((c) => ({ id: c.id, role: c.attributes.role, seconds: c.seconds })) ?? (pr.direction?.sections ?? []),
+          verification: { ok: checked.ok, objectiveRemaining: (checked.findings as Finding[]).filter(objective).length },
+        };
+        await writeJson(provFile, prov, false);
+        return { file: path.relative(p.root, out), provenance: path.relative(p.root, provFile), seconds: r.s, ...unitStats(r), verification: { findings: checked.findings, metrics: checked.metrics, ok: checked.ok }, critique: checked.critique, ...(tlFinal && { clips: tlFinal.clips.length }) };
       }
     }
   }
@@ -522,7 +638,17 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
 
   async function qaReport(file?: string | null, renderedRange?: [number, number]): Promise<Record<string, unknown>> {
     const prev = file === null ? undefined : file ?? (pr.stages.preview.out?.file as string | undefined);
-    const r = await api.inspect(ctx, { what: 'qa', ...(prev && { file: path.join(p.root, prev) }), ...(renderedRange && { renderedRange }), constraints: pr.constraints, transcript: { approx, ...(unverified && { unverified }) }, ...(pr.strategy?.understanding && { opportunities: pr.strategy.understanding.opportunities }) }) as { findings: Finding[] };
+    const r = await api.inspect(ctx, {
+      what: 'qa', ...(prev && { file: path.join(p.root, prev) }), ...(renderedRange && { renderedRange }),
+      constraints: pr.constraints, genre: pr.genre, ...(pr.goal && { goal: pr.goal }), ...(pr.direction && { direction: pr.direction }),
+      ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }),
+      transcript: { approx, ...(unverified && { unverified }) }, ...(pr.strategy?.understanding && { opportunities: pr.strategy.understanding.opportunities }),
+    }) as { findings: Finding[]; defects?: number };
+    const ext = pr.externalCritique ?? [];
+    const curHead = (await p.manifest()).head;
+    if (ext.length && curHead <= (pr.externalCritiqueRev ?? -1)) {
+      r.findings = [...r.findings, ...ext.filter((e) => !renderedRange || !e.at || (e.at[0] < renderedRange[1] && e.at[1] > renderedRange[0]))];
+    }
     return r as unknown as Record<string, unknown>;
   }
   async function qa(file?: string | null, renderedRange?: [number, number]): Promise<Finding[]> { return (await qaReport(file, renderedRange)).findings as Finding[]; }
@@ -631,9 +757,10 @@ export function prioritize(f: Finding[]): Finding[] {
   return [...f].sort((a, b) => (SEV[a.severity] ?? 1) - (SEV[b.severity] ?? 1) || kind(a.code) - kind(b.code));
 }
 
-/** Small local ASR models whose measured accuracy (docs/phase-6/INTELLIGENCE.md) is too low for unreviewed captions. */
+/** Small local ASR models whose measured accuracy is too low for unreviewed proper nouns / unedited captions. */
 const UNVERIFIED_ENGINES = new Set(['sherpa-onnx']);
-/** Models measured caption-grade in Phase 7 (Parakeet-TDT 0.6B: FLEURS-en WER 9.6 %; film dialogue 33 % vs condensed subtitles). */
+const SMALL_WHISPER_MODELS = /\b(tiny|base|small)(\.en)?\b/i;
+/** Models measured caption-grade in Phase 7 (Parakeet-TDT 0.6B: FLEURS-en WER 9.6 %; large-v3/medium whisper). */
 const CAPTION_GRADE_MODELS = /parakeet/i;
 async function transcriptQuality(p: Awaited<ReturnType<typeof api.openProject>>, asset: string): Promise<{ approx: boolean; unverified?: string }> {
   const a = await p.asset(asset);
@@ -642,13 +769,18 @@ async function transcriptQuality(p: Awaited<ReturnType<typeof api.openProject>>,
 }
 
 /**
- * Phase 8 transcript review gate. A model measured caption-grade on clean read English is not trusted
- * blindly: other languages (incl. Hindi/Hinglish), or many low-confidence words, still need review.
+ * Phase 8+16 transcript review gate. A model measured caption-grade on clean read English is not trusted
+ * blindly: small whisper models (`tiny|base|small`), non-English (incl. Hindi/Hinglish), or many low-confidence words still need review.
  */
 export function reviewGate(tr: { engine?: string; model?: string; language?: string; words?: { p?: number }[] }): string | undefined {
-  if (!tr.engine || !UNVERIFIED_ENGINES.has(tr.engine)) return undefined;
+  if (!tr.engine || tr.engine === 'provided' || tr.engine === 'import') return undefined;
   const name = `${tr.engine}${tr.model ? ` ${tr.model}` : ''}`;
-  if (!CAPTION_GRADE_MODELS.test(tr.model ?? '')) return name;
+  if ((tr.engine === 'whisper.cpp' || tr.engine === 'faster-whisper') && (!tr.model || SMALL_WHISPER_MODELS.test(tr.model))) {
+    return `${name} (small ASR model: review proper nouns or run with large-v3/glossary)`;
+  }
+  if (UNVERIFIED_ENGINES.has(tr.engine)) {
+    if (!CAPTION_GRADE_MODELS.test(tr.model ?? '')) return name;
+  }
   if (tr.language && !/^en/i.test(tr.language)) return `${name} (language ${tr.language}: caption-grade only measured for English)`;
   const ps = (tr.words ?? []).map((w) => w.p).filter((x): x is number => typeof x === 'number');
   if (ps.length >= 20 && ps.filter((x) => x < 0.5).length / ps.length > 0.15) return `${name} (${Math.round((ps.filter((x) => x < 0.5).length / ps.length) * 100)} % of words below 0.5 confidence)`;
@@ -663,7 +795,7 @@ function report(pr: Production): Record<string, unknown> {
     revisions: Object.fromEntries(EDIT_STAGES.filter((st) => pr.stages[st].rev !== undefined).map((st) => [st, pr.stages[st].rev])),
     ...(s && { decisions: s.decisions.map((d) => `${d.what} — ${d.why}`), openDecisions: s.open }),
     ...(pr.stages.correct.out && { unresolved: pr.stages.correct.out.unresolved, refused: pr.stages.correct.out.refused }),
-    ...(pr.stages.final.out?.file ? { output: pr.stages.final.out.file } : pr.stages.preview.out?.file ? { preview: pr.stages.preview.out.file } : {}),
+    ...(pr.stages.final.out?.file ? { output: pr.stages.final.out.file, ...(typeof pr.stages.final.out.provenance === 'string' && { provenance: pr.stages.final.out.provenance }) } : pr.stages.preview.out?.file ? { preview: pr.stages.preview.out.file } : {}),
     ...(s?.story && { structure: `${s.story.structure} (${s.story.seconds} s)` }),
     ...(pr.stages.correct.out && { quality: { objectiveRemaining: finalVerification ? finalVerification.findings.filter(objective).length : pr.stages.correct.out.objectiveRemaining, ...(finalVerification && { finalVerified: finalVerification.ok === 1 }), corrections: (pr.stages.correct.out.applied as unknown[] | undefined)?.length ?? 0, creativeAccepted: ((pr.stages.correct.out.creative as { verdict: string }[] | undefined) ?? []).filter((c) => c.verdict === 'accepted').length, note: 'Inspector-verified only; not a judgement of creative quality' } }),
     ...(s && { ask: askFor(s.open) }),
@@ -675,8 +807,17 @@ function report(pr: Production): Record<string, unknown> {
  * `review` (a human must check, e.g. unreviewed captions) or `input` (missing material or instruction).
  * Everything deterministic was decided locally.
  */
-export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input'; q: string }[] {
-  return open.map((q) => ({ kind: /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour/i.test(q) ? 'creative' as const : 'input' as const, q: q.length > 160 ? `${q.slice(0, 157)}…` : q }));
+export function askFor(open: string[]): { kind: 'creative' | 'review' | 'input'; q: string; see?: string }[] {
+  return open.map((q) => {
+    const kind = /review|transcript|subtitles|confirm/i.test(q) ? 'review' as const : /taste|hook|structure|split screen|wording|look|colour|\bshot scale\b/i.test(q) ? 'creative' as const : 'input' as const;
+    const see = /caption|transcript|subtitles/i.test(q) ? 'typography-and-captions'
+      : /colour|look|grade/i.test(q) ? 'colour-grading'
+      : /music|audio|loud|duck/i.test(q) ? 'audio-post-production'
+      : /capture|asset|library|screen|product/i.test(q) ? 'visual-asset-selection'
+      : kind === 'creative' ? 'creative-direction'
+      : 'frame-production';
+    return { kind, q: q.length > 160 ? `${q.slice(0, 157)}…` : q, see };
+  });
 }
 
 /** Render-unit reuse (Phase 15: selective revision evidence). */
@@ -691,6 +832,8 @@ async function admitTo(p: Awaited<ReturnType<typeof api.openProject>>, ctx: api.
   const tags = [...new Set([r.product, ...r.parts].filter((t): t is string => !!t).map((t) => t.toLowerCase()))];
   const res = await api.library({ ...ctx, ...(ctx.mediaRoots && { mediaRoots: [...ctx.mediaRoots, p.root] }) }, { action: 'add', paths: [f], meta: {
     kind: probe.kind, title: `${r.product ?? ''} ${r.parts.join(' ')}`.trim().slice(0, 80), tags, provenance: 'screen-capture', genuine: true,
+    ...(Array.isArray(extra?.regions) && { regions: extra.regions }),
+    ...(Array.isArray(extra?.markers) && { markers: extra.markers }),
     // Rights: a capture of the user's own product, or one they authorized; recorded as declared, not verified.
     licence: { id: 'screen-capture', source: String(extra?.source ?? method) },
     acquisition: { method, ...(extra?.source !== undefined && { source: String(extra.source).slice(0, 300) }), requirement: r.id, production: pr.id, authenticity, ...(extra?.annotated === true && { annotated: true }), ...(extra?.title ? { title: String(extra.title).slice(0, 120) } : {}), at: now() },
@@ -702,7 +845,7 @@ async function admitTo(p: Awaited<ReturnType<typeof api.openProject>>, ctx: api.
 function view(pr: Production, detail?: string, sec?: string): Record<string, unknown> {
   if (sec) return { ok: 1, id: pr.id, ...section(pr, sec) };
   const rep = pr.report ?? report(pr);
-  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ...(pr.routes && { routes: routeSummary(pr.routes) }), ...(pr.profile && { profile: pr.profile }), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
+  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.provenance ? { provenance: rep.provenance } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ...(pr.routes && { routes: routeSummary(pr.routes) }), ...(pr.profile && { profile: pr.profile }), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
   return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
 }
 

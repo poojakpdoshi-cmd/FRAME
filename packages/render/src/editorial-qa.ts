@@ -13,7 +13,8 @@ import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/i
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
-import { captionLayout, paginate } from '../../motion/src/captions.ts';
+import { captionLayout, makeWidthMeasurer, paginate } from '../../motion/src/captions.ts';
+import { resolveFont } from '../../motion/src/fonts.ts';
 import { cropCentre } from './footage-qa.ts';
 import { designFindings } from './design-qa.ts';
 import { avFindings } from './av-qa.ts';
@@ -22,7 +23,7 @@ import { creativeOpportunities } from './creative-qa.ts';
 
 export type EditorialClass = 'objective' | 'advisory' | 'preference';
 export interface EditorialFinding {
-  code: string; class: EditorialClass; severity: 'defect' | 'advisory'; msg: string; evidence: string[];
+  code: string; class: EditorialClass; severity: 'defect' | 'advisory' | 'info'; msg: string; evidence: string[];
   /** Timeline seconds the finding concerns (the correction engine re-renders only this range). */
   at?: [number, number];
   /** Ops that address the finding (objective fixes; for some advisories an alternative to compare). */
@@ -30,10 +31,14 @@ export interface EditorialFinding {
   detail?: Record<string, unknown>;
 }
 export interface EditorialOptions {
-  constraints?: { target?: number; ratio?: string; captions?: boolean; zooms?: boolean; graphics?: boolean; transitions?: boolean; music?: string; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
+  constraints?: { target?: number; ratio?: string; captions?: boolean; zooms?: boolean; graphics?: boolean; transitions?: boolean; music?: string; product?: string; glossary?: string[]; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
+  genre?: string;
+  goal?: string | { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string };
+  direction?: { beats?: { id?: string; kind?: string; title?: string; label?: string }[] };
+  glossary?: string[];
   /** Transcript quality of the sources (engine without measured caption-grade accuracy, or approximate timing). */
   transcript?: { approx?: boolean; unverified?: string };
-  /** Words describing each b-roll asset (library tags, description), by asset id. */
+  /** Words describing each b-roll / media asset (library tags, description), by asset id. */
   assetTerms?: Map<string, string[]>;
   /** Source transcripts (source time) by asset id, for cut-through-word checks. */
   sources?: Record<string, { w: string; s: number; e: number }[] | undefined>;
@@ -68,10 +73,13 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     }
   }
 
+  const sceneSpans = (tl.scenes ?? []).flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [{ id: e.id, a, b, d: b - a, layers: e.spec.layers, styles: e.spec.styles ?? [] }]; } catch { return []; } });
   // ---- captions: flashes (objective), reading speed and confidence (advisory), unverified text (objective)
   if (tl.captions.style !== 'none' && words.length) {
-    const lay = captionLayout(tl.captions, tl.settings.w, tl.settings.h);
-    const pages = paginate(words, tl.captions, lay.maxChars);
+    const reservePresenter = tl.meta?.presenter as { x: number; y: number; w: number; h: number } | undefined;
+    const lay = captionLayout(tl.captions, tl.settings.w, tl.settings.h, reservePresenter ? { reservePresenter } : {});
+    const capFont = resolveFont(tl.captions.font ?? 'heavy').name;
+    const pages = paginate(words, tl.captions, lay.maxChars, makeWidthMeasurer(capFont, lay.size), lay.maxWidthPx);
     const flash = pages.filter((pg) => pg.words.length >= 2 && pg.e - pg.s < 0.3);
     if (flash.length) add({ code: 'caption-flash', class: 'objective', msg: `${flash.length} caption page(s) of 2+ words stay on screen < 0.3 s`, evidence: flash.slice(0, 3).map((pg) => `${r2(pg.s)} s "${pg.words.map((w) => w.w).join(' ')}" for ${r2(pg.e - pg.s)} s`), at: [r2(flash[0]!.s), r2(flash.at(-1)!.e)], fixOps: [{ op: 'captions', maxWords: Math.max(1, tl.captions.maxWords - 1) }] });
     const fast = pages.filter((pg) => pg.e - pg.s >= 0.3 && pg.words.map((w) => w.w).join(' ').length / Math.max(0.3, pg.e - pg.s) > 22);
@@ -79,12 +87,73 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const low = words.filter((w) => (w.p ?? 1) < 0.5);
     if (low.length) add({ code: 'low-confidence-caption', class: 'advisory', msg: `${low.length} captioned words have recogniser confidence < 0.5: review them`, evidence: low.slice(0, 6).map((w) => `"${w.w}" at ${r2(w.s)} s (p=${r2(w.p!)})`) });
     if (o.transcript?.unverified || o.transcript?.approx) add({ code: 'unverified-captions', class: c.captions === true ? 'preference' : 'objective', msg: `burned-in captions (${c.captions === true ? 'explicitly requested' : 'not reviewed'}) come from ${o.transcript.unverified ?? 'an approximate transcript'} without measured caption-grade accuracy`, evidence: ['docs/phase-7/INTELLIGENCE.md: only Parakeet-TDT measured caption-grade (FLEURS-en WER 9.6 %)'], fixOps: [] });
-    // Competing text: a graphic with text on screen together with captions for > 1.5 s.
+    // Competing text: BOTH tl.gfx AND tl.scenes text layers sharing screen with captions for > 1.5 s.
     for (const g of tl.gfx) {
       const t = at(g.ref);
       if (t === undefined) continue;
       const overlap = pages.filter((pg) => pg.e > t && pg.s < t + g.d).reduce((s, pg) => s + Math.min(pg.e, t + g.d) - Math.max(pg.s, t), 0);
       if (overlap > 1.5 && /title|stat|lower|quote|text|icons|list/i.test(g.preset)) add({ code: 'competing-text', class: 'advisory', msg: `graphic ${g.id} (${g.preset}) shares the screen with captions for ${r2(overlap)} s: two text elements compete for attention`, evidence: [`${g.id} ${r2(t)}–${r2(t + g.d)} s`], at: [r2(t), r2(t + g.d)] });
+    }
+    for (const sc of sceneSpans) {
+      const textLs = sc.layers.filter((l) => l.kind === 'text');
+      const totalWords = textLs.reduce((s, l) => s + ((l as { text?: string }).text ?? '').split(/\s+/).filter(Boolean).length, 0);
+      if (totalWords >= 4) {
+        const overlap = pages.filter((pg) => pg.e > sc.a && pg.s < sc.b).reduce((s, pg) => s + Math.min(pg.e, sc.b) - Math.max(pg.s, sc.a), 0);
+        if (overlap > 1.8) add({ code: 'competing-text', class: 'advisory', msg: `scene ${sc.id} (${totalWords} words) overlaps captions for ${r2(overlap)} s`, evidence: [`scene ${r2(sc.a)}–${r2(sc.b)} s`], at: [r2(sc.a), r2(sc.b)], detail: { scene: sc.id } });
+      }
+      const spokenNorm = norm(spoken(sc.a, sc.b));
+      for (const l of textLs) {
+        const tNorm = norm(String((l as { text?: string }).text ?? ''));
+        if (tNorm.length >= 16 && spokenNorm.includes(tNorm)) {
+          add({ code: 'caption-duplicates-title', class: 'advisory', msg: `scene ${sc.id} repeats exact caption text verbatim ("${tNorm.slice(0, 40)}")`, evidence: ['visual title duplicates concurrent spoken captions'], at: [r2(sc.a), r2(sc.b)], detail: { scene: sc.id, layer: l.id } });
+          break;
+        }
+      }
+    }
+    if (!tl.captions.font || (tl.captions.style === 'kinetic' && tl.captions.font === 'heavy' && !tl.captions.accent)) {
+      if (dur >= 15 && o.genre && ['product', 'informative', 'educational'].includes(o.genre)) {
+        out.push({ code: 'caption-style-generic', class: 'preference', severity: 'info', msg: 'captions use bare default style/font without brand accent customization', evidence: [`style=${tl.captions.style}, font=${tl.captions.font ?? 'heavy'}`] });
+      }
+    }
+  }
+
+  // ---- glossary fuzzy misrecognition check (likely-misrecognition: catches confident Whisper errors like Stitch Skins -> Stitch Skills)
+  const glossaryTerms = [...new Set([
+    ...(c.glossary ?? []), ...(o.glossary ?? []), ...(c.product ? [c.product] : []),
+    ...((o.direction?.beats ?? []).flatMap((b) => [b.title, b.label].filter((x): x is string => !!x && x.length >= 4 && x.length <= 40))),
+    ...[...analyses.values()].flatMap((a) => (a.observed.text ?? []).map((x) => x.text).filter((x) => x.length >= 4 && x.length <= 40)),
+  ])].filter((t) => norm(t).length >= 5);
+  if (glossaryTerms.length && words.length) {
+    const lev = (a: string, b: string) => {
+      const m = a.length, n = b.length;
+      if (Math.abs(m - n) > Math.ceil(Math.max(m, n) * 0.35)) return 999;
+      const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+      for (let i = 0; i <= m; i++) dp[i]![0] = i;
+      for (let j = 0; j <= n; j++) dp[0]![j] = j;
+      for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) dp[i]![j] = Math.min(dp[i - 1]![j]! + 1, dp[i]![j - 1]! + 1, dp[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      return dp[m]![n]!;
+    };
+    const fixedAlready = new Set((tl.captions.fix ?? []).map(([k]) => norm(k)));
+    const fixMap: Record<string, string> = {};
+    const misEvidence: string[] = [];
+    for (const term of glossaryTerms.slice(0, 40)) {
+      const nt = norm(term);
+      const nGrams = nt.split(' ').length;
+      if (nGrams > 3) continue;
+      for (let i = 0; i + nGrams <= words.length; i++) {
+        const rawSlice = words.slice(i, i + nGrams).map((w) => w.w.replace(/^[.,!?;:'"()-]+|[.,!?;:'"()-]+$/g, '')).join(' ');
+        const ns = norm(rawSlice);
+        if (!ns || ns === nt || fixedAlready.has(ns)) continue;
+        const dist = lev(ns, nt);
+        if (dist > 0 && dist / Math.max(ns.length, nt.length) <= 0.34) {
+          fixMap[rawSlice] = term;
+          misEvidence.push(`"${rawSlice}" -> "${term}" (${r2(words[i]!.s)}s)`);
+        }
+      }
+    }
+    const keys = Object.keys(fixMap);
+    if (keys.length) {
+      add({ code: 'likely-misrecognition', class: 'objective', msg: `${keys.length} spoken phrase(s) closely mis-match glossary/OCR terms (${misEvidence.slice(0, 3).join('; ')})`, evidence: misEvidence.slice(0, 6), fixOps: Object.entries(fixMap).map(([find, replace]) => ({ op: 'fix', find, replace })) });
     }
   }
 
@@ -161,27 +230,43 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   }
 
   // ---- SFX without a visual cause (advisory): not within 0.3 s of a cut, graphic, zoom or b-roll start
-  const sceneSpans = (tl.scenes ?? []).flatMap((e) => { try { return [sceneRange(tl, words, e.spec)]; } catch { return []; } });
-  const events = [...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map(([a]) => a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
+  const events = [...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map((s) => s.a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
   const loose = tl.sfx.filter((s) => { const t = at(s.ref); return t !== undefined && !events.some((e) => Math.abs(e - t) <= 0.3); });
   if (loose.length) add({ code: 'unmotivated-sfx', class: 'advisory', msg: `${loose.length} sound effect(s) do not coincide with any cut, graphic, zoom or b-roll`, evidence: loose.slice(0, 4).map((s) => `${s.kind} at ${r2(at(s.ref)!)} s`) });
 
-  // ---- density, repetition and pacing (advisory, or preference when the user asked for it)
+  // ---- density, repetition, under-designed check, and pacing (advisory, or preference/objective)
   const zooms = placed.reduce((n, p) => n + p.clip.zoom.length, 0), trans = placed.filter((p) => p.clip.trans).length;
   // A sound effect on a graphic's entrance is part of that graphic, not a separate effect.
-  const gfxStarts = [...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map(([a]) => a)].filter((x): x is number => x !== undefined);
+  const gfxStarts = [...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map((s) => s.a)].filter((x): x is number => x !== undefined);
   const looseSfx = tl.sfx.filter((s) => { const t = at(s.ref); return t === undefined || !gfxStarts.some((g) => Math.abs(g - t) <= 0.3); }).length;
-  const fxCount = zooms + trans + tl.gfx.length + sceneSpans.length + looseSfx + tl.broll.length, perMin = dur > 0 ? (fxCount / dur) * 60 : 0, lim = c.maxEffectsPerMinute ?? 12;
-  if (dur >= 15 && perMin > lim) add({ code: 'effects-density', class: c.maxEffectsPerMinute === undefined && (c.zooms === true || c.transitions === true || c.graphics === true) ? 'preference' : c.maxEffectsPerMinute !== undefined ? 'objective' : 'advisory', msg: `${fxCount} effects in ${r2(dur)} s (${r2(perMin)}/min; limit ${lim}/min)`, evidence: [`zooms ${zooms}, transitions ${trans}, graphics ${tl.gfx.length}, sfx ${looseSfx} (+${tl.sfx.length - looseSfx} on graphic entrances), b-roll ${tl.broll.length}`] });
+  const decorCount = zooms + trans + tl.gfx.length + sceneSpans.length * 0.5 + looseSfx + tl.broll.length, fxCount = Math.round(decorCount), perMin = dur > 0 ? (decorCount / dur) * 60 : 0, lim = c.maxEffectsPerMinute ?? 12;
+  if (dur >= 15 && perMin > lim) add({ code: 'effects-density', class: c.maxEffectsPerMinute === undefined && (c.zooms === true || c.transitions === true || c.graphics === true) ? 'preference' : c.maxEffectsPerMinute !== undefined ? 'objective' : 'advisory', msg: `${fxCount} weighted effects in ${r2(dur)} s (${r2(perMin)}/min; limit ${lim}/min)`, evidence: [`zooms ${zooms}, transitions ${trans}, graphics ${tl.gfx.length}, scenes ${sceneSpans.length}, sfx ${looseSfx}, b-roll ${tl.broll.length}`] });
+  const designedTotal = tl.gfx.length + sceneSpans.length + tl.broll.length;
+  const designedPerMin = dur > 0 ? (designedTotal / dur) * 60 : 0;
+  if (dur >= 18 && c.graphics !== false && o.genre && ['product', 'informative', 'educational'].includes(o.genre) && (designedPerMin < 2 || (designedTotal === 0 && tl.captions.style === 'none' && words.length >= 10))) {
+    add({
+      code: 'under-designed',
+      class: designedTotal === 0 && ['product', 'informative'].includes(o.genre) && (tl.captions.style === 'none' || o.genre === 'product' || !!o.goal || !!o.direction) ? 'objective' : 'advisory',
+      msg: `visually unedited output: ${designedTotal} graphic/scene/b-roll moments in ${r2(dur)} s (${r2(designedPerMin)}/min, captions ${tl.captions.style})`,
+      evidence: [`genre ${o.genre} expects ≥ 2 designed visuals/min and captions`],
+    });
+  }
   const types = placed.filter((p) => p.clip.trans).map((p) => p.clip.trans!.type);
   if (types.length >= 4 && new Set(types).size === 1 && types[0] !== 'cut') add({ code: 'repetitive-pattern', class: c.transitions === true ? 'preference' : 'advisory', msg: `every transition is "${types[0]}" (${types.length}×): a uniform effect reads as a template`, evidence: [`${types.length} transitions`] });
-  const presets = tl.gfx.map((g) => [at(g.ref) ?? 0, g.preset] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
-  for (let i = 0; i + 2 < presets.length; i++) if (presets[i] === presets[i + 1] && presets[i] === presets[i + 2]) { add({ code: 'repetitive-pattern', class: 'advisory', msg: `three consecutive "${presets[i]}" graphics`, evidence: [presets.join(', ')] }); break; }
+  const unifiedItems = [
+    ...tl.gfx.map((g) => ({ t: at(g.ref) ?? 0, sig: g.preset })),
+    ...sceneSpans.map((s) => ({ t: s.a, sig: `scene:${s.layers.map((l) => l.kind).slice(0, 3).join('+')}` })),
+  ].sort((x, y) => x.t - y.t);
+  for (let i = 0; i + 2 < unifiedItems.length; i++) if (unifiedItems[i]!.sig === unifiedItems[i + 1]!.sig && unifiedItems[i]!.sig === unifiedItems[i + 2]!.sig) { add({ code: 'repetitive-pattern', class: 'advisory', msg: `three consecutive "${unifiedItems[i]!.sig}" graphics`, evidence: unifiedItems.map((x) => x.sig) }); break; }
   // Scale moves: zoom entries (source time) and keyframed scale changes such as punch-ins (clip-local time).
   const kfMoves = (p: (typeof placed)[number]) => (p.clip.fx ?? []).flatMap((e) => (e.type === 'kf' ? e.keys.filter((k, i) => i > 0 && k.s !== undefined && Math.abs(k.s - (e.keys[i - 1]!.s ?? 1)) > 0.04).slice(0, 1).map(() => p.start + e.keys[0]!.t) : []));
   const zt = placed.flatMap((p) => [...p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed), ...kfMoves(p)]).sort((x, y) => x - y), gaps = zt.slice(1).map((t, i) => t - zt[i]!);
   if (gaps.length >= 4) { const m = gaps.reduce((s, x) => s + x, 0) / gaps.length, sd = Math.sqrt(gaps.reduce((s, x) => s + (x - m) ** 2, 0) / gaps.length); if (sd < 0.15 * m) add({ code: 'repetitive-pattern', class: c.zooms === true ? 'preference' : 'advisory', msg: `zooms every ${r2(m)} s like clockwork (sd ${r2(sd)} s): motivate them by content`, evidence: [`${zt.length} zooms`] }); }
-  const changes = [0, ...placed.slice(1).map((p) => p.start), ...zt, ...tl.gfx.map((g) => at(g.ref) ?? 0), ...sceneSpans.flat(), ...tl.broll.flatMap((b) => { const t = at(b.ref) ?? 0; return [t, t + b.d]; }), dur].sort((x, y) => x - y);
+  const framingChanges = placed.slice(1).filter((p, i) => {
+    const prev = placed[i]!;
+    return p.clip.trans || p.clip.src !== prev.clip.src || Math.abs((p.clip.base ?? 1) - (prev.clip.base ?? 1)) >= 0.08 || Math.abs(p.clip.cx - prev.clip.cx) >= 0.08;
+  }).map((p) => p.start);
+  const changes = [0, ...framingChanges, ...zt, ...tl.gfx.map((g) => at(g.ref) ?? 0), ...sceneSpans.flatMap((s) => [s.a, s.b]), ...tl.broll.flatMap((b) => { const t = at(b.ref) ?? 0; return [t, t + b.d]; }), dur].sort((x, y) => x - y);
   const still = changes.slice(1).map((t, i) => [changes[i]!, t] as const).filter(([x, y]) => y - x > (tl.settings.h > tl.settings.w ? 12 : 20));
   // Alternative: a restrained punch-in on the sentence start nearest the middle of each stretch (motivated by
   // the speech, not a fixed interval); zoom constraints are enforced by the correction engine.
@@ -195,11 +280,52 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   const shotLen = placed.length > 3 ? dur / placed.length : Infinity;
   if (shotLen < 1.2 && words.length / Math.max(1, dur) > 1.5) add({ code: 'frantic-pacing', class: 'advisory', msg: `average clip length ${r2(shotLen)} s under continuous speech`, evidence: [`${placed.length} clips in ${r2(dur)} s`] });
 
-  // ---- typography and colour coherence (advisory)
-  const fonts = new Set([tl.captions.style !== 'none' ? tl.captions.font ?? 'default' : undefined, ...tl.gfx.map((g) => g.props?.font as string | undefined)].filter(Boolean));
-  if (fonts.size > 2) add({ code: 'typography-inconsistent', class: 'advisory', msg: `${fonts.size} type families on screen (${[...fonts].join(', ')}); two read as a system`, evidence: [...fonts].map(String) });
+  // ---- typography and colour coherence (across BOTH tl.gfx and tl.scenes)
+  const fonts = new Set([
+    tl.captions.style !== 'none' ? tl.captions.font ?? 'default' : undefined,
+    ...tl.gfx.map((g) => g.props?.font as string | undefined),
+    ...sceneSpans.flatMap((s) => s.styles.map((st) => st.font)),
+  ].filter(Boolean));
+  if (fonts.size > 3) add({ code: 'typography-inconsistent', class: 'advisory', msg: `${fonts.size} type families on screen (${[...fonts].join(', ')}); 2–3 read as a system`, evidence: [...fonts].map(String) });
   const accents = new Set([tl.captions.style !== 'none' ? tl.captions.accent : undefined, ...tl.gfx.map((g) => g.props?.accent as string | undefined)].filter(Boolean).map((x) => String(x).toLowerCase()));
   if (accents.size > 3) add({ code: 'typography-inconsistent', class: 'advisory', msg: `${accents.size} accent colours`, evidence: [...accents] });
+
+  // ---- product demonstration, narrative structure (hook / CTA), and audio bed checks
+  const goalText = typeof o.goal === 'string' ? o.goal : o.goal ? [o.goal.objective, o.goal.takeaway, o.goal.cta].filter(Boolean).join(' ') : '';
+  const prodTerms = [...new Set([...(c.product ? [c.product] : []), ...[...goalText.matchAll(/\b[A-Z][a-zA-Z0-9]{2,}\b/g)].map((m) => m[0]!)])];
+  if (prodTerms.length && dur >= 12) {
+    const prodLower = prodTerms.map((x) => x.toLowerCase());
+    const mentions = words.filter((w) => prodLower.some((pt) => norm(w.w).includes(pt))).length;
+    const shownAssets = new Set([
+      ...tl.broll.map((b) => b.src),
+      ...(tl.scenes ?? []).flatMap((sc) => sc.spec.layers.filter((l) => l.kind === 'image' || l.kind === 'video').map((l) => (l as { asset?: string }).asset).filter((x): x is string => !!x)),
+    ]);
+    const matchedShown = (o.assetTerms?.size ?? 0) > 0
+      ? [...shownAssets].some((id) => (o.assetTerms?.get(id) ?? []).some((t) => prodLower.some((pt) => norm(t).includes(pt))))
+      : shownAssets.size > 0;
+    if (mentions >= 2 && !matchedShown) {
+      add({ code: 'product-not-demonstrated', class: o.genre === 'product' ? 'objective' : 'advisory', msg: `product (${prodTerms.join(', ')}) named ${mentions}× in speech but no genuine interface/demo visual shows it`, evidence: [`${shownAssets.size} media overlay(s) in edit`], fixOps: [] });
+    }
+  }
+  const fullSpeech = words.map((w) => w.w).join(' ');
+  const ctaMatch = /\b(follow (me|us)|subscribe|comment below|link in (the )?bio|dm me|save this)\b/i.exec(fullSpeech);
+  if (ctaMatch && dur >= 15) {
+    const idx = words.findIndex((w) => ctaMatch[0]!.toLowerCase().startsWith(norm(w.w)));
+    const wT = idx >= 0 ? words[idx]!.s : undefined;
+    if (wT !== undefined && wT < dur * 0.72 && !sceneSpans.some((s) => s.a >= dur * 0.75)) {
+      add({ code: 'cta-misplaced', class: 'advisory', msg: `call-to-action ("${ctaMatch[0]}") appears at ${r2(wT)}s (${Math.round((wT / dur) * 100)}% through); move CTA toward the ending`, evidence: [`CTA at ${r2(wT)}/${r2(dur)}s`], at: [r2(Math.max(0, wT - 0.5)), r2(wT + 2)] });
+    }
+  }
+  if (words.length >= 12 && dur >= 15 && o.genre && ['product', 'informative', 'educational'].includes(o.genre)) {
+    const first4 = words.filter((w) => w.s < 4).map((w) => w.w).join(' ');
+    const weakOpen = /^(hey|hi|hello|so |okay|um)\b/i.test(first4.trim()) && !/[?0-9]/.test(first4);
+    if (weakOpen && !sceneSpans.some((s) => s.a < 2)) {
+      add({ code: 'weak-hook', class: 'advisory', msg: 'opening 4s starts with casual greeting and no visual hook or tension question', evidence: [`opening: "${first4.slice(0, 60)}"`], at: [0, 4] });
+    }
+    if (!tl.music && !c.music) {
+      add({ code: 'no-music-bed', class: 'advisory', msg: 'no background music bed on spoken-word edit', evidence: ['tl.music is unset'] });
+    }
+  }
 
   // ---- Phase 11: essential visual needs left unmet (advisory: the asset may simply not exist yet)
   for (const op of (o.opportunities ?? []).filter((x) => x.kind === 'supporting-visual' && x.priority === 'essential')) {
@@ -240,12 +366,12 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const sp = env.filter((_, i) => inSpeech(origin + i * 0.1 + 0.05)), gap = env.filter((_, i) => !words.some((w) => origin + i * 0.1 + 0.05 >= w.s - 0.3 && origin + i * 0.1 + 0.05 <= w.e + 0.3));
     if (sp.length > 20 && gap.length > 10) {
       const s = median(sp), g = median(gap);
-      if (g > s - 6) add({ code: 'music-masks-speech', class: 'objective', msg: `music between phrases (${r2(g)} dBFS) is within 6 dB of speech (${r2(s)} dBFS): speech will be hard to follow`, evidence: [`median RMS over ${sp.length} speech / ${gap.length} pause windows of the preview`], fixOps: [{ op: 'music', src: tl.music.src, vol: r2(Math.max(0.05, (tl.music.vol ?? 0.3) * 0.5)), duck: true, fade: tl.music.fade }] });
+      if (g > s - 6) add({ code: 'music-masks-speech', class: 'objective', msg: `music between phrases (${r2(g)} dBFS) is within 6 dB of speech (${r2(s)} dBFS): speech will be hard to follow`, evidence: [`median RMS over ${sp.length} speech / ${gap.length} pause windows of the preview`], fixOps: [{ op: 'music', src: tl.music.src, vol: r2(Math.max(-40, (tl.music.vol ?? -18) - 6)), duck: true, fade: tl.music.fade }] });
     }
   }
 
   // ---- Phase 12: composition design checks (decoded-frame contrast, legibility, obstruction, density, motion)
-  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg, assets: o.assets })) out.push(f);
+  for (const f of await designFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg, assets: o.assets, genre: o.genre })) out.push(f);
   // ---- Phase 14: audiovisual checks on the rendered output (freezes, abrupt cuts, transition patterns, cues, loudness)
   for (const f of await avFindings(tl, words, analyses, { renderedPath: o.renderedPath, renderedRange: o.renderedRange, ffmpeg: o.ffmpeg })) out.push(f);
   out.push(...creativeOpportunities(tl, words, o));

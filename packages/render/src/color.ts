@@ -89,11 +89,8 @@ export function colorFilterChain(grade: ColorGrade | undefined, detectedCS?: str
   const conv = inputConversion(cs, zscale);
   if (conv) f.push(conv.filter);
 
-  // Exposure, contrast, saturation
+  // Contrast, saturation (exposure uses curves gain + highlight shoulder so blacks aren't lifted/crushed linearly)
   const eqParts: string[] = [];
-  if (grade.exposure !== undefined && grade.exposure !== 0) {
-    eqParts.push(`brightness=${n3(clamp(grade.exposure * 0.15, -1, 1))}`);
-  }
   if (grade.contrast !== undefined && grade.contrast !== 1) {
     eqParts.push(`contrast=${n3(clamp(grade.contrast, 0.2, 3))}`);
   }
@@ -118,13 +115,19 @@ export function colorFilterChain(grade: ColorGrade | undefined, detectedCS?: str
     f.push(`vibrance=intensity=${n3(clamp(grade.vibrance, -1, 1))}`);
   }
 
-  // Shadows / highlights / RGB curves
+  // Exposure gain + shadows / highlights rolloff / RGB curves
   const curveParts: string[] = [];
   if (grade.curves?.master) curveParts.push(`master='${grade.curves.master}'`);
-  else if (grade.shadows || grade.highlights) {
-    const sh = clamp(0.25 + (grade.shadows ?? 0) * 0.12, 0.05, 0.45);
-    const hi = clamp(0.75 + (grade.highlights ?? 0) * 0.12, 0.55, 0.95);
-    curveParts.push(`master='0/0 0.25/${n3(sh)} 0.75/${n3(hi)} 1/1'`);
+  else if (grade.exposure || grade.shadows || grade.highlights) {
+    const exp = clamp(grade.exposure ?? 0, -2, 2);
+    const gamma = Math.pow(2, -exp);
+    const shAdj = (grade.shadows ?? 0) * 0.12;
+    const hiAdj = (grade.highlights ?? 0) * 0.14;
+    const y25 = clamp(Math.pow(0.25, gamma) + shAdj, 0.03, 0.48);
+    const y50 = clamp(Math.pow(0.5, gamma), 0.12, 0.88);
+    const y75 = clamp(Math.pow(0.75, gamma) + hiAdj, 0.5, 0.96);
+    const y100 = clamp(1 + Math.min(0, grade.highlights ?? 0) * 0.12 + Math.min(0, exp) * 0.08, 0.78, 1);
+    curveParts.push(`master='0/0 0.25/${n3(y25)} 0.5/${n3(y50)} 0.75/${n3(y75)} 1/${n3(y100)}'`);
   }
   if (grade.curves?.r) curveParts.push(`r='${grade.curves.r}'`);
   if (grade.curves?.g) curveParts.push(`g='${grade.curves.g}'`);
@@ -155,17 +158,23 @@ export interface LumaStats {
   satAvg: number;
 }
 
-/** Sample deterministic frame statistics via FFmpeg signalstats. */
-export async function measureSignalStats(filePath: string, sampleSec = 1.0): Promise<LumaStats> {
+/** Sample deterministic frame statistics via FFmpeg signalstats across up to 5 distributed frames in the target span. */
+export async function measureSignalStats(filePath: string, sampleSecOrRange: number | [number, number] = 1.0): Promise<LumaStats> {
   const { ffmpeg: bin } = await ffmpegInfo();
   const pr = await probe(filePath);
-  const ss = Math.min(Math.max(0, pr.dur * 0.3), sampleSec);
-  const res = await run(bin, [
-    '-v', 'info', '-ss', n3(ss), '-i', filePath,
-    '-frames:v', '5', '-vf', 'signalstats,metadata=mode=print:file=-',
+  const dur = Math.max(0.05, pr.dur);
+  const [r0, r1] = Array.isArray(sampleSecOrRange)
+    ? [clamp(sampleSecOrRange[0], 0, Math.max(0, dur - 0.05)), clamp(sampleSecOrRange[1], 0.05, dur)]
+    : [Math.min(dur * 0.15, sampleSecOrRange), Math.max(Math.min(dur * 0.85, dur), Math.min(dur, Math.min(dur * 0.15, sampleSecOrRange) + Math.max(0.2, dur * 0.6)))];
+  const span = Math.max(0.05, r1 - r0);
+  const count = span < 0.3 ? 1 : 5;
+  const times = Array.from({ length: count }, (_, i) => r0 + (span * (i + 0.5)) / count);
+  const texts = await Promise.all(times.map((t) => run(bin, [
+    '-v', 'info', '-ss', n3(t), '-i', filePath,
+    '-frames:v', '1', '-vf', 'signalstats,metadata=mode=print:file=-',
     '-f', 'null', '-',
-  ]);
-  const text = `${res.stdout}\n${res.stderr}`;
+  ]).then((res) => `${res.stdout}\n${res.stderr}`).catch(() => '')));
+  const text = texts.join('\n');
   const avgOf = (key: string, fallback: number): number => {
     const matches = [...text.matchAll(new RegExp(`lavfi\\.signalstats\\.${key}=([\\d.-]+)`, 'g'))].map((m) => Number(m[1]));
     if (!matches.length) return fallback;
@@ -182,21 +191,25 @@ export async function measureSignalStats(filePath: string, sampleSec = 1.0): Pro
 }
 
 /** Compute deterministic ColorGrade adjustments to match `targetPath` to `refPath`. */
-export async function computeShotMatch(refPath: string, targetPath: string): Promise<{ grade: ColorGrade; refStats: LumaStats; targetStats: LumaStats }> {
-  const [refStats, targetStats] = await Promise.all([measureSignalStats(refPath), measureSignalStats(targetPath)]);
-  const exposure = clamp((refStats.yAvg - targetStats.yAvg) / 128, -1.2, 1.2);
-  const refRange = Math.max(20, refStats.yHigh - refStats.yLow);
-  const tgtRange = Math.max(20, targetStats.yHigh - targetStats.yLow);
+export async function computeShotMatch(refPath: string, targetPath: string, opts: { refRange?: [number, number]; targetRange?: [number, number] } = {}): Promise<{ grade: ColorGrade; refStats: LumaStats; targetStats: LumaStats }> {
+  const [refStats, targetStats] = await Promise.all([measureSignalStats(refPath, opts.refRange), measureSignalStats(targetPath, opts.targetRange)]);
+  const exposure = clamp((refStats.yAvg - targetStats.yAvg) / 110, -1.2, 1.2);
+  const refRange = Math.max(20, Math.min(235, refStats.yHigh) - refStats.yLow);
+  const tgtRange = Math.max(20, Math.min(235, targetStats.yHigh) - targetStats.yLow);
   const contrast = clamp(refRange / tgtRange, 0.7, 1.5);
   const saturation = clamp(refStats.satAvg / Math.max(8, targetStats.satAvg), 0.7, 1.5);
-  // V channel > 128 is warmer (red), < 128 is cooler (blue)
+  // Warm/cool uses opposing V (+red/-blue) and U (-red/+blue) shifts; green-magenta uses aligned U+V shift.
+  const uDelta = refStats.uAvg - targetStats.uAvg;
   const vDelta = refStats.vAvg - targetStats.vAvg;
-  const temp = Math.round(clamp(6500 + vDelta * 45, 3500, 10000));
+  const warmShift = vDelta - uDelta * 0.5;
+  const temp = Math.round(clamp(6500 + warmShift * 40, 3500, 10000));
+  const tint = Math.round(clamp(-(uDelta + vDelta) * 0.015, -0.5, 0.5) * 100) / 100;
   const grade: ColorGrade = {
     ...(Math.abs(exposure) > 0.03 ? { exposure: Math.round(exposure * 100) / 100 } : {}),
     ...(Math.abs(contrast - 1) > 0.03 ? { contrast: Math.round(contrast * 100) / 100 } : {}),
     ...(Math.abs(saturation - 1) > 0.04 ? { saturation: Math.round(saturation * 100) / 100 } : {}),
     ...(Math.abs(temp - 6500) > 150 ? { temp } : {}),
+    ...(Math.abs(tint) > 0.04 ? { tint } : {}),
   };
   return { grade, refStats, targetStats };
 }

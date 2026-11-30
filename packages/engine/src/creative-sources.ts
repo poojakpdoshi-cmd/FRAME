@@ -6,6 +6,9 @@ import { understand, type Understanding } from '../../story/src/understanding.ts
 import { buildPlan, type EditPlan } from '../../story/src/plan.ts';
 import type { Strategy } from '../../story/src/director.ts';
 
+import { storyDecision } from '../../story/src/creative.ts';
+import { presenterBox } from '../../story/src/treatments.ts';
+
 export function understandSources(analyses: Map<string, FootageAnalysis>, words: Record<string, { w: string; s: number; e: number }[]>, lib: LibraryEntry[], opts: { product?: string; captions?: boolean; genre?: string }): Record<string, Understanding> {
   return Object.fromEntries([...analyses].map(([id, a]) => {
     const u = understand(words[id] ?? [], a, lib, opts);
@@ -28,10 +31,48 @@ export function creativeSourcePlan(tl: Timeline, analyses: Map<string, FootageAn
     if (!a) return [];
     return [buildPlan({ asset: id, analysis: a, dur: a.asset.dur, words: words[id] ?? [], library: lib, ratio: s.ratio, task, baseRev, retained: placed.filter((p) => p.clip.src === id).map((p) => [p.clip.in, p.clip.out]), pause: s.pacing.removePausesOver, pad: s.pacing.padding, opportunities: understanding[id]?.opportunities, design: s.design })];
   });
+  // Virtual second-camera shot-ladder alternation across consecutive same-scale clips so joined clips never repeat one medium shot.
+  const shotLadderItems: EditPlan['items'] = [];
+  if (s.zooms.allowed && placed.length >= 2) {
+    let lastScale = 1;
+    let lastCentre = '';
+    for (const q of placed) {
+      const a = analyses.get(q.clip.src);
+      const p = a ? presenterBox(a) : undefined;
+      const sig = p ? `${Math.round(p.w * 5)}:${Math.round(p.x * 5)}` : 'unknown';
+      const targetScale = sig === lastCentre && lastScale === 1 ? 1.16 : 1;
+      lastScale = targetScale;
+      lastCentre = sig;
+      if (targetScale > 1 && p) {
+        shotLadderItems.push({
+          id: `shot-ladder:${q.clip.id}`,
+          kind: 'reframe',
+          source: q.clip.src,
+          at: [Math.round(q.start * 100) / 100, Math.round((q.start + q.dur) * 100) / 100],
+          status: 'accepted',
+          ops: [{ op: 'frame', clip: q.clip.id, base: targetScale, focus: { x: p.x, y: Math.max(0.25, p.y - p.h * 0.08) } }],
+          reason: `virtual second camera (scale ${targetScale}×) avoids repetitive medium framing across adjacent clips`,
+          evidence: [`adjacent clip framing signature ${sig}`],
+          confidence: 0.72,
+          deps: ['footage'],
+        });
+      }
+    }
+  }
+  const tlWords = placed.flatMap((q) => (words[q.clip.src] ?? []).filter((w) => w.e > q.clip.in && w.s < q.clip.out).map((w) => ({ w: w.w, s: q.start + Math.max(0, w.s - q.clip.in) / q.clip.speed, e: q.start + Math.min(q.clip.out - q.clip.in, w.e - q.clip.in) / q.clip.speed })));
+  const combinedStory = tlWords.length ? storyDecision({ words: tlWords, dur: total, genre: task }) : undefined;
   return {
     schema: 'frame.plan/1', asset: ids[0]!, task, ratio: s.ratio, baseRev,
     inputs: Object.fromEntries(['footage', 'transcript', 'library', 'format'].map((k) => [k, hashOf(plans.map((p) => p.inputs[k as keyof typeof p.inputs]))])) as EditPlan['inputs'],
-    items: [ { id: 'retain', kind: 'retain', status: 'accepted', ops: [{ op: 'keep', ranges: [[0, total]] }], reason: 'selected long-form chapters and takes already applied', evidence: ids, confidence: 0.8, deps: ['footage', 'transcript'] }, ...plans.flatMap((p) => p.items.filter((i) => i.kind !== 'retain' && i.kind !== 'captions').map((i) => ({ ...i, id: `${p.asset}:${i.id}`, source: p.asset }))) ],
-    requests: plans.flatMap((p) => p.requests), notes: ['shared creative planner for each retained source; source-scoped placement, audio, colour and framing; one production design system'],
+    items: [
+      { id: 'retain', kind: 'retain', status: 'accepted', ops: [{ op: 'keep', ranges: [[0, total]] }], reason: 'selected long-form chapters and takes already applied', evidence: ids, confidence: 0.8, deps: ['footage', 'transcript'] },
+      ...plans.flatMap((p) => p.items.filter((i) => i.kind !== 'retain' && i.kind !== 'captions').map((i) => ({ ...i, id: `${p.asset}:${i.id}`, source: p.asset }))),
+      ...shotLadderItems,
+    ],
+    requests: plans.flatMap((p) => p.requests),
+    notes: [
+      'shared creative planner for each retained source; source-scoped placement, audio, colour and framing; one production design system',
+      ...(combinedStory ? [`concatenated multi-source story structure: ${combinedStory.chosen.id} (${combinedStory.chosen.seconds} s)`] : []),
+    ],
   };
 }
