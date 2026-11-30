@@ -49,7 +49,7 @@ const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w / 2, b.x + b.
 const boxOf = (l: { x: number; y: number; w: number; h: number }) => ({ x: l.x, y: l.y, w: l.w, h: l.h });
 
 /** Regions to keep clear: the presenter / primary subject (from analysis). */
-function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
+export function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
   const p = a.inferred.presenter;
   const out: Box[] = [];
   if (p && p.confidence >= 0.4) out.push({ x: p.x, y: p.y, w: p.w, h: p.h });

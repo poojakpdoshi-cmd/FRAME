@@ -15,7 +15,7 @@ Use at the start of any edit—before calling `video_plan`, `video_storyboard`, 
 
 ## Limitations & Future Capabilities
 - Current templates (`templates.ts`) have repetitive defaults (`fit: cover`, `captions.pos: lower`). Override explicitly via `video_edit` (`captions`, `set`, `format`).
-- Automated multimodal creative briefs are planned for Phase 4, not yet implemented.
+- Beat-by-beat direction of a production is done with `video_plan {mode:"produce", action:"revise", direction:{beats}}` (see frame-production step 5); FRAME's automatic heuristics alone do not make professional creative decisions.
 
 ## Common Mistakes & Prohibitions
 - **No excessive zooms** or meaningless animations; do not leave punch-zooms active on calm educational explainers.

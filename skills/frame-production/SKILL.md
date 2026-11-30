@@ -24,8 +24,21 @@ scripts: FRAME already handles cutting, captions, framing, graphics, audio, rend
      captions from an unverified engine), `input` (missing material).
    - For details use `video_plan {mode:"produce", action:"status", id, section:"quality"|"decisions"|"routes"|"timeline"|"stage:<name>"}`;
      never pull the whole project.
-5. **Revise:** `action:"revise", constraints:{…}` or `overrides:{stage:{ops|drop|skip}}`; only affected stages recompute.
-6. **Reuse a look:** `action:"approve", name:"my-style"`; later `profile:"my-style"`.
+5. **Direct the edit (you are the creative director).** FRAME's own heuristics only add visuals where keywords
+   trigger them; a professional edit needs your judgement. Run to `until:"roughcut"`, then read
+   `section:"script"` (every sentence with a stable id and its time in the edit) and `section:"opportunities"`.
+   Decide, beat by beat, what the audience must SEE, and send one `action:"revise", direction:{beats:[…]}, until:"preview"`:
+   - `at`: `"@spoken phrase"`, `{sentence:"v1:7"}` (stable across re-cuts), `w:N` or seconds; `d` in seconds;
+   - `kind`: `title` / `keyword` (your wording), `lower_third`, `card` / `split` / `pip` (a genuine screen or recording:
+     `asset:"library:L3"`), `chart` (only spoken figures), `steps`, `ui` (screenshot + clicks you located), `callout`,
+     `broll`, `punch`, `transition` (at a cut), `sfx` (pop|click|ding|whoosh|riser|swoosh), `preserve` (keep clean);
+   - `why` for every beat. `mode:"replace"` drops all heuristic visuals; `"augment"` (default) lets your beats win where they overlap.
+   Check `section:"direction"` (each beat compiled or refused, with the reason) and the rendered preview, then refine.
+   Restraint is a decision: no beat is better than a decorative one. Missing genuine screens become `input` asks —
+   never substitute stock or generated images for a real product.
+6. **Revise:** `action:"revise", constraints:{…}` or `overrides:{stage:{ops|drop|skip}}`; only affected stages recompute
+   (a direction change recomputes only the visual stages and re-renders only the changed parts).
+7. **Reuse a look:** `action:"approve", name:"my-style"`; later `profile:"my-style"`.
 
 ## Rules
 - Don't change backgrounds or apply colour looks unless the user explicitly allows it (`allowLook`, `allowBackgroundChange`).

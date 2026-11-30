@@ -6,6 +6,9 @@ Implemented: shared per-source creative planning/acquisition; source-aware graph
 
 Validation and complete rendered demonstrations are recorded in `VALIDATION.md` and `WORKLOAD.md`; raw measured records are alongside them. None of these constitutes production readiness. No real creator-footage or independent human review was possible here. The semantic candidate failed its target and is not enabled in production.
 
+## Quality recovery (after the Codex handoff)
+See [QUALITY_RECOVERY.md](QUALITY_RECOVERY.md). The largest root cause of "just captions" is that every creative decision comes from keyword heuristics, and a capable model had no durable way to direct. **Added:** creative direction (`frame.direction/1`) as a persistent, validated, selectively recomputed production input, plus `section:"script"`. Validation on the user's real footage (A / B / C) is still pending; the procedure is in that file.
+
 ## Cumulative unresolved requirements / release blockers
 
 | Origin | Open item | Status/severity |
@@ -13,6 +16,7 @@ Validation and complete rendered demonstrations are recorded in `VALIDATION.md` 
 | 10–16 | Actual user reel, complete real-output A/B and independent human review | **high release blocker**; local procedure supplied |
 | 12–16 | Cards, split, PiP and multi-camera on real presenters; Hindi/Hinglish and group shots | **high**; synthetic integration is insufficient |
 | 15–16 | Active-speaker angle selection and external dialogue-track replacement | **high**; variety-based angle selection remains |
+| 16 | Directed edits (version C) proven better on real footage than automatic A/B | **high**; direction mechanism implemented, real-footage comparison pending |
 | 16 | General professional criticism of meaning, emotional arc, unfamiliar/hybrid content and free-form instructions | **high**; 17-dimension evidence inventory has explicit partial coverage |
 | 16 | Broad composition/pacing/narrative/music exploration and independently verified creative improvements | **high**; only existing treatment candidates and bounded Inspector alternatives |
 | 11/14–16 | Semantic understanding beyond heuristics | medium; tested MiniLM prototype underperformed, not promoted |

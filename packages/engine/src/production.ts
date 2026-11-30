@@ -16,6 +16,7 @@ import { promises as fsp } from 'node:fs';
 import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
+import { compileDirection, opSpan, script, validateDirection, type BeatResult, type Direction } from './direction.ts';
 import { understandSources, combinedUnderstanding, creativeSourcePlan } from './creative-sources.ts';
 import type { LongformPlan } from '../../story/src/longform.ts';
 import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, type Acquisition, type Requirement } from './acquire.ts';
@@ -50,6 +51,8 @@ export interface ProductionInput {
   asset?: string;
   /** Phase 15: several sources (any order): recordings, angles, audio, images. The first is the policy reference. */
   assets?: string[];
+  /** Creative direction (frame.direction/1) from an AI Creative Director or editor; null removes it. */
+  direction?: unknown;
   genre?: Genre;
   goal?: string;
   constraints?: Constraints;
@@ -83,6 +86,8 @@ export interface Production {
   /** Phase 13: visual requirements and their acquisition state. */
   acquisition?: Acquisition;
   /** Phase 15: multi-source production — the sources and the long-form plan (index, takes, chapters, order). */
+  /** Creative direction and the per-beat compile results of the last run. */
+  direction?: Direction; directionResults?: BeatResult[];
   assets?: string[]; longform?: LongformPlan; longformOps?: { keep: Record<string, unknown>[] };
   sourceUnderstanding?: Record<string, ReturnType<typeof understand>>;
   /** Phase 14: boundary evidence, transition decisions and sound-cue decisions of the current edit. */
@@ -109,12 +114,14 @@ function strategySection(st: Stage, s?: Strategy): unknown {
 
 function stageHash(pr: Production, st: Stage, upstream: string, lib = ''): string {
   const c = pr.constraints, o = pr.overrides[st];
+  // A director's beats are inputs of the stages that place visuals, cues and transitions (and nothing earlier).
+  const dir = pr.direction ? hashOf(pr.direction) : null;
   const rel: Partial<Record<Stage, unknown>> = {
     ingest: [pr.asset, pr.assets], intelligence: [pr.asset, pr.assets], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, 'creative-sources-v1'],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
     // Phase 15: a multi-source rough cut depends on the long-form plan's operations (a chapter revision changes them).
-    roughcut: [c.target, c.keep, c.avoid, lib, pr.longformOps ? hashOf(pr.longformOps) : null, pr.longform ? hashOf(pr.longform.cutaways) : null, 'source-placement-v1'], assets: [lib], motion: [c.graphics], fine: [c.zooms, c.captions, c.transitions], finish: [c.music, c.allowLook],
+    roughcut: [c.target, c.keep, c.avoid, lib, pr.longformOps ? hashOf(pr.longformOps) : null, pr.longform ? hashOf(pr.longform.cutaways) : null, 'source-placement-v1'], assets: [lib, dir], motion: [c.graphics, dir], fine: [c.zooms, c.captions, c.transitions, dir], finish: [c.music, c.allowLook],
     preview: [], inspect: [], correct: [], final: [],
   };
   return hashOf({ st, upstream, rel: rel[st] ?? null, o: o ?? null });
@@ -203,12 +210,19 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     if (!/^[a-z0-9-]{1,40}$/i.test(id)) throw new TmepError('E_INPUT', 'production id: letters, digits, dashes (≤ 40)');
     pr = { schema: PRODUCTION_SCHEMA, id, created: now(), updated: now(), asset: inp.asset, genre: inp.genre, ...(inp.goal && { goal: inp.goal }), constraints: inp.constraints ?? {}, ...(inp.reference && { reference: inp.reference }), overrides: inp.overrides ?? {}, stages: Object.fromEntries(STAGES.map((s) => [s, { status: 'pending' }])) as Production['stages'], history: [{ at: now(), event: 'start' }] };
     if (inp.assets && inp.assets.length > 1) pr.assets = [...inp.assets];
+    if (inp.direction) pr.direction = validateDirection(inp.direction);
     if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
     const prev = await readProduction(file(p.root, inp.id));
     if (!prev) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
     pr = prev;
+    if ((action === 'status' || action === 'report') && inp.section === 'script') {
+      // The director's evidence: every sentence with a stable id, its source time and where it is in the current edit.
+      const tl = await p.timeline().catch(() => undefined);
+      if (!tl) throw new TmepError('E_STATE', 'no edit yet: run the production at least to roughcut');
+      return { ok: 1, id: pr.id, script: script(tl, await api.transcriptsFor(p, pr.assets ?? [pr.asset]) as never) };
+    }
     if (action === 'status' || action === 'report') return view(pr, ctx.detail, inp.section);
     if (action === 'approve') return approve(p.root, pr, inp.name);
     if (action === 'fulfill') {
@@ -240,6 +254,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       if (inp.constraints) pr.constraints = { ...pr.constraints, ...inp.constraints };
       if (inp.overrides) pr.overrides = { ...pr.overrides, ...inp.overrides };
       if (inp.goal) pr.goal = inp.goal;
+      if (inp.direction !== undefined) { if (inp.direction === null) delete pr.direction; else pr.direction = validateDirection(inp.direction); }
       pr.history.push({ at: now(), event: `revise ${JSON.stringify({ constraints: inp.constraints, overrides: inp.overrides })}`.slice(0, 300) });
     }
   }
@@ -437,7 +452,24 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           if (e) imported.set(e.id, ((await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] }).assets[0]!.id);
         }
         const ranges = plan.items.find((i) => i.kind === 'retain')!.ops[0]!.ranges as [number, number][];
-        const { ops, skipped } = compilePlan({ ...plan, items }, (id) => imported.get(id) ?? id, { ranges, timeline: await p.timeline() });
+        const { ops: planned, skipped } = compilePlan({ ...plan, items }, (id) => imported.get(id) ?? id, { ranges, timeline: await p.timeline() });
+        let ops = planned;
+        // Creative direction: the director's beats replace (or, where they overlap, take precedence over) heuristic visuals.
+        let directed: Awaited<ReturnType<typeof compileDirection>> | undefined;
+        if (pr.direction && (st === 'assets' || st === 'motion' || st === 'fine')) {
+          const tl0 = await p.timeline();
+          const wb = (pr.assets ? wordsBy : { [pr.asset]: words }) as Record<string, { w: string; s: number; e: number }[]>;
+          directed = await compileDirection(pr.direction, {
+            tl: tl0, words: timelineWords(tl0, wb as never), wordsBy: wb, ratio: s.ratio, captionPos: s.captions.position as never, ...(s.design && { design: s.design }),
+            analyses: pr.assets ? analyses : new Map([[pr.asset, a]]), library: lib, assets: new Map((await p.assets()).map((x) => [x.id, x])),
+            importLibrary: async (id) => { if (!imported.has(id)) { const e = lib.find((x) => x.id === id)!; imported.set(id, ((await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] }).assets[0]!.id); } return imported.get(id)!; },
+          });
+          if (st !== 'fine') {
+            const covered = (o: Record<string, unknown>) => { const sp = opSpan(o); return !!sp && (pr.direction!.mode === 'replace' || directed!.spans.some(([x, y]) => sp[0] < y && sp[1] > x)); };
+            ops = ops.filter((o) => !covered(o));
+            if (st === 'motion') { ops.push(...directed.ops); pr.directionResults = directed.results; }
+          }
+        }
         if (st === 'motion' && s.sfx?.allowed) {
           // Phase 14: a cue only where it serves the entrance without masking speech, exactly on the visual entrance.
           const tl0 = await p.timeline();
@@ -454,7 +486,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const tl0 = await p.timeline();
           const bs = boundaryRecords(layout(tl0), pr.assets ? analyses : new Map([[pr.asset, a]]), pr.assets ? wordsBy : { [pr.asset]: words });
           const ds = decideTransitions(bs, { visual: pr.constraints.transitions !== false, preferDissolve: pr.genre === 'cinematic' });
-          for (const d of ds) ops.push(...d.ops);
+          // The director's transitions stand: automatic decisions never overwrite a cut the director treated.
+          const mine = new Set(directed?.transitionClips ?? []);
+          for (const d of ds) if (pr.direction?.transitions !== 'director' && !d.ops.some((o) => mine.has(String(o.clip)))) ops.push(...d.ops);
           pr.temporal = { ...(pr.temporal ?? { cues: [], cueSkips: [] }), boundaries: bs, transitions: ds };
         }
         if (st === 'fine') ops.push(s.captions.burn ? { op: 'captions', pos: s.captions.position } : { op: 'captions', style: 'none' });
@@ -747,12 +781,13 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'quality') return { quality: rep.quality ?? null, unresolved: pr.stages.correct.out?.unresolved ?? [], creative: pr.stages.correct.out?.creative ?? [], attempts: pr.stages.correct.out?.attempts ?? [] };
   if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
   if (name === 'chapters' || name === 'selection' || name === 'sources' || name === 'longform') return longformView(pr.longform, name);
+  if (name === 'direction') return { direction: pr.direction ?? null, results: pr.directionResults ?? [] };
   if (name === 'temporal') { const t = pr.temporal; return { boundaries: t?.boundaries.length ?? 0, records: (t?.boundaries ?? []).map((b) => ({ t: b.t, role: b.role, sameShot: b.sameShot, lumaDelta: b.lumaDelta, motion: b.motion, camera: b.camera, sentenceEnd: b.sentenceEnd, speechAfter: b.speechAfter })), transitions: (t?.transitions ?? []).map((d) => ({ t: d.t, kind: d.kind, confidence: d.confidence, reason: d.reason, ...(d.alternatives.length && { alternatives: d.alternatives.map((x) => x.kind) }) })), cues: t?.cues ?? [], cueSkips: t?.cueSkips ?? [] }; }
   if (name === 'requirements') return { requirements: (pr.acquisition?.requirements ?? []).map((r) => ({ id: r.id, source: r.source, at: r.at, priority: r.priority, status: r.status, describe: r.describe, genuine: r.genuine, ...(r.asset && { asset: r.asset }), providers: r.providers.filter((v) => v.available).map((v) => v.name), ...(r.instructions && { instructions: r.instructions }), ...(r.attempts.length && { attempts: r.attempts.slice(-3) }) })) };
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | requirements | temporal | chapters | selection | sources | longform | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };
