@@ -142,7 +142,9 @@ export interface Direction {
   mode?: 'augment' | 'replace';
   transitions?: 'auto' | 'director';
   structure?: 'chronological' | 'hook-first' | 'highlights' | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
-  captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[] };
+  captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[];
+    /** canvas: speech-locked animated captions (scene text); ass: legacy subtitles. */
+    engine?: 'ass' | 'canvas'; motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none'; highlight?: 'color' | 'box' | 'scale' | 'none' };
   fixes?: [string, string][];
   sections?: DirectionSection[];
   beats: Beat[];
@@ -180,6 +182,12 @@ export function validateDirection(raw: unknown): Direction {
     if (b.kind === 'compare' && !b.compare) throw new TmepError('E_INPUT', `beat ${i}: compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}`);
     const id = b.id ?? `b${i + 1}`; if (ids.has(id)) throw new TmepError('E_INPUT', `duplicate beat id ${id}`); ids.add(id);
   });
+  const cap = d.captions;
+  if (cap) {
+    const one = (k: keyof NonNullable<Direction['captions']>, ok: readonly string[]) => { if (cap[k] !== undefined && !ok.includes(String(cap[k]))) throw new TmepError('E_INPUT', `direction.captions.${k} must be ${ok.join('|')}`); };
+    one('style', ['kinetic', 'clean', 'boxed', 'none']); one('pos', ['lower', 'upper', 'middle']); one('engine', ['ass', 'canvas']);
+    one('motion', ['pop', 'rise', 'reveal', 'phrase', 'none']); one('highlight', ['color', 'box', 'scale', 'none']);
+  }
   return { ...d, schema: d.schema ?? DIRECTION_SCHEMA, mode: d.mode ?? 'augment', transitions: d.transitions ?? 'auto', beats: d.beats.map((b, i) => ({ ...b, id: b.id ?? `b${i + 1}` })) };
 }
 

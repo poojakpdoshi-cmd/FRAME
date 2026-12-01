@@ -3,9 +3,10 @@
  * Uses measured glyph widths, phrase-aware line breaking, safe-zone clamping,
  * and zero-reflow active-word highlighting.
  */
-import type { Captions, Timeline, TlWord } from '../../core/src/index.ts';
+import type { Captions, SceneEntry, Timeline, TlWord } from '../../core/src/index.ts';
 import { AssDoc, tagColor, escapeText, ms } from './ass.ts';
 import { canvasModule } from './vector.ts';
+import { resolveFont } from './fonts.ts';
 import { transliterateWord, hasDevanagari } from '../../speech/src/hinglish.ts';
 
 export interface CaptionPage {
@@ -338,4 +339,61 @@ export function compileCaptions(
     });
   }
   return n;
+}
+
+const lum = (hex: string) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!; };
+/** Motion personalities: a choice of how words arrive, not one universal style. */
+const CAPTION_MOTION: Record<NonNullable<Captions['motion']>, Record<string, unknown> | undefined> = {
+  pop: { by: 'spoken', d: 0.16, e: 'out', overshoot: 0.18, from: { o: 0, s: 0.55, y: 0.12 } },
+  rise: { by: 'spoken', d: 0.28, e: 'expo', from: { o: 0, y: 0.45 } },
+  reveal: { by: 'spoken', d: 0.1, e: 'out', from: { o: 0.3 } },
+  phrase: { by: 'line', d: 0.3, stagger: 0.06, e: 'expo', from: { o: 0, y: 0.22 } },
+  none: undefined,
+};
+
+/**
+ * Canvas caption engine: each caption page becomes a scene text layer whose words are locked to their spoken times
+ * (layer-local word times are derived by the scene compiler from the same timeline words), with the chosen motion
+ * personality, glossary fixes, emphasis words in the accent colour and an optional active-word highlight. Pages are
+ * chunked into sequential scenes (≤ 24 layers each) so render units stay within their layer budget and each chunk
+ * rasterizes as one cached frame sequence. Layout, safe areas and avoid zones are the same as the ASS engine's.
+ */
+export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: CaptionLayoutOptions = {}): SceneEntry[] {
+  const font = tl.captions.font ?? 'heavy', measureFont = resolveFont(font).name;
+  const c = tl.captions;
+  if (c.style === 'none' || !words.length) return [];
+  const { w: W, h: H } = tl.settings;
+  const L = captionLayout(c, W, H, opts);
+  const pages = paginate(words, c, L.maxChars, makeWidthMeasurer(measureFont, L.size), L.maxWidthPx);
+  const cNoFix: Captions = { ...c, fix: [] };
+  const boxed = c.style === 'boxed';
+  const motion = c.motion ?? (c.style === 'clean' ? 'phrase' : c.style === 'karaoke' ? 'reveal' : 'pop');
+  const hl = c.highlight ?? (c.style === 'karaoke' ? 'color' : 'none');
+  const darkOnAccent = lum(c.accent) > 0.55;
+  const highlight = hl === 'color' ? { color: c.accent } : hl === 'box' ? { box: c.accent, color: darkOnAccent ? '#0B0B0B' : '#FFFFFF' } : hl === 'scale' ? { scale: 1.12, color: c.accent } : undefined;
+  const base = CAPTION_MOTION[motion];
+  const anim = base ? { ...base, ...(highlight && base.by === 'spoken' && { highlight }) } : undefined;
+  const lineH = L.size * 1.22, pad = boxed ? Math.round(L.size * 0.28) : 0;
+  const boxW = Math.min(1, (L.maxWidthPx + pad * 2 + L.size * 0.6) / W), boxH = Math.min(0.5, (lineH * 2 + pad * 2 + L.size * 0.3) / H);
+  const style = { id: 'cap', color: c.color, font, size: Math.round(L.size), upper: c.upper, ...(!boxed && { strokeColor: '#000000', strokeWidth: Math.max(2, Math.round(L.size * 0.075)) }) };
+  const out: SceneEntry[] = [];
+  for (let i0 = 0; i0 < pages.length; i0 += 24) {
+    const chunk = pages.slice(i0, i0 + 24);
+    const t0 = Math.max(0, chunk[0]!.s - 0.02), t1 = Math.min(dur, Math.max(...chunk.map((p, k) => Math.min(pages[i0 + k + 1]?.s ?? dur, p.e + 0.35))));
+    if (t1 - t0 < 0.05) continue;
+    const layers = chunk.map((p, k) => {
+      const next = pages[i0 + k + 1]?.s ?? dur;
+      const end = Math.min(next, p.e + 0.35, dur);
+      const text = p.words.map((wd) => { const d = displayWord(wd.w, cNoFix); return c.emphasis && isEmphasizedWord(wd.w, c) ? `*${d}*` : d; }).join(' ');
+      return {
+        id: `p${i0 + k}`, kind: 'text', style: 'cap', text, x: L.x / W, y: L.y / H, w: boxW, h: boxH,
+        start: Math.round((p.s - t0) * 1000) / 1000, end: Math.round((end - t0) * 1000) / 1000,
+        wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: c.accent }),
+        ...(boxed && { bg: '#000000CC', pad, radius: Math.round(L.size * 0.3) }),
+        ...(anim && { anim: { ...anim, ...(next - p.e > 0.3 && { out: { at: Math.max(0.05, end - p.s - 0.14), d: 0.14, to: { o: 0 } } }) } }),
+      };
+    });
+    out.push({ id: `captions-${out.length + 1}`, spec: { v: 1, at: Math.round(t0 * 1000) / 1000, duration: Math.round((t1 - t0) * 1000) / 1000, z: 90, styles: [style], layers } as never });
+  }
+  return out;
 }

@@ -1376,6 +1376,7 @@ function buildCaptionOp(
     ...(s.captions.font && { font: s.captions.font }),
     ...(s.captions.size !== undefined && { size: s.captions.size }),
     ...(s.captions.upper !== undefined && { upper: s.captions.upper }),
+    ...(dirCap?.engine && { engine: dirCap.engine }), ...(dirCap?.motion && { motion: dirCap.motion }), ...(dirCap?.highlight && { highlight: dirCap.highlight }),
   };
 }
 

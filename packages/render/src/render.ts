@@ -35,6 +35,7 @@ import { ffmpeg, ffmpegInfo, probe } from '../../media/src/ffmpeg.ts';
 import { run } from '../../media/src/exec.ts';
 import { compileAss } from '../../motion/src/compile.ts';
 import { compileScenes, type SceneGraphic } from '../../motion/src/scene.ts';
+import { captionScenes, sceneCaptionAvoidZones } from '../../motion/src/captions.ts';
 import { rasterIdentity, rasterizeVectorRun, VECTOR_VERSION } from '../../motion/src/vector.ts';
 import { stageFonts } from '../../motion/src/fonts.ts';
 import { planUnits, unitArgs, outSize, type MediaRef, type EncParams, type Unit } from './graph.ts';
@@ -286,6 +287,12 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const placed = layout(tl);
   const frames = totalFrames(tl);
   const words = timelineWords(tl, transcripts, placed);
+  // Canvas caption engine: captions become speech-locked scene text, rendered with the scenes (and cached like them).
+  if (tl.captions.engine === 'canvas' && tl.captions.style !== 'none') {
+    const pres = tl.meta?.presenter as { x: number; y: number; w: number; h: number } | undefined, avoid = sceneCaptionAvoidZones(tl);
+    const caps = captionScenes(tl, words, frames / tl.settings.fps, { ...(pres && { reservePresenter: pres }), ...(avoid.length && { avoidZones: avoid }) });
+    if (caps.length) tl = { ...tl, scenes: [...(tl.scenes ?? []), ...caps] };
+  }
   const scenes = tl.scenes?.length ? compileScenes(tl, words, new Map((await project.assets()).map((a) => [a.id, a]))) : undefined;
   if (scenes?.media.length || scenes?.clipFx?.length) {
     const clips = scenes.clipFx?.length ? tl.clips.map((c) => {

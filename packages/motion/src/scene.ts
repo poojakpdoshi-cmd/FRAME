@@ -433,9 +433,9 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               }
               const animAt = layer.anim ? resolveLocalT(tl, words, layer.anim.at, layerStart) : 0;
               const animOut = layer.anim?.out ? { ...layer.anim.out, at: resolveLocalT(tl, words, layer.anim.out.at, layerStart) } : undefined;
-              const spokenTimes = layer.anim?.by === 'spoken'
-                ? words.filter((w) => w.e >= at && w.s <= at + d).map((w) => Math.max(0, Math.round((w.s - at - 0.04) * 1000) / 1000))
-                : undefined;
+              const spokenWords = layer.anim?.by === 'spoken' ? words.filter((w) => w.e >= at && w.s <= at + d) : undefined;
+              const spokenTimes = spokenWords?.map((w) => Math.max(0, Math.round((w.s - at - 0.04) * 1000) / 1000));
+              const spokenEnds = spokenWords?.map((w) => Math.max(0, Math.round((w.e - at) * 1000) / 1000));
               paths.set(layerIndex, {
                 id, z,
                 layer: {
@@ -443,7 +443,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                   stroke: 0, glow: 0, color: style?.color ?? '#FFFFFF', cap: 'round',
                   ...(layer.gradient && { gradient: layer.gradient }),
                   ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
-                  ...(layer.anim && { textAnim: { ...layer.anim, from: layer.anim.from ?? { o: 0, y: 0.35 }, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes }) } }),
+                  ...(layer.anim && { textAnim: { ...layer.anim, from: layer.anim.from ?? { o: 0, y: 0.35 }, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes, wordEnds: spokenEnds }) } }),
                   textSpec: {
                     text: layer.text, fontName: font.name, fontFile: font.file, fontSize,
                     bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper,

@@ -90,6 +90,9 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     emphasis: bool().optional(),
     emphasisWords: arr(str()).optional(),
     script: oneOf(['latin', 'native'] as const).optional(),
+    engine: oneOf(['ass', 'canvas'] as const).optional(),
+    motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
+    highlight: oneOf(['color', 'box', 'scale', 'none'] as const).optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
   music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
@@ -742,7 +745,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;

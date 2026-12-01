@@ -66,6 +66,8 @@ const textAnim = obj({
   overshoot: num({ min: 0, max: 0.5 }).optional(),
   from: unitPose.optional(),
   out: obj({ at: localTiming, stagger: num({ min: 0, max: 2 }).default(0.03), d: num({ min: 0.01, max: 10 }).default(0.35), e: easing, to: unitPose }).optional(),
+  /** by:"spoken" only: emphasise the word being spoken (colour, rounded pill behind it, scale lift). */
+  highlight: obj({ color: color.optional(), box: color.optional(), scale: num({ min: 0.5, max: 2 }).optional() }).optional(),
 });
 const motionPath = obj({
   d: pathData,

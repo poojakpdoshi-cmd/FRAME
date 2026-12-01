@@ -198,6 +198,12 @@ export interface Captions {
   fix: [string, string][];
   /** Optional Devanagari -> Latin transliteration for Hinglish captions. */
   script?: 'latin' | 'native';
+  /** Renderer: `ass` (legacy subtitles, default) or `canvas` (speech-locked animated captions as scene text). */
+  engine?: 'ass' | 'canvas';
+  /** Canvas engine: how words arrive. */
+  motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none';
+  /** Canvas engine: how the word being spoken is marked. */
+  highlight?: 'color' | 'box' | 'scale' | 'none';
 }
 
 export interface Timeline {

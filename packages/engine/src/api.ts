@@ -1319,7 +1319,7 @@ export function help(
     case 'icons':
       return { icons: ICON_NAMES.join(',') };
     case 'captions':
-      return { styles: 'kinetic|karaoke|clean|boxed|none', fields: 'style,pos(lower|middle|upper),maxWords,upper,color,accent,size,font,emphasis,script(latin|native)', fix: 'op fix {find,replace} corrects transcript words in captions' };
+      return { styles: 'kinetic|karaoke|clean|boxed|none', fields: 'style,pos(lower|middle|upper),maxWords,upper,color,accent,size,font,emphasis,script(latin|native)', fix: 'op fix {find,replace} corrects transcript words in captions', engines: { ass: 'legacy subtitles (default; maximum compatibility)', canvas: 'speech-locked animated captions rendered as scene text: each word appears when spoken; motion pop|rise|reveal|phrase|none; highlight color|box|scale|none marks the word being spoken; emphasis words take the accent; same layout, safe areas, glossary fixes and subject/graphic avoid zones' }, choose: 'match the content: pop+box for energetic social edits, rise or reveal for explainers, phrase for documentary/interview restraint, style none when the picture should speak (direction.captions {engine,motion,highlight,style})' };
     default:
       throw new TmepError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,skills,production,direction,design,motion,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
   }

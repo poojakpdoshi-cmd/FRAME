@@ -51,7 +51,8 @@ export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = lay
   const doc = newDoc();
   const reservePresenter = opts.reservePresenter ?? (tl.meta?.presenter as CompileAssOptions['reservePresenter']);
   const avoidZones = sceneCaptionAvoidZones(tl);
-  const captions = compileCaptions(doc, words, tl.captions, heavy.name, dur, { ...(reservePresenter && { reservePresenter }), ...(avoidZones.length && { avoidZones }) });
+  // The canvas caption engine renders captions as scene text (render.ts); the ASS document then carries none.
+  const captions = tl.captions.engine === 'canvas' ? 0 : compileCaptions(doc, words, tl.captions, heavy.name, dur, { ...(reservePresenter && { reservePresenter }), ...(avoidZones.length && { avoidZones }) });
   const layers: GraphicLayer[] = [];
   let gfx = 0;
   const skipped: string[] = [];
