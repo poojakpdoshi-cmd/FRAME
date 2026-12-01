@@ -26,3 +26,13 @@ Apply across shot planning, camera moves (`frame`, `zoom`, `shot`), cut boundari
 
 ## Expected Result & Verification
 Cuts between takes feel natural in scale and exposure, highlights keep detail instead of clipping pure white, and camera pushes direct attention cleanly. Verify `colour-mismatch`, `overexposed-source`, and `repetitive-framing` via `video_inspect { what: "qa" }` and compare before/after stills via `video_inspect { what: "review" }`.
+
+## Motivated camera on existing footage (#102)
+`constraints.camera:"motivated"` (or `direction.camera`) replaces the punch-in schedule with decisions you can read in `section:"camera"`:
+- **push-in:** on the statement that carries the piece (hook, proof/claim, or words the understanding marked as emphasis). Slow and eased across the sentence, centred on the subject's eyeline.
+- **pull-out:** resets to the wide when a new idea follows a push.
+- **drift:** a barely perceptible creep through a static stretch of 7 s or more.
+- **hold, with its reason:** moments marked restraint, readable screen content, a graphic on screen, and right after a push (no repetition).
+
+Moves respect a budget and spacing. The scale never exceeds what the source resolution supports (≤ 15 % upscale). The subject's *frame* position is held through each clip's own crop, and no edge is ever revealed. This is verified on encoded frames: scale as planned within 5 %, focus within 2 px.
+Use stillness deliberately. A significant line may deserve the close-up; a personal memory deserves the uninterrupted wide.

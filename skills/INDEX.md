@@ -20,6 +20,7 @@ Do **not** load every skill into context at once. Query selectively using:
 - `font-pairing` — Display / serif / geometric sans / mono pairing and portrait mobile font floors.
 - `typography-and-captions` — Whisper glossary biasing, multi-word `fix` ops, presenter-clearing captions, emphasis words.
 - `kinetic-typography` — `mask-rise`, `typewriter`, `pop-emph`, `highlight-sweep`, `by: "spoken"` speech-locked type.
+- `semantic-creative-reasoning` — Hand FRAME the meaning (purpose, takeaway, concepts, audience, dependencies, emphasis, restraint) via frame.understanding/1; blind held-out evaluation.
 - `motion-choreography` — Staggered group entrances, settle dwell, focal handoffs, keyframes on speech anchors.
 - `animation-principles` — Easing semantics, anticipation, overshoot/settle, follow-through lag, depth parallax, shutter motion blur.
 - `layered-compositions` — Original multi-layer `compose` layouts and token-driven custom `VisualScene` compositions.
