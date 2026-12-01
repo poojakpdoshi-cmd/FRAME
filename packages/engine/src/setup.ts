@@ -18,6 +18,7 @@ import { TmepError } from '../../core/src/index.ts';
 import { run } from '../../media/src/exec.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { MODELS, modelStatus, installModels } from '../../media/src/models.ts';
+import { DIARIZE_MODELS } from '../../media/src/diarize.ts';
 import { findPython, findWhisperCpp, resolveGgmlModel } from '../../speech/src/engines.ts';
 import { discoverFontFamilies, fontIndex, OFL_FONT_PACK, resolveFont } from '../../motion/src/fonts.ts';
 
@@ -117,6 +118,53 @@ export async function detect(): Promise<ComponentState[]> {
     const dir = path.join(homePaths().speech, m.dir), have = await exists(path.join(dir, path.basename(m.download.files![0]!.path)));
     out.push({ id: `speech-${id}`, group: 'speech', required: false, capability: `sherpa-onnx model: ${m.note}`, installed: have, detail: have ? dir : 'not installed', ...(!have && { downloads: [m.download] }), licence: m.download.licence });
   }
+  const segDir = path.join(homePaths().speech, DIARIZE_MODELS.seg.dir);
+  const segHave = (await exists(path.join(segDir, DIARIZE_MODELS.seg.file))) || (await exists(path.join(segDir, DIARIZE_MODELS.seg.int8File)));
+  out.push({
+    id: DIARIZE_MODELS.seg.id,
+    group: 'speech',
+    required: false,
+    capability: 'speaker diarization segmentation (pyannote-segmentation-3.0; anonymous speaker turns & overlaps)',
+    installed: segHave,
+    detail: segHave ? segDir : 'not installed',
+    ...(!segHave && {
+      downloads: [{
+        url: DIARIZE_MODELS.seg.url,
+        bytes: DIARIZE_MODELS.seg.archiveBytes,
+        sha256: DIARIZE_MODELS.seg.archiveSha256,
+        licence: DIARIZE_MODELS.seg.licence,
+        source: 'k2-fsa/sherpa-onnx GitHub release',
+        extract: 'tar.bz2',
+        dest: 'speech',
+        files: [
+          { path: `${DIARIZE_MODELS.seg.dir}/${DIARIZE_MODELS.seg.file}`, bytes: DIARIZE_MODELS.seg.bytes, sha256: DIARIZE_MODELS.seg.sha256 },
+          { path: `${DIARIZE_MODELS.seg.dir}/${DIARIZE_MODELS.seg.int8File}`, bytes: DIARIZE_MODELS.seg.int8Bytes, sha256: DIARIZE_MODELS.seg.int8Sha256 },
+        ],
+      }],
+    }),
+    licence: DIARIZE_MODELS.seg.licence,
+  });
+  const embedFile = path.join(homePaths().speech, DIARIZE_MODELS.embed.file);
+  const embedHave = await exists(embedFile);
+  out.push({
+    id: DIARIZE_MODELS.embed.id,
+    group: 'speech',
+    required: false,
+    capability: 'speaker diarization embeddings (3D-Speaker CAM++ zh/en)',
+    installed: embedHave,
+    detail: embedHave ? embedFile : 'not installed',
+    ...(!embedHave && {
+      downloads: [{
+        url: DIARIZE_MODELS.embed.url,
+        bytes: DIARIZE_MODELS.embed.bytes,
+        sha256: DIARIZE_MODELS.embed.sha256,
+        licence: DIARIZE_MODELS.embed.licence,
+        source: 'k2-fsa/sherpa-onnx GitHub release',
+        dest: 'speech',
+      }],
+    }),
+    licence: DIARIZE_MODELS.embed.licence,
+  });
   // Vision: MediaPipe runtime + pinned models (Phase 5 manager).
   const mp = await pyHas('mediapipe');
   out.push({ id: 'mediapipe', group: 'vision', required: false, capability: 'subjects, faces, framing, active speaker, scene types', installed: mp.ok, detail: mp.ok ? 'mediapipe importable' : 'mediapipe for Python not found',

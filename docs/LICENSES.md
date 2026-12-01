@@ -10,6 +10,8 @@
 | sherpa-onnx 2.0.3 (Python) | Apache-2.0 | no (pip in FRAME venv) | PyPI | pip |
 | Parakeet-TDT 0.6B v2 int8 (sherpa export) | CC-BY-4.0 (NVIDIA) | no | github.com/k2-fsa/sherpa-onnx releases | pinned per file |
 | Whisper large-v3-turbo int8 (sherpa export) | MIT | no | github.com/k2-fsa/sherpa-onnx releases | pinned per file |
+| pyannote speaker-segmentation-3.0 (sherpa export) | MIT (CNRS) | no | github.com/k2-fsa/sherpa-onnx releases | pinned archive & file SHA-256 |
+| 3D-Speaker CAM++ speaker embeddings zh/en (sherpa export) | Apache-2.0 | no | github.com/k2-fsa/sherpa-onnx releases | pinned SHA-256 |
 | MediaPipe runtime | Apache-2.0 | no (pip) | PyPI | pip |
 | MediaPipe models (EfficientDet-Lite0, BlazeFace, BlazePose lite, gesture recognizer, MobileNetV3 S/L, EfficientNet-Lite2, FaceLandmarker) | Apache-2.0 | no | storage.googleapis.com/mediapipe-models | pinned SHA-256 each |
 | Scene classifier weights (`packages/media/data/scene-model.json`) | same as FRAME | yes | trained by FRAME on labelled clips | in repository |

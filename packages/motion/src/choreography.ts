@@ -86,7 +86,17 @@ export function applyChoreography(spec: VisualScene, at: (v: number | string) =>
   const groups = (spec.groups ?? []).map((g) => ({ ...g }));
   let camera = spec.camera ? [...spec.camera] : undefined;
   const used = new Set<string>();
-  for (const [i, c] of spec.choreography.entries()) {
+  for (const [i, rawC] of spec.choreography.entries()) {
+    const gDir = rawC.gesture?.direction;
+    const gFrom = gDir === 'right' ? 'left' : gDir === 'left' ? 'right' : gDir === 'up' ? 'below' : gDir === 'down' ? 'above' : undefined;
+    const c: Choreo = rawC.gesture ? {
+      ...rawC,
+      from: (rawC.from === 'below' && gFrom) ? gFrom : rawC.from,
+      anticipate: Math.max(rawC.anticipate ?? 0, 0.08),
+      overshoot: Math.max(rawC.overshoot ?? 0.08, 0.08),
+      at: rawC.gesture.apex !== undefined && (rawC.at === undefined || rawC.at === 0) ? rawC.gesture.apex : rawC.at,
+      land: rawC.gesture.apex !== undefined && rawC.land === undefined ? true : rawC.land,
+    } : rawC;
     const d = c.d ?? 0.5;
     const order = [c.lead, ...(c.follow ?? [])];
     const anchor = at(c.at ?? 0);

@@ -72,7 +72,7 @@ const lumOf = (hex: string) => { const v = [1, 3, 5].map((i) => parseInt(hex.sli
 export const BEAT_KINDS = [
   'title', 'keyword', 'hook', 'quote', 'lower_third', 'chapter', 'stat', 'compare', 'end_card', 'compose',
   'card', 'split', 'pip', 'chart', 'steps', 'ui', 'callout', 'broll',
-  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'pause', 'focus', 'list', 'section',
+  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'matchcut', 'sfx', 'preserve', 'pause', 'focus', 'list', 'section',
 ] as const;
 export type BeatKind = (typeof BEAT_KINDS)[number];
 export interface BeatStyle {
@@ -82,8 +82,8 @@ export interface BeatStyle {
 }
 export interface Beat {
   id?: string;
-  /** "@spoken phrase" | "w:N" | "c:clip" | "b:N" | "downbeat:N" | timeline seconds | {sentence:"<src>:<n>"}. */
-  at: string | number | { sentence: string };
+  /** "@spoken phrase" | "w:N" | "c:clip" | "b:N" | "downbeat:N" | "gesture:<kind|N>" | timeline seconds | {sentence:"<src>:<n>"} | {gesture:string|number}. */
+  at: string | number | { sentence?: string; gesture?: string | number };
   kind: BeatKind; d?: number; why?: string;
   /** Start this many seconds BEFORE the anchor (0–3), e.g. so a demo cursor travels in before the spoken step. */
   lead?: number;
@@ -95,7 +95,7 @@ export interface Beat {
   title?: string; subtitle?: string; label?: string;
   /** Styling & placement controls (frame.direction/2). */
   style?: BeatStyle;
-  place?: 'auto' | 'top' | 'upper' | 'center' | 'lower' | 'free' | { x: number; y: number };
+  place?: 'auto' | 'top' | 'upper' | 'center' | 'lower' | 'free' | 'gesture-target' | { x: number; y: number };
   variant?: 'auto' | 'plate' | 'bare' | 'band' | 'fullscreen' | 'zoom';
   rule?: 'auto' | 'none' | 'underline' | 'bar';
   sizeTier?: 'auto' | 'hero' | 'headline' | 'sub';
@@ -272,11 +272,40 @@ function resolveSceneTokens(spec: Record<string, unknown>, design?: Design, prof
   return walk(spec) as Record<string, unknown>;
 }
 
-/** Resolve a beat's anchor to timeline [t0, t1]. */
+function timelineGestures(c: CompileCtx) {
+  const placed = layout(c.tl);
+  const cues: { tlT: number; cue: NonNullable<FootageAnalysis['inferred']['gestureCues']>[number] }[] = [];
+  for (const p of placed) {
+    const an = c.analyses.get(p.clip.src);
+    for (const cue of an?.inferred.gestureCues ?? []) {
+      if (cue.apexT >= p.clip.in - 0.05 && cue.apexT <= p.clip.out + 0.05) {
+        const clamped = Math.min(p.clip.out, Math.max(p.clip.in, cue.apexT));
+        const tlT = p.start + (clamped - p.clip.in) / p.clip.speed;
+        cues.push({ tlT: r2(tlT), cue });
+      }
+    }
+  }
+  return cues.sort((a, b) => a.tlT - b.tlT);
+}
+
+function matchGestureCue(key: string | number, cues: ReturnType<typeof timelineGestures>) {
+  if (typeof key === 'number') return cues[key];
+  const s = String(key).trim().toLowerCase();
+  if (/^\d+$/.test(s)) return cues[Math.max(0, Number(s) - 1)];
+  if (!s || s === 'any') return cues[0];
+  return cues.find((x) => x.cue.kind.toLowerCase().includes(s) || x.cue.id.toLowerCase() === s);
+}
+
+/** Resolve a beat's anchor to timeline [t0, t1], plus optional matched physical gesture cue. */
 function resolve(b: Beat, c: CompileCtx, sents: ReturnType<typeof script>): [number, number] {
   const dur = b.d ?? DEFAULT_D[b.kind] ?? 3;
   if (typeof b.at === 'object') {
-    const sid = b.at.sentence;
+    if (b.at.gesture !== undefined) {
+      const hit = matchGestureCue(b.at.gesture, timelineGestures(c));
+      if (!hit) throw new TmepError('E_ANCHOR', `gesture "${b.at.gesture}" not found or abstained in footage analysis`);
+      return [hit.tlT, hit.tlT + dur];
+    }
+    const sid = b.at.sentence ?? '';
     const s = sents.find((x) => x.id === sid);
     if (!s) throw new TmepError('E_ANCHOR', `sentence ${sid} not found`);
     if (s.t === null) throw new TmepError('E_ANCHOR', `sentence ${sid} is not in the edit (it was cut)`);
@@ -289,6 +318,12 @@ function resolve(b: Beat, c: CompileCtx, sents: ReturnType<typeof script>): [num
       const list = bm[1]!.toLowerCase() === 'downbeat' ? c.musicBeats?.downbeats : c.musicBeats?.beats;
       if (!list?.length || list[idx] === undefined) throw new TmepError('E_ANCHOR', `music beat anchor "${b.at}" unavailable (no beatGrid or index out of range)`);
       return [r2(list[idx]!), r2(list[idx]! + dur)];
+    }
+    const gm = /^gesture(?::(.+))?$/i.exec(b.at.trim());
+    if (gm) {
+      const hit = matchGestureCue(gm[1] ?? 'any', timelineGestures(c));
+      if (!hit) throw new TmepError('E_ANCHOR', `gesture "${b.at}" not found or abstained in footage analysis`);
+      return [hit.tlT, hit.tlT + dur];
     }
   }
   const r = resolveAnchor(c.tl, c.words, b.at);
@@ -336,6 +371,19 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         }
       }
       if (b.lead) { t0 = r2(Math.max(0, t0 - b.lead)); t1 = r2(Math.max(t0 + 0.1, t1 - b.lead)); }
+      const tlGestures = timelineGestures(c);
+      const isGestureBeat = (typeof b.at === 'object' && b.at.gesture !== undefined) || (typeof b.at === 'string' && /^gesture(?::|$)/i.test(b.at.trim()));
+      const gStr = typeof b.at === 'string' ? /^gesture(?::(.+))?$/i.exec(b.at.trim())?.[1] ?? 'any' : undefined;
+      const activeGesture = isGestureBeat
+        ? matchGestureCue(typeof b.at === 'object' ? b.at.gesture! : gStr ?? 'any', tlGestures)
+        : b.place === 'gesture-target'
+          ? tlGestures.find((g) => Math.abs(g.tlT - t0) <= 0.6)
+          : undefined;
+      if (activeGesture && !b.lead) {
+        // Start graphic entrance slightly before the physical hand apex so motion lands with the hand stroke
+        const anticipateShift = Math.min(t0, 0.28);
+        t0 = r2(Math.max(0, t0 - anticipateShift));
+      }
       if (b.demo) {
         // The capture's holds were timed to the speech; a later re-cut that changes the spacing is reported.
         const now = b.demo.anchors.map((a) => resolve({ ...b, at: a as never, lead: 0, d: undefined } as Beat, c, sents)[0]);
@@ -373,7 +421,11 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           ...(actEnergy && { energy: actEnergy }),
           platform: c.ratio === '9:16' ? 'reels' : c.ratio === '16:9' ? 'youtube' : 'default',
           avoid, quiet,
-          ...(b.place && { place: b.place }),
+          ...(activeGesture && b.place === 'gesture-target'
+            ? { place: activeGesture.cue.safeTarget }
+            : b.place && b.place !== 'gesture-target'
+              ? { place: b.place }
+              : {}),
           ...(actVariant && { variant: actVariant }),
           ...((b.rule ?? secStyle?.rule) && { rule: b.rule ?? secStyle?.rule }),
           ...(b.sizeTier && { sizeTier: b.sizeTier }),
@@ -653,7 +705,20 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'transition': {
           const next = placed.slice(1).reduce<(typeof placed)[number] | undefined>((best, x) => (Math.abs(x.start - t0) < 0.8 && (!best || Math.abs(x.start - t0) < Math.abs(best.start - t0)) ? x : best), undefined);
           if (!next) throw new TmepError('E_ANCHOR', `no cut within 0.8 s of ${t0} s`);
-          out = [{ op: 'transition', clip: next.clip.id, type: b.type ?? 'fade', ...(b.d && { d: b.d }), ...(b.ease && { ease: b.ease }), ...(b.feather !== undefined && { feather: b.feather }), ...(b.bumperColor && { bumperColor: b.bumperColor }) }];
+          const prevClip = placed[placed.indexOf(next) - 1]!;
+          if (b.type === 'matchcut') {
+            out = [{ op: 'matchcut', fromClip: prevClip.clip.id, toClip: next.clip.id, mode: 'feature', d: b.d ?? 0.12 }];
+          } else {
+            out = [{ op: 'transition', clip: next.clip.id, type: b.type ?? 'fade', ...(b.d && { d: b.d }), ...(b.ease && { ease: b.ease }), ...(b.feather !== undefined && { feather: b.feather }), ...(b.bumperColor && { bumperColor: b.bumperColor }) }];
+          }
+          transitionClips.push(next.clip.id);
+          break;
+        }
+        case 'matchcut': {
+          const next = placed.slice(1).reduce<(typeof placed)[number] | undefined>((best, x) => (Math.abs(x.start - t0) < 0.8 && (!best || Math.abs(x.start - t0) < Math.abs(best.start - t0)) ? x : best), undefined);
+          if (!next) throw new TmepError('E_ANCHOR', `no cut within 0.8 s of ${t0} s for matchcut`);
+          const prevClip = placed[placed.indexOf(next) - 1]!;
+          out = [{ op: 'matchcut', fromClip: prevClip.clip.id, toClip: next.clip.id, mode: 'feature', d: b.d ?? 0.12 }];
           transitionClips.push(next.clip.id);
           break;
         }
@@ -691,6 +756,39 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'pause': out = [{ op: 'audio', roomTone: b.roomTone ?? b.vol ?? -56 }]; break;
+      }
+      if (activeGesture) {
+        for (const o of out) {
+          if (o.op === 'scene' && o.spec && typeof o.spec === 'object') {
+            const specObj = o.spec as Record<string, unknown>;
+            if (!Array.isArray(specObj.choreography) && Array.isArray(specObj.layers)) {
+              const gId = 'gGesture';
+              const layers = (specObj.layers as Record<string, unknown>[]).map((ly) => (ly.group ? ly : { ...ly, group: gId }));
+              const groups = Array.isArray(specObj.groups) ? [...(specObj.groups as Record<string, unknown>[]), { id: gId, x: 0, y: 0 }] : [{ id: gId, x: 0, y: 0 }];
+              const sceneAt = Number(specObj.at ?? t0);
+              const localApex = r2(Math.max(0.28, activeGesture.tlT - sceneAt));
+              specObj.layers = layers;
+              specObj.groups = groups;
+              specObj.choreography = [{
+                lead: gId,
+                action: 'enter',
+                from: activeGesture.cue.fromDirection,
+                at: localApex,
+                land: true,
+                d: 0.42,
+                energy: 'snappy',
+                gesture: {
+                  kind: activeGesture.cue.kind,
+                  direction: activeGesture.cue.sweep.direction,
+                  dx: activeGesture.cue.sweep.dx,
+                  dy: activeGesture.cue.sweep.dy,
+                  apex: localApex,
+                },
+              }];
+            }
+          }
+        }
+        appendNote(res, `gesture choreography (${activeGesture.cue.kind} -> ${activeGesture.cue.sweep.direction} at ${activeGesture.tlT}s)`);
       }
       if (b.behind) for (const o of out) if (o.op === 'scene' && o.spec && typeof o.spec === 'object') (o.spec as Record<string, unknown>).behind = true;
       ops.push(...out); opBeat.push(...out.map(() => bi));

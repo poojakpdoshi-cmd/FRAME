@@ -113,11 +113,11 @@
     "slug": "motion-choreography",
     "category": "craft",
     "title": "Professional Motion Choreography",
-    "summary": "Coordinate staggered group entrances, settle holds, focal handoffs, speech/beat-anchored keyframes, and multi-layer scene rhythm.",
-    "triggers": ["choreography", "stagger", "group", "timing", "entrance", "exit", "dwell", "rhythm", "sequence", "cascade", "follow-through", "overshoot", "anticipation", "settle", "land"],
+    "summary": "Coordinate staggered group entrances, settle holds, focal handoffs, speech/gesture-anchored keyframes, and scene rhythm.",
+    "triggers": ["choreography", "stagger", "group", "timing", "entrance", "exit", "dwell", "rhythm", "sequence", "cascade", "follow-through", "overshoot", "anticipation", "settle", "land", "gesture", "pointing", "sweep"],
     "genres": ["product", "commercial", "informative", "educational"],
     "stages": ["motion"],
-    "beats": ["compose", "scene", "list", "steps", "ui", "compare"],
+    "beats": ["compose", "scene", "list", "steps", "ui", "compare", "keyword"],
     "tools": ["video_plan", "video_inspect", "video_help"]
   },
   {
@@ -245,12 +245,12 @@
     "slug": "creative-transitions",
     "category": "craft",
     "title": "Creative Transitions",
-    "summary": "Balance straight cuts, J/L audio bridges, cut-in shot scale pivots, and masked/circle transitions while respecting silent speech handles.",
-    "triggers": ["transition", "transitions", "jcut", "lcut", "dissolve", "fade", "wipe", "wipe-circle", "cut", "bridge", "boundary"],
+    "summary": "Balance straight cuts, J/L audio bridges, feature-aligned match cuts, cut-in framing pivots, and masked transitions safely.",
+    "triggers": ["transition", "transitions", "jcut", "lcut", "dissolve", "fade", "wipe", "wipe-circle", "cut", "bridge", "boundary", "matchcut", "match cut"],
     "genres": ["cinematic", "documentary", "vlog", "commercial", "podcast", "informative"],
     "stages": ["fine"],
-    "beats": ["transition", "shot", "chapter"],
-    "tools": ["video_edit", "video_plan", "video_help"]
+    "beats": ["transition", "matchcut", "shot", "chapter"],
+    "tools": ["video_edit", "video_plan", "video_help", "video_inspect"]
   },
   {
     "slug": "professional-video-editing",
@@ -289,11 +289,11 @@
     "slug": "audio-post-production",
     "category": "craft",
     "title": "Audio Post-Production & Loudness",
-    "summary": "Unify spoken-word dynamics, two-pass broadcast loudness normalisation (-14/-16 LUFS), true-peak limiting, and music masking verification.",
-    "triggers": ["audio post", "loudnorm", "twoPass", "true peak", "sidechain", "ducking", "masking", "compressor"],
+    "summary": "Unify spoken dynamics, adaptive spectral denoise, source-derived room tone, two-pass loudnorm, and true-peak mastering.",
+    "triggers": ["audio post", "loudnorm", "twoPass", "true peak", "sidechain", "ducking", "masking", "compressor", "adaptive denoise", "room tone", "noise floor"],
     "genres": ["podcast", "informative", "commercial", "documentary", "product"],
     "stages": ["finish", "inspect"],
-    "beats": ["music", "sfx"],
+    "beats": ["music", "sfx", "pause"],
     "tools": ["video_edit", "video_inspect"]
   },
   {
@@ -355,8 +355,8 @@
     "slug": "podcast",
     "category": "playbook",
     "title": "Podcast & Interview Playbook",
-    "summary": "Assemble multi-source/single-cam conversations with active-speaker crops, Speaker lower thirds, pull quotes, natural pauses, and -16 LUFS mastering.",
-    "triggers": ["podcast", "interview", "conversation", "debate", "founders", "guests", "multi-cam", "speakers"],
+    "summary": "Assemble multi-cam interviews with speaker diarization, turn cuts, speaker-aware captions, pull quotes, and -16 LUFS mastering.",
+    "triggers": ["podcast", "interview", "conversation", "debate", "founders", "guests", "multi-cam", "speakers", "diarization"],
     "genres": ["podcast"],
     "stages": ["ingest", "roughcut", "motion", "finish"],
     "beats": ["lower_third", "quote", "split", "shot"],

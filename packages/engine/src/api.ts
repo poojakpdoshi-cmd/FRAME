@@ -75,6 +75,9 @@ import { runInspector } from '../../render/src/inspector.ts';
 import { footageFindings, sourceToOutput } from '../../render/src/footage-qa.ts';
 import { editorialFindings, type EditorialOptions } from '../../render/src/editorial-qa.ts';
 import { analyzeFootage, extractFrameText, FOOTAGE_VERSION, type FootageAnalysis } from '../../media/src/footage.ts';
+import { analyzeAudioEvidence, compareAudioSources, type AudioEvidence } from '../../media/src/audio-intel.ts';
+import { diarizeAudio, diarizeAvailability, reconcileAudioVisualSpeakers, type DiarizationResult } from '../../media/src/diarize.ts';
+import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut.ts';
 import { modelStatus, installModels } from '../../media/src/models.ts';
 import { LIBRARY_SCHEMA, ASSET_KINDS, classifyAudioMood, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, locateInLibrary, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
 import { beatGrid } from '../../media/src/sync.ts';
@@ -604,8 +607,12 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         if (o.op === 'color' && typeof o.lut === 'string' && o.lut.length > 0) {
           o.lut = await resolveSafePath(o.lut, p.root, ctx.mediaRoots ?? [p.root], 'LUT file');
         }
+        if (o.op === 'audio' && typeof o.roomToneFile === 'string' && o.roomToneFile.length > 0) {
+          o.roomToneFile = await resolveSafePath(o.roomToneFile, p.root, ctx.mediaRoots ? [...ctx.mediaRoots, p.root] : [p.root], 'room tone file');
+        }
       }
     }
+    const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
       const out: unknown[] = [];
       const placedBase = layout(base);
@@ -623,6 +630,30 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       for (const raw of rawList) {
         if (raw && typeof raw === 'object') {
           const o = raw as Record<string, unknown>;
+          if (o.op === 'matchcut' && o.mode !== 'legacy' && !o.align && typeof o.fromClip === 'string' && typeof o.toClip === 'string') {
+            const draft = applyOps(structuredClone(base), out, c).tl;
+            const clipA = draft.clips.find((x) => x.id === o.fromClip);
+            const clipB = draft.clips.find((x) => x.id === o.toClip);
+            const assetA = clipA ? metaMap.get(clipA.src) : undefined;
+            const assetB = clipB ? metaMap.get(clipB.src) : undefined;
+            if (clipA && clipB && assetA?.path && assetB?.path && assetA.kind === 'video' && assetB.kind === 'video') {
+              const ffBin = (await ffmpegInfo()).ffmpeg;
+              const mc = await analyzeMatchCut(ffBin, assetA.path, clipA.out, assetB.path, clipB.in, {
+                ...(assetA.w && assetA.h && { srcSizeA: { w: assetA.w, h: assetA.h } }),
+                ...(assetB.w && assetB.h && { srcSizeB: { w: assetB.w, h: assetB.h } }),
+                outSize: { w: draft.settings.w, h: draft.settings.h },
+                ...(typeof o.minConfidence === 'number' && { minConfidence: o.minConfidence }),
+                ...(typeof o.maxUpscale === 'number' && { maxUpscale: o.maxUpscale }),
+              });
+              if (mc.matched && mc.alignment) {
+                out.push({ ...o, mode: 'feature', align: { out: mc.alignment.out, in: mc.alignment.in, confidence: mc.alignment.confidence, inliers: mc.alignment.inliers, method: mc.alignment.method } });
+                continue;
+              }
+              abstainedMatchcuts.push({ fromClip: clipA.id, toClip: clipB.id, reason: mc.reason });
+              if (o.strict === true) throw new TmepError('E_INPUT', `matchcut ${clipA.id}->${clipB.id} rejected: ${mc.reason}`);
+              continue;
+            }
+          }
           const wantStory = o.useStory === true || typeof o.title === 'string' || typeof o.corner === 'string' || typeof o.asset2 === 'string' || typeof o.presenterSrc === 'string';
           if (wantStory && (o.op === 'pip' || o.op === 'splitscreen')) {
             const atVal = typeof o.at === 'number' ? o.at : placedBase.length ? resolveAnchor(base, baseWords, String(o.at ?? 0)).t : Number(o.at ?? 0) || 0;
@@ -660,20 +691,21 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
     };
     const expandedOps = await expandOps(inp.ops!);
     const { tl, notes, created } = applyOps(base, expandedOps, c);
+    for (const a of abstainedMatchcuts) notes.push(`matchcut ${a.fromClip}->${a.toClip} abstained: ${a.reason}`);
     if (tl.scenes?.length) {
       // Resolve scene cues against the final batch, including clips added by compact string ops.
       const transcripts = await transcriptsFor(p, tl.clips.map((clip) => clip.src));
       const diag = diagnoseScenes(tl, timelineWords(tl, transcripts), new Map(Object.entries(c.assets)));
       if (inp.dryRun) {
-        return { ok: diag.ok ? 1 : 0, dryRun: true, dur: r2(duration(tl)), did: notes, diagnostics: diag.issues, diff: diffTimelines(base, tl) };
+        return { ok: diag.ok ? 1 : 0, dryRun: true, dur: r2(duration(tl)), did: notes, ...(abstainedMatchcuts.length && { abstained: abstainedMatchcuts }), diagnostics: diag.issues, diff: diffTimelines(base, tl) };
       }
       if (!diag.ok) throw new TmepError('E_INPUT', diag.issues[0]!.msg);
     }
     if (inp.dryRun) {
-      return { ok: 1, dryRun: true, dur: r2(duration(tl)), did: notes, diff: diffTimelines(base, tl) };
+      return { ok: 1, dryRun: true, dur: r2(duration(tl)), did: notes, ...(abstainedMatchcuts.length && { abstained: abstainedMatchcuts }), diff: diffTimelines(base, tl) };
     }
     const rev = await p.commit(tl, inp.ops!, inp.note);
-    return shape(ctx.detail, { ok: 1, rev, dur: r2(duration(tl)), ...(created.length ? { ids: created } : {}) }, { was: before, did: notes }, { diff: diffTimelines(base, tl) });
+    return shape(ctx.detail, { ok: 1, rev, dur: r2(duration(tl)), ...(created.length ? { ids: created } : {}), ...(abstainedMatchcuts.length && { abstained: abstainedMatchcuts }) }, { was: before, did: notes }, { diff: diffTimelines(base, tl) });
   });
 }
 
@@ -1059,6 +1091,85 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const total = r.silences.reduce((x, s) => x + s.e - s.s, 0);
       return shape(ctx.detail, { n: r.silences.length, total: r2(total) }, { longest: r.silences.sort((x, y) => y.e - y.s - (x.e - x.s)).slice(0, 5).map((s) => `${r2(s.s)}-${r2(s.e)}`) });
     }
+    case 'audio': {
+      const ffBin = (await ffmpegInfo()).ffmpeg;
+      const summarizeEv = (ev: AudioEvidence) => (ctx.detail === 'debug' ? ev : { ...ev, noiseFloor: { ...ev.noiseFloor, psd: undefined } });
+      if (inp.file) {
+        const renderedPath = await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'audio file');
+        const tl = (await p.hasTimeline()) ? await p.timeline(inp.rev) : undefined;
+        const words = tl ? timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src))) : undefined;
+        const ev = await analyzeAudioEvidence(ffBin, renderedPath, { words, maxSeconds: inp.maxSeconds });
+        return { ok: 1, audio: summarizeEv(ev) };
+      }
+      if (inp.asset) {
+        const a = await p.asset(inp.asset);
+        if (a.kind === 'image' || !a.audio) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+        const words = (await transcriptsFor(p, [a.id]))[a.id] ?? [];
+        const key = p.cachePath('audio-intel', `${hashOf({ v: 'ai1', h: a.hash, w: hashOf(words), max: inp.maxSeconds ?? 1800 })}.json`);
+        let ev = inp.force ? undefined : await readJsonOr<AudioEvidence | undefined>(key, undefined);
+        const cached = !!ev;
+        if (!ev) {
+          ev = await analyzeAudioEvidence(ffBin, a.path, { sourceId: a.id, words, maxSeconds: inp.maxSeconds, includePsd: ctx.detail === 'debug' });
+          await writeJson(key, ev, false);
+        }
+        return { ok: 1, ...(cached && { cached: true }), audio: summarizeEv(ev) };
+      }
+      const assets = (await p.assets()).filter((a) => a.audio && a.kind !== 'image');
+      if (!assets.length) throw new TmepError('E_INPUT', 'audio inspect needs asset, file, or imported audio/video sources');
+      const trs = await transcriptsFor(p, assets.map((a) => a.id));
+      const sources: Record<string, AudioEvidence> = {};
+      for (const a of assets) {
+        const words = trs[a.id] ?? [];
+        const key = p.cachePath('audio-intel', `${hashOf({ v: 'ai1', h: a.hash, w: hashOf(words), max: inp.maxSeconds ?? 1800 })}.json`);
+        let ev = inp.force ? undefined : await readJsonOr<AudioEvidence | undefined>(key, undefined);
+        if (!ev) {
+          ev = await analyzeAudioEvidence(ffBin, a.path, { sourceId: a.id, words, maxSeconds: inp.maxSeconds });
+          await writeJson(key, ev, false);
+        }
+        sources[a.id] = summarizeEv(ev) as AudioEvidence;
+      }
+      return { ok: 1, sources, ...(assets.length >= 2 && { comparison: compareAudioSources(sources) }) };
+    }
+    case 'diarization': {
+      const a = inp.asset ? await p.asset(inp.asset) : (await p.assets()).find((x) => x.audio && x.kind !== 'image');
+      if (!a) throw new TmepError('E_INPUT', 'diarization needs asset or an imported audio/video source');
+      if (a.kind === 'image' || !a.audio) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+      const ffBin = (await ffmpegInfo()).ffmpeg;
+      const key = p.cachePath('diarize', `${hashOf({ v: 'd1', h: a.hash })}.json`);
+      let d = inp.force ? undefined : await readJsonOr<DiarizationResult | undefined>(key, undefined);
+      const cached = !!(d && d.ok);
+      if (!d || !d.ok) {
+        d = await diarizeAudio(ffBin, a.path, { duration: a.dur });
+        if (d.ok) await writeJson(key, d, false);
+      }
+      const analyses = await cachedFootage(p, [a.id]);
+      const rec = d.ok && !d.abstained ? reconcileAudioVisualSpeakers(d, analyses.get(a.id)?.inferred.speakers) : undefined;
+      return { ok: 1, asset: a.id, ...(cached && { cached: true }), diarization: d, ...(rec && { reconciliation: rec }) };
+    }
+    case 'matchcut': {
+      const tl = await p.timeline(inp.rev);
+      const assets = new Map((await p.assets()).map((a) => [a.id, a]));
+      const ffBin = (await ffmpegInfo()).ffmpeg;
+      const filterPair = inp.find ? inp.find.split(/\s*(?:->|,|:)\s*/) : undefined;
+      const pairs: { from: typeof tl.clips[number]; to: typeof tl.clips[number] }[] = [];
+      for (let i = 1; i < tl.clips.length; i++) {
+        const prev = tl.clips[i - 1]!, cur = tl.clips[i]!;
+        if (filterPair?.length === 2 && !(prev.id === filterPair[0] && cur.id === filterPair[1])) continue;
+        pairs.push({ from: prev, to: cur });
+      }
+      const evaluations: ({ fromClip: string; toClip: string } & MatchCutAnalysis)[] = [];
+      for (const pair of pairs.slice(0, 12)) {
+        const aA = assets.get(pair.from.src), aB = assets.get(pair.to.src);
+        if (!aA || !aB || aA.kind !== 'video' || aB.kind !== 'video') continue;
+        const mc = await analyzeMatchCut(ffBin, aA.path, pair.from.out, aB.path, pair.to.in, {
+          ...(aA.w && aA.h && { srcSizeA: { w: aA.w, h: aA.h } }),
+          ...(aB.w && aB.h && { srcSizeB: { w: aB.w, h: aB.h } }),
+          outSize: { w: tl.settings.w, h: tl.settings.h },
+        });
+        evaluations.push({ fromClip: pair.from.id, toClip: pair.to.id, ...mc });
+      }
+      return { ok: 1, evaluations };
+    }
     case 'diff': {
       const m = await p.manifest();
       const to = inp.to ?? m.head;
@@ -1146,7 +1257,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       };
     }
     default:
-      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|diff|log|jobs|scenes|qa|review|footage|brief|library');
+      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|footage|brief|library');
   }
 }
 
@@ -1286,8 +1397,8 @@ export function help(
         rules: ['auto', 'none', 'underline', 'bar'],
         sizeTiers: ['auto', 'hero', 'headline', 'sub'],
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
-        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"}',
-        note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture".',
+        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"}',
+        note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture". Use beat kind:"matchcut" (or transition type:"matchcut") for feature-aligned cuts; inspect via what:"audio|diarization|matchcut".',
         section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',
         captions: 'captions {engine:"canvas", motion pop|rise|reveal|phrase|none, highlight color|box|scale|none} for speech-locked animated captions (help topic captions)',
@@ -1347,7 +1458,8 @@ export async function models(inp: { install?: string[]; confirm?: boolean } = {}
     return { ok: 1, installed: r.installed, ...(!inp.confirm && r.planned.length && { planned: r.planned.map((m) => ({ file: m.file, MB: +(m.bytes / 1e6).toFixed(1), licence: m.licence, from: new URL(m.url).host })), downloadMB: +(r.downloadBytes / 1e6).toFixed(1), hint: 'repeat with confirm:true (CLI: --yes) to download' }) };
   }
   const st = await modelStatus();
-  return { dir: st.dir, models: st.models.map((m) => ({ name: m.name, file: m.file, MB: +(m.bytes / 1e6).toFixed(1), licence: m.licence, task: m.task, state: m.verified ? 'ok' : m.installed ? 'checksum mismatch' : 'missing' })), downloadMB: +(st.downloadBytes / 1e6).toFixed(1), runtime: st.runtime };
+  const diar = await diarizeAvailability();
+  return { dir: st.dir, models: st.models.map((m) => ({ name: m.name, file: m.file, MB: +(m.bytes / 1e6).toFixed(1), licence: m.licence, task: m.task, state: m.verified ? 'ok' : m.installed ? 'checksum mismatch' : 'missing' })), downloadMB: +(st.downloadBytes / 1e6).toFixed(1), runtime: st.runtime, diarization: { available: diar.ok, ...(diar.reason && { reason: diar.reason }) } };
 }
 
 /**

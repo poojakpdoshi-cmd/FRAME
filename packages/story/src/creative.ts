@@ -139,7 +139,7 @@ export function candidates(inp: CreativeInput, u = understand(inp.words, inp.mom
   };
   const reorderOk = c.order !== 'source' && !['cinematic', 'sports'].includes(inp.genre);
   const hookK = [...usable].sort((a, b) => u.beats[b]!.hook - u.beats[a]!.hook)[0];
-  const earlyCtas = reorderOk && usable.length >= 3 ? usable.slice(0, Math.floor(usable.length * 0.75)).filter((k) => u.beats[k]!.role === 'cta' && !mustKeep(k)) : [];
+  const earlyCtas = reorderOk && usable.length >= 3 ? usable.slice(0, Math.floor(usable.length * 0.75)).filter((k) => u.beats[k]!.role === 'cta' && !mustKeep(k) && !needsEarlier(k)) : [];
   const moveCtaToEnd = (seq: number[]) => earlyCtas.length ? [...seq.filter((k) => !earlyCtas.includes(k)), ...earlyCtas] : seq;
   const baseOrder = fit(usable);
   const out: { id: Candidate['id']; order: number[]; notes: string[]; teaser?: [number, number][]; teaserBeat?: number }[] = [{
@@ -160,13 +160,13 @@ export function candidates(inp: CreativeInput, u = understand(inp.words, inp.mom
   };
   const moveFirst = (k: number) => fit(moveCtaToEnd([k, ...usable.filter((x) => x !== k)]));
   if (reorderOk && usable.length >= 3) {
-    const resMarked = marked('result');
+    const resMarked = marked('result').filter((k) => k !== usable[0] && !needsEarlier(k));
     const res = resMarked.at(-1) ?? [...usable].filter((k) => k !== usable[0] && u.beats[k]!.role === 'payoff' && opener(k)).sort((a, b) => u.beats[b]!.value - u.beats[a]!.value)[0];
     if (res !== undefined && res !== usable[0]) out.push({ id: 'result-first', order: moveFirst(res), notes: [`opens on the result "${u.beats[res]!.text.slice(0, 60)}" (${resMarked.length ? 'marked as the result' : 'payoff wording'}), then source order`] });
-    const demo = marked('demo')[0];
+    const demo = marked('demo').find((k) => k !== usable[0] && !needsEarlier(k));
     if (demo !== undefined && demo !== usable[0]) out.push({ id: 'demo-first', order: moveFirst(demo), notes: [`opens on the demonstration "${u.beats[demo]!.text.slice(0, 60)}" (marked), then source order`] });
     // Cold open: a ≤ 3.5 s teaser of the strongest later moment, then the piece from the top (the moment plays again).
-    const tk = marked('hook').find((k) => k !== usable[0]) ?? resMarked.find((k) => k !== usable[0])
+    const tk = marked('hook').find((k) => k !== usable[0] && !needsEarlier(k)) ?? resMarked.find((k) => k !== usable[0])
       ?? [...usable.slice(2)].filter((k) => u.beats[k]!.hook >= 0.4 && opener(k)).sort((a, b) => u.beats[b]!.hook - u.beats[a]!.hook)[0];
     if (tk !== undefined) {
       const b = u.beats[tk]!;

@@ -33,6 +33,7 @@ export interface LongformPlan {
   sources: { id: string; kind: string; dur: number; orientation: string; recorded?: string; speech: boolean; quality: string[]; duplicateOf?: string }[];
   sync: SyncPair[]; units: number; takes: TakeDecision[]; chapters: Chapter[];
   cutaways: { at: { src: string; t: number }; from: string; in: number; d: number; why: string }[];
+  diarization?: { status: 'ok' | 'unavailable'; speakerCount: number; speakers: { id: string; totalSec: number; turns: number }[]; overlaps: number; conflicts: number; reason?: string };
   uncertainty: string[];
 }
 

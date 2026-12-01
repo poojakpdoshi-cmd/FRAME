@@ -15,6 +15,7 @@ import { layout, resolveRef, RATIOS, type Timeline, type TlWord } from '../../co
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
+import { analyzeAudioEvidence } from '../../media/src/audio-intel.ts';
 import { pcm, fineOffset, SYNC_RATE } from '../../media/src/sync.ts';
 import { sourceToOutput, cropCentre } from './footage-qa.ts';
 import { isRestrainedIntent } from './creative-qa.ts';
@@ -172,6 +173,43 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
     for (const w of words.filter((w) => w.s >= origin && w.e <= end)) { const s = w.s - origin, e = w.e - origin; const l = sentences.at(-1); if (l && s - l.e < 0.6) l.e = e; else sentences.push({ s, e }); }
     const lv = sentences.filter((s) => s.e - s.s > 1).map((s) => { const v = env.slice(Math.floor(s.s * 10), Math.ceil(s.e * 10)).filter((x) => x > -60).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)]! : undefined; }).filter((x): x is number => x !== undefined);
     if (lv.length >= 3) { const spread = Math.max(...lv) - Math.min(...lv); if (spread > 8) add({ code: 'loudness-inconsistent', class: 'advisory', msg: `speech loudness varies ${r2(spread)} dB between sentences in the output`, evidence: [`sentence medians ${lv.map(r2).join(', ')} dBFS`] }); }
+  }
+
+  // ---- decoded audio: clipping, noise-floor discontinuities & unaddressed background noise (#150)
+  const audioEv = await analyzeAudioEvidence(ff, o.renderedPath, {
+    words: words.filter((w) => w.e > origin && w.s < end).map((w) => ({ w: w.w, s: Math.max(0, w.s - origin), e: Math.max(0, w.e - origin) })),
+    maxSeconds: end - origin + 1,
+  }).catch(() => undefined);
+  if (audioEv) {
+    if (audioEv.clipping.clippedEvents >= 3) {
+      add({
+        code: 'audio-clipping',
+        class: 'objective',
+        msg: `${audioEv.clipping.clippedEvents} digital audio clipping event(s) detected in rendered output (peak ${audioEv.clipping.peakDbfs} dBFS)`,
+        evidence: [`${audioEv.clipping.clippedSamples} clipped samples at 48 kHz`],
+        fixOps: [{ op: 'audio', limiter: -1 }],
+      });
+    }
+    for (const d of audioEv.discontinuities) {
+      if (Math.abs(d.deltaDb) >= 8) {
+        add({
+          code: 'noise-floor-discontinuity',
+          class: 'advisory',
+          msg: `noise-floor discontinuity at ${r2(origin + d.t)} s (${d.reason})`,
+          evidence: [d.reason, `stationary index ${audioEv.noiseFloor.stationary}`],
+          at: [r2(Math.max(origin, origin + d.t - 0.5)), r2(origin + d.t + 0.5)],
+        });
+      }
+    }
+    if (audioEv.noiseFloor.ambienceType !== 'digital-silence' && audioEv.noiseFloor.p50Db > -48 && audioEv.dynamics.snrDb < 20 && audioEv.recommendation.denoiseStrength > 0) {
+      add({
+        code: 'elevated-noise-floor',
+        class: 'advisory',
+        msg: `elevated ${audioEv.noiseFloor.ambienceType} floor (${audioEv.noiseFloor.p50Db} dBFS, SNR ${audioEv.dynamics.snrDb} dB)`,
+        evidence: [audioEv.recommendation.reason],
+        fixOps: [{ op: 'audio', denoise: audioEv.recommendation.denoiseStrength, denoiseMode: 'adaptive', hp: audioEv.recommendation.highpassHz }],
+      });
+    }
   }
   return out;
 }

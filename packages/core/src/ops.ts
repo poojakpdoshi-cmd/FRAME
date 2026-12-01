@@ -94,6 +94,8 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     engine: oneOf(['ass', 'canvas'] as const).optional(),
     motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
     highlight: oneOf(['color', 'box', 'scale', 'none'] as const).optional(),
+    speakerColors: bool().optional(),
+    speakerLabels: bool().optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
   music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
@@ -154,7 +156,24 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   freeze: obj({ op: str(), at: anchor, d: num({ min: 0.1, max: 30 }).default(1.5) }),
   reverse: obj({ op: str(), clip: str().optional(), on: bool().default(true) }),
   punch: obj({ op: str(), at: anchor, to: num({ min: 1.01, max: 3 }).default(1.2), d: num({ min: 0.2, max: 15 }).default(1.2) }),
-  matchcut: obj({ op: str(), fromClip: str(), toClip: str(), scale: num({ min: 1, max: 2 }).default(1.08), d: num({ min: 0, max: 1 }).default(0.2) }),
+  matchcut: obj({
+    op: str(),
+    fromClip: str(),
+    toClip: str(),
+    scale: num({ min: 1, max: 2 }).default(1.08),
+    d: num({ min: 0, max: 1 }).default(0.2),
+    mode: oneOf(['auto', 'feature', 'legacy'] as const).optional(),
+    minConfidence: num({ min: 0.2, max: 0.95 }).optional(),
+    maxUpscale: num({ min: 1, max: 1.5 }).optional(),
+    strict: bool().optional(),
+    align: obj({
+      out: obj({ s: num(), x: num(), y: num(), r: num() }),
+      in: obj({ s: num(), x: num(), y: num(), r: num() }),
+      confidence: num(),
+      inliers: num().optional(),
+      method: str().optional(),
+    }).optional(),
+  }),
   reframe: obj({ op: str(), clip: str().optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), keys: any().optional(), follow: any().optional() }),
   stabilize: obj({ op: str(), clip: str().optional(), smoothing: num({ int: true, min: 1, max: 60 }).default(10), shakiness: num({ int: true, min: 1, max: 10 }).default(5), accuracy: num({ int: true, min: 1, max: 15 }).default(10), off: bool().default(false) }),
   splitscreen: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), layout: oneOf(['2h', '2v', '2x2', '3v'] as const).default('2h'), gap: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(2) }),
@@ -182,6 +201,11 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     clip: str().optional(),
     eq: oneOf(['dialogue', 'warm', 'crisp'] as const).optional(),
     denoise: num({ min: 0, max: 1 }).optional(),
+    denoiseMode: oneOf(['adaptive', 'ffmpeg'] as const).optional(),
+    noisePsd: arr(num()).optional(),
+    speechSpans: arr(obj({ t0: num(), t1: num() })).optional(),
+    breathingSpans: arr(obj({ t0: num(), t1: num() })).optional(),
+    transientTimes: arr(num()).optional(),
     deess: num({ min: 0, max: 1 }).optional(),
     comp: oneOf(['light', 'medium', 'heavy'] as const).optional(),
     hp: num({ min: 20, max: 500 }).optional(),
@@ -195,6 +219,9 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     twoPass: bool().optional(),
     limiter: num({ min: -9, max: 0 }).optional(),
     roomTone: num({ min: -80, max: -25 }).optional(),
+    roomToneMode: oneOf(['source', 'synthetic', 'off'] as const).optional(),
+    roomToneFile: str().optional(),
+    roomToneBedDb: num({ min: -80, max: 12 }).optional(),
   }),
 };
 
@@ -769,7 +796,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;
@@ -928,6 +955,22 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const a = findClip(tl, op.fromClip as string);
       const b = findClip(tl, op.toClip as string);
       const durA = (a.out - a.in) / a.speed;
+      const durB = (b.out - b.in) / b.speed;
+      const align = op.align as { out: { s: number; x: number; y: number; r: number }; in: { s: number; x: number; y: number; r: number }; confidence: number; inliers?: number; method?: string } | undefined;
+      if (align) {
+        const d = Math.min(0.35, Math.max(0.08, (op.d as number) || 0.22));
+        const whip = Math.min(durA * 0.45, Math.max(0.18, d));
+        const settle = Math.min(durB * 0.45, 0.32);
+        (a.fx ??= []).push({ type: 'kf', keys: [{ t: Math.max(0, durA - whip), s: 1, x: 0, y: 0, r: 0 }, { t: durA, s: align.out.s, x: align.out.x, y: align.out.y, r: align.out.r, e: 'in' }] });
+        (b.fx ??= []).push({ type: 'kf', keys: [{ t: 0, s: align.in.s, x: align.in.x, y: align.in.y, r: align.in.r }, { t: settle, s: 1, x: 0, y: 0, r: 0, e: 'out' }] });
+        if ((op.d as number) > 0 && (op.d as number) <= 0.16 && tl.clips.indexOf(b) === tl.clips.indexOf(a) + 1) {
+          addTransition(tl, tl.clips.indexOf(b), 'fade', op.d as number, ctx.transcripts, (id) => ctx.assets[id]?.dur ?? Infinity);
+        }
+        return `matchcut ${a.id}->${b.id} (${align.method ?? 'feature'}, conf ${align.confidence})`;
+      }
+      if (op.mode === 'feature') {
+        throw new TmepError('E_STATE', `matchcut ${a.id}->${b.id} requires analyzed visual alignment (use api.edit or precompute via analyzeMatchCut)`, 'refuses to fake unaligned match cuts as plain zoom+dissolve');
+      }
       const s = op.scale as number;
       const d = op.d as number;
       (a.fx ??= []).push({ type: 'kf', keys: [{ t: Math.max(0, durA - Math.max(0.2, d)), s: 1 }, { t: durA, s, e: 'in' }] });
@@ -1093,13 +1136,13 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       if (op.clip) {
         const c = findClip(tl, op.clip as string);
         c.audio = { ...(c.audio ?? {}) };
-        for (const k of ['eq', 'denoise', 'deess', 'comp', 'hp', 'lp', 'fadeIn', 'fadeOut'] as const) {
+        for (const k of ['eq', 'denoise', 'denoiseMode', 'noisePsd', 'speechSpans', 'breathingSpans', 'transientTimes', 'deess', 'comp', 'hp', 'lp', 'fadeIn', 'fadeOut'] as const) {
           if (op[k] !== undefined) (c.audio as Record<string, unknown>)[k] = op[k];
         }
         return `audio ${c.id}`;
       }
       tl.master = { ...(tl.master ?? {}) };
-      for (const k of ['target', 'lufs', 'tp', 'lra', 'twoPass', 'limiter', 'roomTone'] as const) {
+      for (const k of ['target', 'lufs', 'tp', 'lra', 'twoPass', 'limiter', 'roomTone', 'roomToneMode', 'roomToneFile', 'roomToneBedDb'] as const) {
         if (op[k] !== undefined) (tl.master as Record<string, unknown>)[k] = op[k];
       }
       if (op.lufs !== undefined) tl.loudness = op.lufs as number;

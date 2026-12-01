@@ -22,6 +22,8 @@ Apply when connecting clips across scene boundaries, time skips, speaker switche
 
 ## Executable FRAME Operations
 - Inspect measured boundary evidence & alternatives first: `video_plan { mode: "produce", section: "temporal" }`.
+- Evaluate geometric/feature suitability for a match cut before committing: `video_inspect { what: "matchcut", find: "c1->c2" }`.
+- Feature-aligned match cut (`{ "op": "matchcut", "fromClip": "c1", "toClip": "c2", "mode": "feature" }` or `frame.direction/2` `{ "kind": "matchcut", "at": "c:c2" }`): solves 4-DOF RANSAC similarity `(s, r, dx, dy)` + warped Sobel contour IoU + subject/motion/colour alignment within resolution upscale caps, and **abstains cleanly rather than faking a cross-dissolve** when correspondence is absent.
 - Explicit director transition (`transitions: "director"` protects manual choices):
   `{ "at": "c:c3", "kind": "transition", "type": "wipe-circle", "d": 0.4 }`.
 - J-cut audio lead & stabilized scene cut via `video_edit`:

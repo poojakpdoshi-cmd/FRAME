@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TmepError } from '../../core/src/index.ts';
+import { extractGestureCues, type GestureCue, type HandObs } from './gesture.ts';
 import type { Box, FootageAnalysis, Shot } from './footage.ts';
 import { modelDir, modelStatus, semanticRuntime } from './models.ts';
 import { activeSpeakers, audioEnvelope, faceTracks, speakerFraming, speechMask, type Recommendation, type SpeakerSegment } from './speaker.ts';
@@ -32,6 +33,8 @@ export interface SemFrame {
   faces?: [number, number, number, number, number][];
   poses?: { box: [number, number, number, number]; kp: Kp }[];
   hands?: [string, number, string, number, number, number, number][];
+  /** [wristX, wristY, indexTipX, indexTipY, dirX, dirY, spread] */
+  handLm?: [number, number, number, number, number, number, number][];
   emb?: number[];
   /** Phase 6 scene features: MobileNetV3-large embedding and top ImageNet classes [index, p]. */
   embL?: number[];
@@ -71,6 +74,8 @@ export interface SemanticRecord {
     duplicates: { a: string; b: string; similarity: number; kind: 'near-duplicate' | 'similar' | 'replay-candidate'; basis: string }[];
     textChanges: { t: number; before: string; after: string; kind: 'number-change' | 'text-change'; confidence: number }[];
     alignment: { word: string; t: number; target: 'text' | 'object'; ref: string; dt: number }[];
+    /** Phase 19 (#174): stabilized hand gesture strokes & safe graphic target hints. */
+    gestureCues?: GestureCue[];
     events: EventCandidate[];
     /** Phase 7: audio-visual active speakers (face tracks + mouth movement + speech), when the face-landmarker model is installed. */
     speakers?: SpeakerRecord;
@@ -486,6 +491,22 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
   ]);
   const subjEyeline = eyeSamples.length ? median(eyeSamples) : undefined;
   const gestures = frames.flatMap((f) => (f.hands ?? []).filter((x) => x[0] !== 'None' && x[1] >= 0.5).map(([label, score, hand, x, y, bw, bh]) => ({ t: f.t, label, score, hand, box: { x: r3(x + bw / 2), y: r3(y + bh / 2), w: bw, h: bh } })));
+  const handObs: HandObs[] = frames.flatMap((f) => (f.hands ?? []).map((h, hi) => {
+    const [label, score, hand, x, y, bw, bh] = h;
+    const lm = f.handLm?.[hi];
+    return {
+      t: f.t, label, score, hand, box: { x: r3(x + bw / 2), y: r3(y + bh / 2), w: bw, h: bh },
+      ...(lm && { wrist: [lm[0], lm[1]] as [number, number], tip: [lm[2], lm[3]] as [number, number], dir: [lm[4], lm[5]] as [number, number], spread: lm[6] }),
+    };
+  }));
+  const presTrack = subjects.presenter ? tracks.find((t) => t.id === subjects.presenter) : undefined;
+  const presMedianBox = presTrack?.boxes.length ? {
+    x: median(presTrack.boxes.map((b) => b[1] + b[3] / 2)),
+    y: median(presTrack.boxes.map((b) => b[2] + b[4] / 2)),
+    w: median(presTrack.boxes.map((b) => b[3])),
+    h: median(presTrack.boxes.map((b) => b[4])),
+  } : undefined;
+  const gRes = handObs.length ? extractGestureCues(handObs, { ...(presMedianBox && { presenterBox: presMedianBox }), words: opts.words }) : undefined;
   const text = textOverTime(a.observed.text ?? [], opts.textStep ?? textStep(a));
   const dups = similarShots(a.observed.shots, frames, a.inferred.moments.map((m) => m.t));
   const record: SemanticRecord = {
@@ -502,6 +523,7 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
       duplicates: dups,
       textChanges: text.changes,
       alignment: opts.words?.length ? alignSpeech(opts.words, tracks, text.tracks) : [],
+      ...(gRes?.gestures.length && { gestureCues: gRes.gestures }),
       events: eventCandidates(a, tracks, text.changes, dups),
     },
   };

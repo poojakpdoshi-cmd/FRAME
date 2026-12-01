@@ -63,6 +63,16 @@ export interface SpeedKey {
 export interface AudioClipPost {
   eq?: 'dialogue' | 'warm' | 'crisp';
   denoise?: number;
+  /** Denoise backend: 'adaptive' (source-profiled STFT spectral denoise, default) or 'ffmpeg' (afftdn fallback). */
+  denoiseMode?: 'adaptive' | 'ffmpeg';
+  /** Optional 513-bin median noise power spectral density measured from speech-free intervals. */
+  noisePsd?: number[];
+  /** Protected speech intervals (clip source seconds) preserved by adaptive spectral denoise. */
+  speechSpans?: { t0: number; t1: number }[];
+  /** Protected breath intervals (clip source seconds) preserved by adaptive spectral denoise. */
+  breathingSpans?: { t0: number; t1: number }[];
+  /** Protected transient timestamps (clip source seconds) preserved by adaptive spectral denoise. */
+  transientTimes?: number[];
   deess?: number;
   comp?: 'light' | 'medium' | 'heavy';
   hp?: number;
@@ -82,6 +92,12 @@ export interface AudioMaster {
   limiter?: number;
   /** Optional continuous pink room-tone bed floor (dBFS, e.g. -56) across cuts and gaps. */
   roomTone?: number;
+  /** Room tone strategy: 'source' (extracted authentic non-periodic source bed), 'synthetic' (pink fallback), or 'off'. */
+  roomToneMode?: 'source' | 'synthetic' | 'off';
+  /** Path to an extracted authentic room-tone WAV bed derived from speech-free source intervals. */
+  roomToneFile?: string;
+  /** Optional gain adjustment (dB) applied to roomToneFile when mixing under cuts and gaps. */
+  roomToneBedDb?: number;
 }
 
 export interface Clip {
@@ -204,6 +220,10 @@ export interface Captions {
   motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none';
   /** Canvas engine: how the word being spoken is marked. */
   highlight?: 'color' | 'box' | 'scale' | 'none';
+  /** Optional anonymous speaker color tinting (`SPEAKER_00`, `SPEAKER_01`, ...) when diarization ran. */
+  speakerColors?: boolean;
+  /** Optional compact anonymous speaker prefix tags (`[S1]`, `[S2]`) on caption pages. */
+  speakerLabels?: boolean;
 }
 
 export interface Timeline {
@@ -231,6 +251,8 @@ export interface Word {
   s: number;
   e: number;
   p?: number;
+  /** Optional anonymous diarization label (`SPEAKER_00`, `SPEAKER_01`, ...). */
+  speaker?: string;
 }
 
 export interface Placed {

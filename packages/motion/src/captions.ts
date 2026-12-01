@@ -185,6 +185,26 @@ export function displayWord(w: string, c: Captions): string {
 }
 
 /** Group words into short caption pages (break on pauses, punctuation, measured width). */
+const SPEAKER_COLORS = ['#FFFFFF', '#60A5FA', '#34D399', '#F472B6', '#FBBF24', '#A78BFA'];
+function speakerIndex(sp?: string): number {
+  if (!sp) return -1;
+  const m = /(\d+)$/.exec(sp);
+  return m ? Math.max(0, parseInt(m[1]!, 10)) : Math.abs([...sp].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 0));
+}
+function speakerHex(sp: string | undefined, c: Captions): string {
+  if (!c.speakerColors || !sp) return c.color;
+  const idx = speakerIndex(sp);
+  if (idx === 0) return c.color;
+  return SPEAKER_COLORS[idx % SPEAKER_COLORS.length]!;
+}
+function speakerPrefix(words: TlWord[], c: Captions): string {
+  if (!c.speakerLabels) return '';
+  const sp = words.find((w) => w.speaker)?.speaker;
+  if (!sp) return '';
+  const idx = speakerIndex(sp);
+  return `[S${idx >= 0 ? idx + 1 : sp}] `;
+}
+
 export function paginate(
   words: TlWord[],
   c: Captions,
@@ -212,7 +232,8 @@ export function paginate(
     const tooWide = measure && maxWidthPx
       ? measure(nextToks.join(' ')) > maxWidthPx * 1.9
       : chars + len + 1 > maxChars * 2;
-    if (cur.length && (cur.length >= c.maxWords || tooWide || (prev && w.s - prev.e > 0.45) || w.s - cur[0]!.s > 2.6)) flush();
+    const speakerTurn = (c.speakerColors || c.speakerLabels) && prev?.speaker && w.speaker && prev.speaker !== w.speaker;
+    if (cur.length && (speakerTurn || cur.length >= c.maxWords || tooWide || (prev && w.s - prev.e > 0.45) || w.s - cur[0]!.s > 2.6)) flush();
     cur.push(w);
     chars += len + 1;
     if (/[.!?,;:।]$/.test(w.w) && cur.length >= Math.min(2, c.maxWords)) flush();
@@ -297,7 +318,12 @@ export function compileCaptions(
   const pos = `\\an5\\pos(${Math.round(L.x)},${Math.round(L.y)})`;
   let n = 0;
   for (const p of pages) {
-    const toks = p.words.map((w) => displayWord(w.w, cNoFix));
+    const cNoFix: Captions = { ...c, fix: [] };
+    const pageSp = p.words.find((w) => w.speaker)?.speaker;
+    const spCol = tagColor(speakerHex(pageSp, c));
+    const prefix = speakerPrefix(p.words, c);
+    const rawToks = p.words.map((w) => displayWord(w.w, cNoFix));
+    const toks = prefix && rawToks.length ? [`${prefix}${rawToks[0]!}`, ...rawToks.slice(1)] : rawToks;
     const emph = p.words.map((w) => isEmphasizedWord(w.w, c));
     const br = lineBreak(toks, p.words.map((w) => w.w), L.maxWidthPx, measure);
     const join = (parts: string[]) => parts.map((t, i) => (br !== undefined && i === br ? `\\N${t}` : i === 0 ? t : ` ${t}`)).join('');
@@ -309,13 +335,13 @@ export function compileCaptions(
         return `{\\kf${k}}${escapeText(toks[i]!)}`;
       });
       const lead = Math.max(0, Math.round((p.words[0]!.s - p.s) * 100));
-      doc.add({ start: p.s, end, style: 'Cap', text: `{${pos}\\fad(60,60)}${lead ? `{\\k${lead}}` : ''}${join(parts)}`, layer: 2 });
+      doc.add({ start: p.s, end, style: 'Cap', text: `{${pos}${c.speakerColors && pageSp ? `\\c${spCol}` : ''}\\fad(60,60)}${lead ? `{\\k${lead}}` : ''}${join(parts)}`, layer: 2 });
       n++;
       continue;
     }
     if (c.style === 'clean' || boxed) {
-      const parts = toks.map((t, j) => (emph[j] ? `{\\c${accent}}${escapeText(t)}{\\c${base}}` : escapeText(t)));
-      doc.add({ start: p.s, end, style: 'Cap', text: `{${pos}\\fad(70,70)}${join(parts)}`, layer: 2 });
+      const parts = toks.map((t, j) => (emph[j] ? `{\\c${accent}}${escapeText(t)}{\\c${spCol}}` : escapeText(t)));
+      doc.add({ start: p.s, end, style: 'Cap', text: `{${pos}${c.speakerColors && pageSp ? `\\c${spCol}` : ''}\\fad(70,70)}${join(parts)}`, layer: 2 });
       n++;
       continue;
     }
@@ -329,12 +355,12 @@ export function compileCaptions(
       const enter = fadeIn || fadeOut ? `\\fad(${fadeIn},${fadeOut})` : '';
       const parts = toks.map((t, j) =>
         j === i
-          ? `{\\c${accent}\\bord${outline + (emph[j] ? 3 : 2)}\\t(0,${ms(0.12)},\\bord${outline})}${escapeText(t)}{\\c${base}\\bord${outline}}`
+          ? `{\\c${accent}\\bord${outline + (emph[j] ? 3 : 2)}\\t(0,${ms(0.12)},\\bord${outline})}${escapeText(t)}{\\c${spCol}\\bord${outline}}`
           : emph[j]
-            ? `{\\c${accent}}${escapeText(t)}{\\c${base}}`
+            ? `{\\c${accent}}${escapeText(t)}{\\c${spCol}}`
             : escapeText(t),
       );
-      doc.add({ start: s, end: e, style: 'Cap', text: `{${pos}${enter}}${join(parts)}`, layer: 2 });
+      doc.add({ start: s, end: e, style: 'Cap', text: `{${pos}${c.speakerColors && pageSp ? `\\c${spCol}` : ''}${enter}}${join(parts)}`, layer: 2 });
       n++;
     });
   }
@@ -384,11 +410,16 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
     const layers = chunk.map((p, k) => {
       const next = pages[i0 + k + 1]?.s ?? dur;
       const end = Math.min(next, p.e + 0.35, dur);
-      const text = p.words.map((wd) => { const d = displayWord(wd.w, cNoFix); return c.emphasis && isEmphasizedWord(wd.w, c) ? `*${d}*` : d; }).join(' ');
+      const pageSp = p.words.find((w) => w.speaker)?.speaker;
+      const prefix = speakerPrefix(p.words, c);
+      const wordsTxt = p.words.map((wd) => { const d = displayWord(wd.w, cNoFix); return c.emphasis && isEmphasizedWord(wd.w, c) ? `*${d}*` : d; }).join(' ');
+      const text = `${prefix}${wordsTxt}`;
+      const pageColor = c.speakerColors && pageSp ? speakerHex(pageSp, c) : undefined;
       return {
         id: `p${i0 + k}`, kind: 'text', style: 'cap', text, x: L.x / W, y: L.y / H, w: boxW, h: boxH,
         start: Math.round((p.s - t0) * 1000) / 1000, end: Math.round((end - t0) * 1000) / 1000,
         wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: c.accent }),
+        ...(pageColor && { color: pageColor }),
         ...(boxed && { bg: '#000000CC', pad, radius: Math.round(L.size * 0.3) }),
         ...(anim && { anim: { ...anim, ...(next - p.e > 0.3 && { out: { at: Math.max(0.05, end - p.s - 0.14), d: 0.14, to: { o: 0 } } }) } }),
       };

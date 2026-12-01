@@ -18,7 +18,7 @@ import { search, type LibraryEntry } from '../../media/src/library.ts';
 import { sentences } from '../../speech/src/analyze.ts';
 import { TmepError } from '../../core/src/index.ts';
 
-type W = { w: string; s: number; e: number };
+type W = { w: string; s: number; e: number; speaker?: string };
 export type Purpose = 'demonstrate' | 'explain' | 'claim' | 'list' | 'hook' | 'cta' | 'narrative' | 'statement' | 'ambient' | 'concept' | 'identity' | 'proof' | 'comparison';
 export interface Referent { kind: 'product' | 'ui' | 'action' | 'figure' | 'step'; text: string; t: number }
 export const PURPOSES: readonly Purpose[] = ['demonstrate', 'explain', 'claim', 'list', 'hook', 'cta', 'narrative', 'statement', 'ambient', 'concept', 'identity', 'proof', 'comparison'];
@@ -49,6 +49,8 @@ export interface SegmentMeaning {
 }
 export interface Segment {
   id: string; t0: number; t1: number; text: string;
+  /** Optional anonymous diarization speaker (`SPEAKER_00`, ...) when diarization aligned with words. */
+  speaker?: string;
   purpose: { label: Purpose; confidence: number; evidence: string[]; origin?: Origin };
   referents: Referent[];
   visible: { scene?: string; screenText: number; presenter: boolean; motion: number; showsScreen: boolean };
@@ -172,7 +174,10 @@ export function segmentContent(words: W[], a: FootageAnalysis, opts: { products?
     else if (EXPLAIN.test(text)) { label = 'explain'; conf = 0.5; ev.push('explanatory connective'); }
     else if (has('product')) { label = 'statement'; conf = 0.5; ev.push('mentions a product'); }
     const dur = Math.max(0.1, g.t1 - g.t0);
-    return { id: `g${k + 1}`, t0: r2(g.t0), t1: r2(g.t1), text: text.slice(0, 200), purpose: { label, confidence: r2(Math.min(0.95, conf)), evidence: ev }, referents: refs.slice(0, 8), visible, density: { wps: r2(g.w.length / dur), figures: refs.filter((r) => r.kind === 'figure').length } };
+    const spCount = new Map<string, number>();
+    for (const wd of g.w) if (wd.speaker) spCount.set(wd.speaker, (spCount.get(wd.speaker) ?? 0) + 1);
+    const domSpeaker = spCount.size ? [...spCount.entries()].sort((a, b) => b[1] - a[1])[0]![0] : undefined;
+    return { id: `g${k + 1}`, t0: r2(g.t0), t1: r2(g.t1), text: text.slice(0, 200), ...(domSpeaker && { speaker: domSpeaker }), purpose: { label, confidence: r2(Math.min(0.95, conf)), evidence: ev }, referents: refs.slice(0, 8), visible, density: { wps: r2(g.w.length / dur), figures: refs.filter((r) => r.kind === 'figure').length } };
   });
 }
 
@@ -215,8 +220,9 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
         treatment: hit ? (hit.e.kind === 'image' || hit.e.kind === 'svg' ? 'cutaway: full-frame screenshot, contained (readable), presenter audio continues' : 'cutaway: screen recording over the presenter audio') : 'request the genuine asset; do not substitute stock or generated images',
         alternatives: ['picture-in-picture with the presenter', 'split screen presenter + interface', 'keep the presenter if the interface is not essential'] });
     }
-    // 2. Figures, comparisons, proofs, concepts, identities and enumerations benefit from a graphic.
-    if ((s.purpose.label === 'claim' || s.purpose.label === 'list' || s.purpose.label === 'comparison' || s.purpose.label === 'proof' || s.purpose.label === 'concept' || s.purpose.label === 'identity') && s.purpose.confidence >= 0.55 && !s.visible.showsScreen) {
+    // 2. Figures, comparisons, proofs, concepts, lists and explicit personal introductions benefit from a graphic.
+    const explicitPersonIntro = /\b(my name is|i'm |i am |founder of|dr\.|professor|ceo|director)\b/i.test(s.text);
+    if ((s.purpose.label === 'claim' || s.purpose.label === 'list' || s.purpose.label === 'comparison' || s.purpose.label === 'proof' || s.purpose.label === 'concept' || (s.purpose.label === 'identity' && explicitPersonIntro)) && s.purpose.confidence >= 0.55 && !s.visible.showsScreen) {
       const trMap: Partial<Record<Purpose, { purpose: string; treatment: string }>> = {
         claim: { purpose: 'make the spoken figure readable', treatment: 'stat graphic' },
         proof: { purpose: 'highlight measured evidence/benchmark', treatment: 'stat_counter or chart graphic' },

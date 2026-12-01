@@ -74,6 +74,8 @@ export interface FootageAnalysis {
     alignment?: SemanticRecord['inferred']['alignment'];
     /** Phase 7: audio-visual active speakers (when the face-landmarker model is installed). */
     speakers?: SemanticRecord['inferred']['speakers'];
+    /** Phase 19 (#174): stabilized hand gesture strokes & safe graphic target hints. */
+    gestureCues?: SemanticRecord['inferred']['gestureCues'];
     /** Moments where independent signals coincide; candidates only, never recognized event types. */
     events?: SemanticRecord['inferred']['events'];
   };
@@ -610,7 +612,7 @@ async function addAdapters(bin: string, file: string, a: FootageAnalysis, opts: 
         caps.semantic = { status: 'ok', tool: 'MediaPipe Tasks (EfficientDet-Lite0, BlazeFace, BlazePose lite, MobileNetV3 embedder' + (opts.gestures ? ', gesture recognizer' : '') + ')' };
         const { observed: o, inferred: n } = r.record;
         observed.tracks = o.tracks; if (o.gestures.length) observed.gestures = o.gestures;
-        Object.assign(inferred, { subjects: n.subjects, reframe: n.reframe, activities: n.activities, sceneTypes: n.sceneTypes, duplicates: n.duplicates, ...(n.alignment.length ? { alignment: n.alignment } : {}), ...(n.speakers && { speakers: n.speakers }) });
+        Object.assign(inferred, { subjects: n.subjects, reframe: n.reframe, activities: n.activities, sceneTypes: n.sceneTypes, duplicates: n.duplicates, ...(n.alignment.length ? { alignment: n.alignment } : {}), ...(n.speakers && { speakers: n.speakers }), ...(n.gestureCues?.length && { gestureCues: n.gestureCues }) });
         provenance.push({ analyzer: 'frame.semantic', version: FOOTAGE_VERSION, method: `MediaPipe CPU @ ${o.fps} fps (${o.frames} frames): IoU tracking, subjects, reframe keys, pose activity, scene rules, embedding similarity${n.speakers ? `; active speakers @ ${n.speakers.fps} fps (face landmarks, ${n.speakers.speech})` : ''}`, params: { fps: o.fps, frames: o.frames, gestures: !!opts.gestures, ...(n.speakers && { speakerMs: n.speakers.ms, speakerSegments: n.speakers.segments.length }), loadMs: r.loadMs, perFrameMs: r.perFrameMs, workerMaxRssMB: r.maxRssMB }, ms: r.ms });
       }
     }

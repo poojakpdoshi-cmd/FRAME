@@ -88,11 +88,22 @@ while True:
     if ges:
         g = ges.recognize(img)
         hs = []
+        hlms = []
         for k, lms in enumerate(g.hand_landmarks):
             xs, ys = [l.x for l in lms], [l.y for l in lms]
             top = g.gestures[k][0] if g.gestures and g.gestures[k] else None
             hs.append([top.category_name if top else 'None', r3(top.score if top else 0), g.handedness[k][0].category_name if g.handedness else '?', r3(min(xs)), r3(min(ys)), r3(max(xs) - min(xs)), r3(max(ys) - min(ys))])
+            if len(lms) >= 21:
+                w0, mcp, tip, th, pk = lms[0], lms[5], lms[8], lms[4], lms[20]
+                vx, vy = tip.x - mcp.x, tip.y - mcp.y
+                mag = max(1e-6, (vx * vx + vy * vy) ** 0.5)
+                spread = ((th.x - pk.x) ** 2 + (th.y - pk.y) ** 2) ** 0.5
+                hlms.append([r3(w0.x), r3(w0.y), r3(tip.x), r3(tip.y), r3(vx / mag), r3(vy / mag), r3(spread)])
+            else:
+                hlms.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         out["hands"] = hs
+        if hlms:
+            out["handLm"] = hlms
     if emb:
         out["emb"] = [round(float(v), 4) for v in emb.embed(img).embeddings[0].embedding]
     if embl:
