@@ -62,7 +62,7 @@ export interface Constraints {
   /** Style profile / design overrides. */
   design?: DesignOptions['designOverride'];
   /** Phase 9: a structure the user approved (e.g. from a profile); used when it is a valid candidate. */
-  structure?: 'chronological' | 'hook-first' | 'highlights';
+  structure?: import('./creative.ts').StructureId;
   /** Source ranges that must stay / must go (seconds). */
   keep?: [number, number][];
   avoid?: [number, number][];
@@ -203,7 +203,10 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   if (sfxAllowed) say(`sound effect "${P.sfx ?? 'pop'}" on graphic entrances only`, 'a sound is motivated by a visual event; none on cuts or speech', c.sfx !== undefined ? 'user' : 'policy');
   // Story structure (Phase 8): bounded candidates compared on the request, information, continuity, hook,
   // assets and cost; a near tie is reported, not hidden.
-  const sd = storyDecision({ words, dur: a.asset.dur ?? 0, genre: g, constraints: c, moments: a.inferred.moments, assetTerms: opts.assetTerms, pause, pad: 0.15 });
+  // Semantic decisions for the opening alternatives come from segment purposes (heuristic, or a director's
+  // frame.understanding/1 document): a demonstration, a proof/result, a hook.
+  const marks = (u?.segments ?? []).flatMap((sg) => { const k = sg.purpose.label === 'demonstrate' ? 'demo' as const : sg.purpose.label === 'proof' ? 'result' as const : sg.purpose.label === 'hook' ? 'hook' as const : undefined; return k && sg.purpose.confidence >= 0.5 ? [{ kind: k, at: [sg.t0, sg.t1] as [number, number], why: sg.purpose.evidence.join(', ') }] : []; });
+  const sd = storyDecision({ words, dur: a.asset.dur ?? 0, genre: g, constraints: c, moments: a.inferred.moments, assetTerms: opts.assetTerms, pause, pad: 0.15, ...(marks.length && { marks }) });
   if (sd) {
     say(`structure: ${sd.chosen.id} (${sd.chosen.seconds} s)`, `${sd.ranking.map((r) => `${r.id} ${r.total}`).join(' > ')}; ${sd.chosen.notes.join('; ')}`, c.order === 'source' ? 'user' : 'footage');
     if (sd.understanding.retakes || sd.understanding.fillers || sd.understanding.stutters) say(`clean speech: ${sd.understanding.retakes} retake(s), ${sd.understanding.fillers} filler(s), ${sd.understanding.stutters} stutter(s) removed`, 'a restarted line keeps only its final take', 'footage');
