@@ -126,14 +126,19 @@ test('end-to-end reel: plan, render, verify, edit, cache', { timeout: 600_000 },
   const span = seg.span as [number, number];
   assert.ok(span[0] <= 2 && span[1] >= 5);
 
-  // graphics-only alpha overlay: captions present in alpha channel
+  // graphics-only alpha overlay: modern Visual Scenes AND captions composited natively in alpha channel (#10A)
   const ov = await api.render(ctx, { alpha: true, wait: 600 });
   assert.equal(ov.state, 'done', JSON.stringify(ov));
-  // The automatic compositions are exported as their legacy equivalents on alpha (reported), keeping the workflow.
-  assert.ok(((ov as { notes?: string[] }).notes ?? []).some((n) => /legacy graphics/.test(n)), JSON.stringify(ov));
+  assert.ok(!((ov as { notes?: string[] }).notes ?? []).some((n) => /legacy graphics/.test(n)), JSON.stringify(ov));
   const ovFile = path.join(ctx.project, String(ov.out));
   const alphaLit = await brightPixels(ovFile, (midWord.s + midWord.e) / 2, 0.62, 0.78, true);
   assert.ok(alphaLit > 800, `alpha caption pixels: ${alphaLit}`);
+  const firstScene = tl.scenes?.find((s) => typeof s.spec.at === 'number');
+  if (firstScene) {
+    const scMid = (firstScene.spec.at as number) + Math.min(0.6, firstScene.spec.duration * 0.5);
+    const scAlpha = await brightPixels(ovFile, scMid, 0.05, 0.6, true);
+    assert.ok(scAlpha > 400, `modern VisualScene alpha pixels at ${scMid.toFixed(2)}s: ${scAlpha}`);
+  }
 
   // undo restores previous revision
   const un = await api.edit(ctx, { undo: 1 });

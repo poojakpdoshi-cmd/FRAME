@@ -28,7 +28,6 @@ enc = subprocess.Popen([ffmpeg, '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt
 ema = None
 n = 0
 frame_bytes = W * H * 3
-k = np.array([1, 4, 6, 4, 1], dtype=np.float32); k /= k.sum()
 while True:
     buf = p.stdout.read(frame_bytes)
     if len(buf) < frame_bytes:
@@ -44,9 +43,11 @@ while True:
         a = np.clip(0.35 + d * 1.5, 0.35, 0.9)
         ema = ema + a * (conf - ema)
     m = ema
-    # Gentle separable blur: soft, anti-aliased boundaries (hair, motion) instead of a binary cut-out.
-    m = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 1, m)
-    m = np.apply_along_axis(lambda c: np.convolve(c, k, mode='same'), 0, m)
+    # Gentle separable blur with edge replication so subjects touching frame edges keep full opacity.
+    px = np.pad(m, ((0, 0), (2, 2)), mode='edge')
+    m = (px[:, :-4] + 4.0 * px[:, 1:-3] + 6.0 * px[:, 2:-2] + 4.0 * px[:, 3:-1] + px[:, 4:]) / 16.0
+    py = np.pad(m, ((2, 2), (0, 0)), mode='edge')
+    m = (py[:-4, :] + 4.0 * py[1:-3, :] + 6.0 * py[2:-2, :] + 4.0 * py[3:-1, :] + py[4:, :]) / 16.0
     enc.stdin.write((np.clip(m, 0, 1) * 255).astype(np.uint8).tobytes())
     n += 1
 enc.stdin.close(); enc.wait(); p.wait()

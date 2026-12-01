@@ -1057,8 +1057,10 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const pres = a.inferred.presenter;
           const focus = pres ? { x: Math.round((pres.x + pres.w / 2) * 1000) / 1000, y: Math.round((s.framing.eyeline ?? pres.y + pres.h * 0.3) * 1000) / 1000 } : undefined;
           const srcAsset = await p.asset(pr.asset);
+          const clipAssets = new Map<string, { w?: number; h?: number }>();
+          for (const q of placed0) if (!clipAssets.has(q.clip.src)) clipAssets.set(q.clip.src, await p.asset(q.clip.src));
           const plan = planCamera(segs, { maxScale: maxCameraScale(srcAsset, tl0.settings), busy, perMinute: Math.max(2, s.zooms.perMinute), ...(focus && { focus }) });
-          ops.push(...cameraOps(plan, placed0, (f, c) => frameFocus(f, c, srcAsset, tl0.settings)));
+          ops.push(...cameraOps(plan, placed0, (f, c) => frameFocus(f, c, clipAssets.get(c.src) ?? srcAsset, tl0.settings)));
           pr.camera = plan;
         }
         if (st === 'fine') {

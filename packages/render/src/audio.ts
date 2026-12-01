@@ -511,6 +511,7 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
     inputs.push('-stream_loop', '-1', '-i', mix.music.path);
     const f = Math.min(tl.music.fade, total / 3);
     const barSec = tl.music.bpm ? (60 / tl.music.bpm) * 4 : 0;
+    const resolve = tl.music.resolveEnd === true || (tl.music.resolveEnd !== false && barSec > 0 && total > barSec * 0.75);
     const fOut = tl.music.resolveEnd !== false && barSec > 0 && total > barSec * 0.75
       ? Math.min(total / 3, Math.max(f, Math.min(barSec, 3.2)))
       : f;
@@ -519,7 +520,7 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
     const swell = tl.music.swellAt?.length
       ? `,volume='if(${tl.music.swellAt.slice(0, 12).map((t) => `between(t,${n3(Math.max(0, t - 0.6))},${n3(t + 0.6)})`).join('+')},1.33,1)':eval=frame`
       : '';
-    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(baseDb)}dB${swell},afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - fOut))}:d=${n3(fOut)}:curve=qsin[mus]`);
+    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(baseDb)}dB${swell},afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - fOut))}:d=${n3(fOut)}${resolve ? ':curve=qsin' : ''}[mus]`);
     if (tl.music.duck && mix.duckEnvelope?.length) {
       // Look-ahead word-driven ducking envelope: dip 140 ms before speech, hold -12 dB (0.25x), recover over 400 ms in pauses >= 0.6 s.
       const merged: { t0: number; t1: number }[] = [];

@@ -57,6 +57,8 @@ export interface CaptureOptions {
   redact?: string[];
   steps?: CaptureStep[];
   recordVideo?: boolean;
+  /** Capture engine preference: 'auto' (Playwright when installed, else Chrome/Edge via CDP) or explicit override. */
+  engine?: 'auto' | 'playwright' | 'cdp';
   timeoutMs?: number;
   maxBytes?: number;
 }
@@ -404,6 +406,7 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
         }
       } else if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
         if (pt) {
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
           await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
           await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
         }
@@ -466,8 +469,13 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
 
 export async function captureUrl(raw: string, out: string, o: CaptureOptions): Promise<Capture> {
   const u = checkCaptureUrl(raw, o.hosts);
-  const pw: { chromium: { launch: (o: Record<string, unknown>) => Promise<any> } } | undefined = await loadPlaywright();
+  if (o.engine === 'cdp') {
+    if (findChrome()) return captureWithCdp(u, out, o);
+    throw new TmepError('E_ENGINE_MISSING', 'CDP capture requested but no Chromium/Edge executable was found', 'install Chrome/Edge or set FRAME_CHROME');
+  }
+  const pw: { chromium: { launch: (o: Record<string, unknown>) => Promise<any> } } | undefined = o.engine === 'playwright' ? await loadPlaywright() : await loadPlaywright();
   if (!pw?.chromium) {
+    if (o.engine === 'playwright') throw new TmepError('E_ENGINE_MISSING', 'Playwright capture requested but playwright is not installed');
     if (findChrome()) return captureWithCdp(u, out, o);
     throw new TmepError('E_ENGINE_MISSING', 'browser capture needs a local Playwright or Chromium/Edge executable', 'or capture the screen yourself and fulfill the requirement with a file');
   }

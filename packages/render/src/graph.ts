@@ -234,16 +234,19 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const body = chain.join(',');
     g.push(`[${k}:v]${body}[v${j}]`);
     k++;
-    // Subject matte for behind-subject layers: the clip's own timing and geometry (speed, fit, crop, zoom) are applied
-    // to the matte so it lines up with the presenter pixel for pixel. Clips without a matte contribute no subject.
+    // Subject matte for behind-subject layers: the clip's own timing and geometry (reverse, speed, fit, crop, zoom,
+    // keyframed camera/transform fx) are applied to the matte so it lines up with the presenter pixel for pixel.
     if (useMattes) {
       const mp = enc.mattes!.get(c.id);
       if (mp && !isFreeze && m.kind === 'video') {
         inputs.push('-t', n3(srcDur + 0.5), '-i', mp);
         const mc: string[] = ['setpts=PTS-STARTPTS'];
+        if (c.reverse) mc.push(`trim=duration=${n3(srcDur)}`, 'reverse', 'setpts=PTS-STARTPTS');
         if (c.speedRamp?.length) mc.push(speedRampPtsExpr(c)); else if (c.speed !== 1) mc.push(`setpts=PTS/${n3(c.speed)}`);
         mc.push(`fps=${fps}`, fitChain(c.fit, W, H, c.cx, c.cy, '#000000', `m${j}`, { c, ...(opticalStatic && { staticOpticalZoom: true }) }));
         if (z) mc.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
+        const matteTf = c.fx?.length ? transformFilter(c.fx, W, H, fps, '#000000') : undefined;
+        if (matteTf) mc.push(matteTf);
         mc.push('format=gray', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS', `fps=${fps}`, 'settb=AVTB');
         g.push(`[${k}:v]${mc.join(',')}[mv${j}]`);
         k++;
@@ -489,4 +492,150 @@ export function encoderArgs(enc: EncParams, fps: number): string[] {
   if (enc.vcodec === 'h264_qsv') return ['-c:v', 'h264_qsv', '-global_quality', String(enc.crf + 2), '-g', String(fps * 2), ...common];
   if (enc.vcodec === 'h264_videotoolbox') return ['-c:v', 'h264_videotoolbox', '-q:v', '60', '-g', String(fps * 2), ...common];
   return ['-c:v', enc.vcodec, ...common];
+}
+
+export interface AlphaOverlayOptions {
+  tl: Timeline;
+  placed: Placed[];
+  media: Record<string, MediaRef>;
+  frames: number;
+  W: number;
+  H: number;
+  gfxOverlays: GfxOverlay[];
+  sceneMedia: BRoll[];
+  hasAssEvents: boolean;
+  fontsDir?: string;
+  maskFiles?: Map<FxMask, string>;
+  prores: boolean;
+  out: string;
+}
+
+/** Alpha-only overlay export: captions, plain graphics, ASS layers, vector sequences and scene media on RGBA. */
+export function alphaOverlayArgs(o: AlphaOverlayOptions): { args: string[]; graph?: string } {
+  const { tl, placed, media, frames, W, H, gfxOverlays, sceneMedia, hasAssEvents, fontsDir, maskFiles, prores, out } = o;
+  const fps = tl.settings.fps;
+  const dur = frames / fps;
+  const codec = prores
+    ? ['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le']
+    : ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '30'];
+  const fd = fontsDir ? `:fontsdir=${fontsDir}` : '';
+
+  const ordered = [
+    ...sceneMedia.map((b, bi) => ({ kind: 'media' as const, z: b.z ?? 0, order: bi, b, bi })),
+    ...gfxOverlays.map((layer, gi) => ({ kind: 'gfx' as const, z: layer.z ?? 10, order: sceneMedia.length + gi, layer, gi })),
+  ].sort((a, b) => a.z - b.z || a.order - b.order);
+
+  if (!ordered.length) {
+    return {
+      args: [
+        '-f', 'lavfi', '-i', `color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(dur + 0.1)},format=rgba`,
+        ...(hasAssEvents ? ['-vf', `subtitles=filename=gfx.ass${fd}:alpha=1`] : []),
+        '-frames:v', String(frames), '-r', String(fps), ...codec, out,
+      ],
+    };
+  }
+
+  const inputs: string[] = [];
+  const g: string[] = [`color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(dur + 0.5)},format=rgba[base]`];
+  let cur = 'base';
+  let k = 0;
+
+  for (const item of ordered) {
+    if (item.kind === 'media') {
+      const { b, bi } = item;
+      const T = resolveRef(placed, b.ref);
+      if (T === undefined) continue;
+      const s = Math.max(T, 0);
+      const e = Math.min(T + b.d, dur);
+      if (e - s < 1 / fps) continue;
+      const m = media[b.src];
+      if (!m) continue;
+      const len = e - s;
+      const lFrames = Math.round(len * fps);
+      if (m.kind === 'image') inputs.push('-loop', '1', '-framerate', String(fps), '-t', n3(len + 0.5), '-i', m.path);
+      else inputs.push('-ss', n3(b.in + (s - T)), '-t', n3(len + 0.5), '-i', m.path);
+      const overlayFx = compileOverlayFx(b.fx, W, H, fps, lFrames, `ab${bi}`, s - T, maskFiles);
+      const sw = b.scene && even(W * b.scene.w), sh = b.scene && even(H * b.scene.h);
+      const rad = b.scene?.radius && sw && sh ? Math.min(Math.round(b.scene.radius), Math.floor(Math.min(sw, sh) / 2)) : 0;
+      const sc = b.scene?.crop;
+      const cropF = sc ? `crop=w='max(2,trunc(iw*${n3(sc.w)}/2)*2)':h='max(2,trunc(ih*${n3(sc.h)}/2)*2)':x='max(0,min(iw-ow,trunc(iw*${n3(sc.x)}-ow/2)))':y='max(0,min(ih-oh,trunc(ih*${n3(sc.y)}-oh/2)))'` : undefined;
+      const sceneFit = sw && sh ? [
+        ...(cropF ? [cropF] : []),
+        b.scene?.fit === 'cover'
+          ? `scale=${sw}:${sh}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${sw}:${sh}`
+          : `scale=${sw}:${sh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`,
+        ...(rad > 0 ? [`format=yuva420p,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${rad}+0.5-hypot(max(${rad}-min(X,W-1-X),0),max(${rad}-min(Y,H-1-Y),0)),0,1)'`] : []),
+        `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
+        'setsar=1',
+      ] : undefined;
+      const camera = b.scene?.camera && transformFilter(b.scene.camera, W, H, fps, 'black', s - T, true);
+      const chain = [
+        'setpts=PTS-STARTPTS',
+        `fps=${fps}`,
+        'format=yuva420p',
+        ...(sceneFit ?? [fitChain(b.fit, W, H, 0.5, 0.5, 'black@0', `ab${bi}`)]),
+        ...(overlayFx ? [overlayFx] : []),
+        ...(camera ? [camera] : []),
+        'format=rgba',
+        'tpad=stop_mode=clone:stop_duration=1',
+        `trim=end_frame=${lFrames}`,
+        `setpts=PTS-STARTPTS+${n3(s)}/TB`,
+      ].join(',');
+      g.push(`[${k}:v]${chain}[ab${bi}]`);
+      g.push(`[${cur}][ab${bi}]overlay=eof_action=pass:format=rgb:enable='between(t,${n3(s)},${n3(s + len)})'[ao${bi}]`);
+      cur = `ao${bi}`;
+      k++;
+    } else {
+      const { layer, gi } = item;
+      if (layer.seq) {
+        const first = Math.round(layer.at * fps);
+        const sF = Math.max(first, 0);
+        const nF = Math.min(first + Math.round(layer.d * fps), frames) - sF;
+        if (nF < 1) continue;
+        inputs.push('-framerate', String(fps), '-start_number', String(sF - first), '-i', path.join(layer.seq.replace(/%/g, '%%'), '%05d.png'));
+        g.push(`[${k}:v]setpts=PTS-STARTPTS,format=rgba,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${nF},setpts=PTS-STARTPTS+${n3(sF / fps)}/TB[agfx${gi}]`);
+        const on = `enable='between(t,${n3((sF - 0.5) / fps)},${n3((sF + nF - 0.5) / fps)})'`;
+        g.push(`[${cur}][agfx${gi}]overlay=eof_action=pass:format=rgb:${on}[agc${gi}]`);
+        cur = `agc${gi}`;
+        k++;
+        continue;
+      }
+      const s = Math.max(layer.at, 0);
+      const e = Math.min(layer.at + layer.d, dur);
+      if (e - s < 1 / fps) continue;
+      const len = e - s;
+      const lFrames = Math.round(len * fps);
+      const offset = s - layer.at;
+      const fx = compileOverlayFx(layer.fx, W, H, fps, lFrames, `ag${gi}`, offset, maskFiles);
+      const camera = layer.camera && transformFilter(layer.camera, W, H, fps, 'black', offset, true);
+      const chain = [
+        `color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(len + 0.5)}`,
+        'format=rgba',
+        `setpts=PTS-STARTPTS+${n3(offset)}/TB`,
+        `subtitles=filename=${layer.file}${fd}:alpha=1`,
+        'setpts=PTS-STARTPTS',
+        ...(fx ? [fx] : []),
+        ...(camera ? [camera] : []),
+        'format=rgba',
+        'tpad=stop_mode=clone:stop_duration=1',
+        `trim=end_frame=${lFrames}`,
+        `setpts=PTS-STARTPTS+${n3(s)}/TB`,
+      ].join(',');
+      g.push(`${chain}[agfx${gi}]`);
+      g.push(`[${cur}][agfx${gi}]overlay=eof_action=pass:format=rgb:enable='between(t,${n3(s)},${n3(s + len)})'[agc${gi}]`);
+      cur = `agc${gi}`;
+    }
+  }
+
+  if (hasAssEvents) {
+    g.push(`color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(dur + 0.5)},format=rgba,subtitles=filename=gfx.ass${fd}:alpha=1[ass_top]`);
+    g.push(`[${cur}][ass_top]overlay=eof_action=pass:format=rgb[vout]`);
+  } else {
+    g.push(`[${cur}]null[vout]`);
+  }
+  const graph = g.join(';');
+  return {
+    graph,
+    args: [...inputs, '-filter_complex', graph, '-map', '[vout]', '-frames:v', String(frames), '-r', String(fps), ...codec, out],
+  };
 }

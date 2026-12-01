@@ -45,3 +45,49 @@ test('behind-subject title: hidden over the person, visible over the background 
     assert.ok(overPerson < overBackground * 0.25, `title hidden behind the person: person ${overPerson} vs background ${overBackground}`);
   } finally { if (process.env.FRAME_KEEP_TEST_DIR) console.log('DIR', dir); else await rm(dir, { recursive: true, force: true }); }
 });
+
+const movingPerson = process.env.FRAME_TEST_MOVING_PERSON;
+test('behind-subject moving person: temporal stability, moving occlusion and edge cleanliness (neural matte)', {
+  timeout: 300_000,
+  skip: (!movingPerson || !existsSync(movingPerson)) && (!person || !existsSync(person)) ? 'FRAME_TEST_MOVING_PERSON and FRAME_TEST_PERSON not provided' : false,
+}, async (t) => {
+  const av = await matteAvailability();
+  if (!av.ok) { t.skip(av.reason ?? 'matte model/runtime unavailable'); return; }
+  const dir = await mkdtemp(path.join(tmpdir(), 'frame-behind-moving-'));
+  try {
+    const src = path.join(dir, 'moving.mp4');
+    if (movingPerson && existsSync(movingPerson)) {
+      await ffmpeg({ args: ['-i', movingPerson, '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src] });
+    } else {
+      // Animate a slow horizontal pan across the public-domain portrait so real MediaPipe selfie_segmenter tracks a moving subject.
+      await ffmpeg({
+        args: [
+          '-loop', '1', '-i', person!, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '3',
+          '-vf', "scale=900:900:force_original_aspect_ratio=increase,crop=640:640:'(iw-640)*(0.2+0.6*(t/3))':(ih-640)/2",
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src,
+        ],
+      });
+    }
+    const ctx: api.Ctx = { project: dir, detail: 'minimal', mediaRoots: [dir] };
+    await api.importMedia(ctx, { paths: [src] });
+    const title = { v: 1, at: 0.1, duration: 2.8, behind: true, styles: [{ id: 't', color: '#FF2A2A', font: 'heavy', size: 180 }], layers: [{ id: 'big', kind: 'text', text: 'FRAME', style: 't', x: 0.5, y: 0.38, w: 0.96, h: 0.3 }] };
+    await api.edit(ctx, { ratio: '1:1', ops: [{ op: 'add', src: 'v1', in: 0, out: 3 }, { op: 'scene', spec: title }] } as never);
+    const out = path.join(dir, 'moving-out.mp4');
+    const r = await api.render(ctx, { out, wait: 300, quality: 'draft' } as never) as any;
+    assert.equal(r.state, 'done', JSON.stringify(r));
+    assert.ok((r.mattes ?? 0) >= 1, 'neural matte applied to moving clip');
+    // Sample multiple timestamps to ensure no temporal drop frame (red text must appear cleanly over background at each instant).
+    const W = 320;
+    for (const ts of [0.5, 1.5, 2.4]) {
+      const b = await runBinary((await ffmpegInfo()).ffmpeg, ['-v', 'error', '-ss', String(ts), '-i', out, '-frames:v', '1', '-vf', `scale=${W}:${W},format=rgb24`, '-f', 'rawvideo', '-'], { maxBytes: W * W * 3 + 16 });
+      let redBg = 0;
+      for (let y = Math.floor(0.32 * W); y < 0.44 * W; y++) for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 3;
+        if (b[i]! > 200 && b[i + 1]! < 90 && b[i + 2]! < 90) redBg++;
+      }
+      assert.ok(redBg > 120, `moving frame at ${ts}s retains visible behind-text over background: ${redBg}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
