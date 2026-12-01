@@ -30,6 +30,8 @@ export interface EncParams {
   zscale?: boolean;
   /** Optional relative .trf filenames in `work` for two-pass vidstab stabilization per clip id. */
   vidstab?: Map<string, string>;
+  /** Subject mattes (grey video in source time, starting at the clip's in-point) per clip id: behind-subject layers. */
+  mattes?: Map<string, string>;
 }
 
 export interface Unit {
@@ -50,6 +52,8 @@ export interface GfxOverlay {
   camera?: Effect[];
   /** Directory of a pre-rasterized transparent PNG sequence (00000.png…) starting at `at`, used instead of `file`. */
   seq?: string;
+  /** Drawn behind the on-screen subject: the original subject pixels (matte) are composited back on top. */
+  behind?: boolean;
 }
 
 const n3 = (x: number) => String(Math.round(x * 1000) / 1000);
@@ -174,6 +178,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
   const fps = tl.settings.fps;
   const { W, H } = outSize(tl, enc.scale);
   const inputs: string[] = [];
+  const useMattes = !!enc.mattes?.size && gfxOverlays.some((o) => o.behind) && unit.clips.some((p) => enc.mattes!.has(p.clip.id));
   const g: string[] = [];
   let k = 0;
   const U0 = unit.startFrame / fps;
@@ -227,6 +232,21 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const body = chain.join(',');
     g.push(`[${k}:v]${body}[v${j}]`);
     k++;
+    // Subject matte for behind-subject layers: the clip's own timing and geometry (speed, fit, crop, zoom) are applied
+    // to the matte so it lines up with the presenter pixel for pixel. Clips without a matte contribute no subject.
+    if (useMattes) {
+      const mp = enc.mattes!.get(c.id);
+      if (mp && !isFreeze && m.kind === 'video') {
+        inputs.push('-t', n3(srcDur + 0.5), '-i', mp);
+        const mc: string[] = ['setpts=PTS-STARTPTS'];
+        if (c.speedRamp?.length) mc.push(speedRampPtsExpr(c)); else if (c.speed !== 1) mc.push(`setpts=PTS/${n3(c.speed)}`);
+        mc.push(`fps=${fps}`, fitChain(c.fit, W, H, c.cx, c.cy, '#000000', `m${j}`, { c, ...(opticalStatic && { staticOpticalZoom: true }) }));
+        if (z) mc.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
+        mc.push('format=gray', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS', `fps=${fps}`, 'settb=AVTB');
+        g.push(`[${k}:v]${mc.join(',')}[mv${j}]`);
+        k++;
+      } else g.push(`color=c=black:s=${W}x${H}:r=${fps}:d=${n3(p.frames / fps + 0.2)},format=gray,trim=end_frame=${p.frames},setpts=PTS-STARTPTS,settb=AVTB[mv${j}]`);
+    }
   });
   let cur = 'v0';
   for (let j = 1; j < unit.clips.length; j++) {
@@ -275,6 +295,18 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       g.push(`[${cur}][v${j}]xfade=transition=${tr}:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
     }
     cur = `x${j}`;
+  }
+  // Behind-subject compositing: the subject (original pixels × matte) is drawn again after the behind layers.
+  let fg: string | undefined;
+  if (useMattes) {
+    let mcur = 'mv0';
+    for (let j = 1; j < unit.clips.length; j++) {
+      const p = unit.clips[j]!;
+      g.push(`[${mcur}][mv${j}]xfade=transition=fade:duration=${n3(p.transFrames / fps)}:offset=${n3((p.startFrame - unit.startFrame) / fps)}[mx${j}]`);
+      mcur = `mx${j}`;
+    }
+    g.push(`[${cur}]split[base_a][base_b]`, `[base_b]format=yuva420p[base_c]`, `[base_c][${mcur}]alphamerge[fgsub]`);
+    cur = 'base_a'; fg = 'fgsub';
   }
   // Render in explicit z-order (low to high). Legacy defaults: b-roll 0,
   // independent graphics 10, then shared ASS captions and plain graphics above all.
@@ -406,13 +438,16 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     cur = `gc${gi}`;
   };
   const layers = [
-    ...tl.broll.map((b, bi) => ({ kind: 'broll' as const, z: b.z ?? 0, order: bi, b, bi })),
-    ...gfxOverlays.map((layer, gi) => ({ kind: 'gfx' as const, z: layer.z ?? 10, order: tl.broll.length + gi, layer, gi })),
-  ].sort((a, b) => a.z - b.z || a.order - b.order);
+    ...tl.broll.map((b, bi) => ({ kind: 'broll' as const, z: b.z ?? 0, order: bi, b, bi, behind: false })),
+    ...gfxOverlays.map((layer, gi) => ({ kind: 'gfx' as const, z: layer.z ?? 10, order: tl.broll.length + gi, layer, gi, behind: !!(fg && layer.behind) })),
+  ].sort((a, b) => Number(b.behind) - Number(a.behind) || a.z - b.z || a.order - b.order);
+  let fgDrawn = !fg;
   for (const layer of layers) {
+    if (!fgDrawn && !layer.behind) { g.push(`[${cur}][${fg}]overlay=eof_action=pass[fgo]`); cur = 'fgo'; fgDrawn = true; }
     if (layer.kind === 'broll') drawBroll(layer.b, layer.bi);
     else drawGfx(layer.layer, layer.gi);
   }
+  if (!fgDrawn) { g.push(`[${cur}][${fg}]overlay=eof_action=pass[fgo]`); cur = 'fgo'; }
   if (assName) {
     const fd = fontsDir ? `:fontsdir=${fontsDir}` : '';
     g.push(`[${cur}]setpts=PTS-STARTPTS+${n3(U0)}/TB,subtitles=filename=${assName}${fd},setpts=PTS-STARTPTS,format=yuv420p[vout]`);

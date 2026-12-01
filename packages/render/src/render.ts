@@ -38,7 +38,8 @@ import { compileScenes, type SceneGraphic } from '../../motion/src/scene.ts';
 import { captionScenes, sceneCaptionAvoidZones } from '../../motion/src/captions.ts';
 import { rasterIdentity, rasterizeVectorRun, VECTOR_VERSION } from '../../motion/src/vector.ts';
 import { stageFonts } from '../../motion/src/fonts.ts';
-import { planUnits, unitArgs, outSize, type MediaRef, type EncParams, type Unit } from './graph.ts';
+import { planUnits, unitArgs, outSize, type MediaRef, type EncParams, type Unit, type GfxOverlay } from './graph.ts';
+import { matteAvailability, subjectMatte } from '../../media/src/matte.ts';
 import { renderAudio, clipAudio, AUDIO_VERSION, type AudioStats } from './audio.ts';
 import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 import { sfxFile } from './sfx.ts';
@@ -75,6 +76,8 @@ export interface RenderHooks {
 
 export interface RenderResult {
   out: string;
+  /** Phase 18: subject mattes used for behind-subject layers, and why they were not (fallback). */
+  mattes?: number; notes?: string[];
   /** Phase 9: units encoded concurrently and the memory estimate behind that choice. */
   parallel?: { units: number; estUnitMB: number; budgetMB: number };
   dur: number;
@@ -317,9 +320,26 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   // rasterized below only when an uncached unit needs them.
   const vectors = (scenes?.vectors ?? []).map((run) => {
     const key = hashOf({ v: VECTOR_VERSION, W, H, run: rasterIdentity(run) });
-    return { run, key, overlay: { file: '', at: run.at, d: run.d, fx: [], z: run.z, seq: project.cachePath('vectors', key) } };
+    return { run, key, overlay: { file: '', at: run.at, d: run.d, fx: [], z: run.z, seq: project.cachePath('vectors', key), ...(run.behind && { behind: true }) } };
   });
-  const gfxOverlays = [...overlays, ...vectors.map((v) => v.overlay)];
+  const gfxOverlays: GfxOverlay[] = [...overlays, ...vectors.map((v) => v.overlay)];
+  // Behind-subject layers need a subject matte for every clip they overlap (optional model; transparent fallback).
+  const mattes = new Map<string, string>();
+  let matteNote: string | undefined;
+  const behind = gfxOverlays.filter((o) => o.behind);
+  if (behind.length) {
+    const av = await matteAvailability();
+    if (!av.ok) { matteNote = `behind-subject layers drawn in front: ${av.reason}`; for (const o of behind) delete o.behind; }
+    else {
+      for (const q of placed) {
+        const m = media[q.clip.src];
+        if (!m || m.kind !== 'video' || !behind.some((o) => o.at < q.start + q.dur && o.at + o.d > q.start)) continue;
+        try { mattes.set(q.clip.id, await subjectMatte(info.ffmpeg, m.path, m.hash, q.clip.in, Math.max(0.1, q.clip.out - q.clip.in), tl.settings.fps, project.cachePath('mattes'))); }
+        catch (e) { matteNote = (e as Error).message.slice(0, 200); }
+      }
+      if (!mattes.size) for (const o of behind) delete o.behind;
+    }
+  }
   const fonts = [...compiled.fonts, ...(scenes?.fonts ?? [])];
   const hasFonts = fonts.some((f) => f.file);
   if (hasFonts) stageFonts(fonts, work);
@@ -418,10 +438,11 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
             .map((g) => ({ at: r2(g.at - u.startFrame / fps, 4), d: g.d, ass: sha256(g.ass), fx: g.fx, z: g.z ?? 10, ...(g.camera && { camera: g.camera }) })),
           ...vectors
             .filter(({ run }) => overlaps(run, u))
-            .map(({ run, key }) => ({ at: r2(run.at - u.startFrame / fps, 4), d: run.d, vec: key, z: run.z })),
+            .map(({ run, key }) => ({ at: r2(run.at - u.startFrame / fps, 4), d: run.d, vec: key, z: run.z, ...(run.behind && mattes.size && { behind: true }) })),
         ],
       } : {}),
       fonts: fontKey,
+      ...(mattes.size && { mattes: u.clips.map((p) => mattes.get(p.clip.id) ? path.basename(mattes.get(p.clip.id)!) : null) }),
     });
   const hashes = units.map(unitHash);
   const unitFiles = hashes.map((h) => path.join(unitDir, `${h}.mp4`));
@@ -603,7 +624,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
         }
       }
     }
-    const encUnit: EncParams = vidstabMap.size ? { ...enc, vidstab: vidstabMap } : enc;
+    const encUnit: EncParams = { ...enc, ...(vidstabMap.size && { vidstab: vidstabMap }), ...(mattes.size && { mattes }) };
 
     await pool(
       todo,
@@ -670,6 +691,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     units: units.length,
     unitsCached: cachedUnits,
     parallel: { units: par, estUnitMB: plan.estUnitMB, budgetMB: plan.budgetMB },
+    ...(mattes.size && { mattes: mattes.size }), ...(matteNote && { notes: [matteNote] }),
     audioCached,
     ...(audioStats ? { audioStems: audioStats.stems, audioStemsCached: audioStats.stemsCached } : {}),
     cacheHit: false,

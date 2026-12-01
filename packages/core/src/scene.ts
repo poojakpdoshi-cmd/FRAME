@@ -202,6 +202,8 @@ export const visualSceneContent = obj(content);
 export const visualSceneSchema = obj({
   v: oneOf([1] as const),
   at: timing,
+  /** Draw this scene BEHIND the on-screen subject (person matte; optional model). Falls back to in front, reported. */
+  behind: bool().default(false),
   offset: num({ min: -60, max: 60 }).default(0),
   duration: num({ min: .01, max: 60 }),
   ratio: oneOf(['9:16', '16:9', '1:1', '4:5'] as const).optional(),

@@ -119,6 +119,8 @@ export interface Beat {
   /** Pin callout or custom scene foreground layers to an observed FootageAnalysis track (tracks[].id or label). */
   pin?: { track: string; offset?: { x?: number; y?: number } };
   type?: string; to?: number; vol?: number; fit?: 'cover' | 'contain' | 'blur'; corner?: 'tl' | 'tr' | 'bl' | 'br';
+  /** Composite this beat's graphics BEHIND the on-screen subject (neural person matte; reported fallback). */
+  behind?: boolean;
   /** Transition styling (for kind:"transition") & B-roll motion (for kind:"broll"). */
   ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string;
   enter?: 'fade' | 'slide-up' | 'slide-left' | 'scale' | 'wipe';
@@ -618,6 +620,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'preserve': out = []; break;
         case 'pause': out = [{ op: 'audio', roomTone: b.roomTone ?? b.vol ?? -56 }]; break;
       }
+      if (b.behind) for (const o of out) if (o.op === 'scene' && o.spec && typeof o.spec === 'object') (o.spec as Record<string, unknown>).behind = true;
       ops.push(...out);
       const isGraphic = !['sfx', 'transition', 'punch', 'shot', 'music', 'grade', 'speed', 'freeze', 'preserve', 'pause', 'broll'].includes(b.kind);
       if (isGraphic) {

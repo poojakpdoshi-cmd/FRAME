@@ -140,6 +140,8 @@ export interface TextAnimSpec {
 
 export interface VectorRun {
   id: string;
+  /** Composited behind the on-screen subject (person matte). */
+  behind?: boolean;
   at: number;
   d: number;
   frames: number;

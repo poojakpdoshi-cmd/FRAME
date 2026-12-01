@@ -1201,6 +1201,9 @@ export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { ran
   const j = await waitJob(p, job.id, inp.wait ?? 50);
   const view = jobView(j, ctx.detail);
   if (j.result?.sheet) view.sheet = j.result.sheet;
+  // Fallbacks the caller must know about (e.g. behind-subject layers drawn in front: no matte model) are never hidden.
+  if (j.result?.notes) view.notes = j.result.notes;
+  if (j.result?.mattes) view.mattes = j.result.mattes;
   return view;
 }
 
@@ -1250,7 +1253,7 @@ export function help(
             fields: 'id?,at,offset?,duration,ratio?,z?,safe?,mblur?,camera:[{t,x?,y?,s?,r?,e?}],groups:[{id,parent?,x?,y?,s?,r?,opacity?,stagger?,keys?}],styles:[{id,color,font,size,tracking?,upper?,italic?,strokeColor?,strokeWidth?}],layers:[{kind:text|rect|rrect|ellipse|polygon|image|video|chart|icon|path,id?,x,y,w,h,keys?,crop?,clip?,blend?,shadow?,reveal?,depth?,motionPath?,anim?,spans?,overlap?,bleed?}]',
             tokens: ['$panel', '$panelEnd', '$accent', '$accent2', '$text', '$muted', '$head', '$body'],
             example: { op: 'scene', spec: { v: 1, at: '@key phrase', duration: 2.8, ratio: '9:16', styles: [{ id: 'hd', color: '$text', font: '$head', size: 68 }], layers: [{ id: 'bg', kind: 'rrect', x: 0.5, y: 0.28, w: 0.86, h: 0.14, fill: '$panel', overlap: true }, { id: 'tx', kind: 'text', text: 'Ship *Clean* Edits', style: 'hd', accentColor: '$accent', x: 0.5, y: 0.28, w: 0.8, h: 0.11, overlap: true, anim: { by: 'spoken', d: 0.3, from: { o: 0, y: 0.3 } } }] } },
-            note: 'pass schema:true for full JSON Schema; use kind:"compose" in direction for automatic layout without coordinates',
+            note: 'pass schema:true for full JSON Schema; use kind:"compose" in direction for automatic layout without coordinates; behind:true draws the scene behind the on-screen person (matte model)',
             doc: 'docs/VISUAL_SCENE.md',
           };
     case 'workflow':
@@ -1281,6 +1284,8 @@ export function help(
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
         anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"}',
         note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture".',
+        behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',
+        captions: 'captions {engine:"canvas", motion pop|rise|reveal|phrase|none, highlight color|box|scale|none} for speech-locked animated captions (help topic captions)',
       };
     case 'design':
       return includeSchema

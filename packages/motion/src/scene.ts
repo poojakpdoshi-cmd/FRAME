@@ -10,7 +10,7 @@ import { iconSvgPath, poly, rect, signedArea } from './icons.ts';
 import { parseAccentMarkup, pathBounds, wrapMeasuredText, progressAt, type DrawKey, type VectorLayer, type VectorRun } from './vector.ts';
 import { motionPolyline, pointAt, prepareMorph } from './paths.ts';
 
-export interface SceneGraphic { id: string; at: number; d: number; ass: string; fx: Effect[]; z: number; camera?: Effect[] }
+export interface SceneGraphic { id: string; at: number; d: number; ass: string; fx: Effect[]; z: number; camera?: Effect[]; behind?: boolean }
 export interface CompiledScenes { layers: SceneGraphic[]; media: BRoll[]; fonts: ResolvedFont[]; vectors: VectorRun[]; clipFx?: { clip: string; fx: Effect }[] }
 export type SceneAssets = ReadonlyMap<string, { kind: string; dur: number; path?: string }>;
 export interface SceneDiagnostic {
@@ -493,7 +493,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               text = `{\\an7\\pos(${(w - width) / 2},${(h - height) / 2})\\p1\\c${color}}${drawing}{\\p0}`;
             }
             doc.add({ start: 0, end: d, style: styleName, text });
-            out.layers.push({ id, at, d, ass: doc.toString(), fx: effects, z, ...(cameraFx && { camera: cameraFx }) });
+            out.layers.push({ id, at, d, ass: doc.toString(), fx: effects, z, ...(cameraFx && { camera: cameraFx }), ...(spec.behind && { behind: true }) });
           }
           return [{ layer, from, to, fx, box: corners(width, height), ...(motion && { motion }) }];
         } catch (e) {
@@ -509,7 +509,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         const lo = Math.min(...run.members.map((m) => m.from)), hi = Math.max(...run.members.map((m) => m.to));
         out.vectors.push({ id: run.id, at: (first + lo) / fps, d: (hi - lo) / fps, frames: hi - lo, z: run.z, w, h, fps,
           camera, sceneFrame: lo, layers: run.members.map((m) => ({ ...m, from: m.from - lo, to: m.to - lo })),
-          ...(spec.mblur && { mblur: spec.mblur }), ...(spec.focus && { focus: spec.focus }) });
+          ...(spec.mblur && { mblur: spec.mblur }), ...(spec.focus && { focus: spec.focus }), ...(spec.behind && { behind: true }) });
         run = undefined;
       };
       for (let i = 0; i < spec.layers.length; i++) {
