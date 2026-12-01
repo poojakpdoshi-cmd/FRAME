@@ -16,7 +16,10 @@ import { TmepError } from './errors.ts';
 
 // Phase 4A adds professional curves; every curve has identical JS (ease) and FFmpeg (easeExpr) forms.
 export const EASES = ['linear', 'in', 'out', 'io', 'back', 'spring', 'hold', 'expo', 'expoio', 'circ', 'smooth', 'elastic', 'bounce', 'snap'] as const;
-export type Ease = (typeof EASES)[number];
+export type EaseName = (typeof EASES)[number];
+export interface EaseBezier { bezier: [number, number, number, number] }
+export interface EaseSpring { spring: { stiffness?: number; damping?: number; mass?: number } }
+export type Ease = EaseName | EaseBezier | EaseSpring;
 export const KEY_PROPS = ['s', 'x', 'y', 'r', 'o'] as const;
 export type KeyProp = (typeof KEY_PROPS)[number];
 export const KEY_DEFAULTS: Record<KeyProp, number> = { s: 1, x: 0, y: 0, r: 0, o: 1 };
@@ -121,6 +124,8 @@ export interface FxMotionBlur {
   type: 'mblur';
   frames: number;
   decay?: number;
+  /** Gate tmix to active transform velocity intervals when kf keyframes exist (default true). */
+  gate?: boolean;
 }
 
 export interface FxPerspective {
@@ -174,16 +179,84 @@ export const TRANSITION_PRESETS: Record<string, TransitionPreset> = {
   'cinematic-dissolve': { type: 'fade', d: 0.5 },
   'whip-pan-left': { type: 'smoothleft', d: 0.28 },
   'whip-pan-right': { type: 'smoothright', d: 0.28 },
+  'whip-pan-up': { type: 'smoothup', d: 0.28 },
+  'whip-pan-down': { type: 'smoothdown', d: 0.28 },
   'luma-fade': { type: 'luma', d: 0.45, luma: true },
   'flash-cut': { type: 'fadewhite', d: 0.25 },
   'iris-open': { type: 'circleopen', d: 0.45 },
   'wipe-circle': { type: 'wipe-circle', d: 0.45 },
   'wipe-diagonal': { type: 'wipe-diagonal', d: 0.45 },
+  'wipe-radial': { type: 'wipe-radial', d: 0.45 },
+  'wipe-split': { type: 'wipe-split', d: 0.45 },
+  'wipe-band': { type: 'wipe-band', d: 0.45 },
+  'bumper-flash': { type: 'bumper-flash', d: 0.3 },
 };
+
+/** Solve 1D cubic Bezier B_x(t)=p -> B_y(t) for normalized control points P1(x1,y1), P2(x2,y2). */
+export function solveCubicBezier(x1: number, y1: number, x2: number, y2: number, p: number): number {
+  if (p <= 0) return 0;
+  if (p >= 1) return 1;
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sampleX = (t: number) => ((ax * t + bx) * t + cx) * t;
+  const sampleDX = (t: number) => (3 * ax * t + 2 * bx) * t + cx;
+  let t = p;
+  for (let i = 0; i < 8; i++) {
+    const dx = sampleDX(t);
+    if (Math.abs(dx) < 1e-6) break;
+    t = Math.min(1, Math.max(0, t - (sampleX(t) - p) / dx));
+  }
+  let lo = 0, hi = 1;
+  if (Math.abs(sampleX(t) - p) > 1e-4) {
+    t = p;
+    for (let i = 0; i < 16; i++) {
+      const x = sampleX(t);
+      if (Math.abs(x - p) < 1e-5) break;
+      if (x < p) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+  }
+  return ((ay * t + by) * t + cy) * t;
+}
+
+/** Horizon time (s) mapped across p in [0,1] for parametric damped spring settle. */
+export function springHorizon(stiffness: number, damping: number, mass: number): number {
+  const k = stiffness, c = damping, m = mass;
+  const w0 = Math.sqrt(k / m);
+  const zeta = c / (2 * Math.sqrt(k * m));
+  return Math.max(0.6, Math.min(3, 4.5 / Math.max(0.5, zeta * w0)));
+}
+
+/** Normalized spring settling curve over p in [0,1] matching easeExpr closed form. */
+export function evalSpring(stiffness = 220, damping = 18, mass = 1, p = 0): number {
+  if (p <= 0) return 0;
+  if (p >= 1) return 1;
+  const w0 = Math.sqrt(stiffness / mass);
+  const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+  const T = springHorizon(stiffness, damping, mass);
+  const disp = (t: number): number => {
+    if (zeta < 0.999) {
+      const s = Math.sqrt(1 - zeta * zeta);
+      const wd = w0 * s;
+      return Math.exp(-zeta * w0 * t) * (Math.cos(wd * t) + (zeta / s) * Math.sin(wd * t));
+    }
+    if (zeta <= 1.001) return Math.exp(-w0 * t) * (1 + w0 * t);
+    const s = Math.sqrt(zeta * zeta - 1);
+    const g = w0 * s;
+    return Math.exp(-zeta * w0 * t) * (Math.cosh(g * t) + (zeta / s) * Math.sinh(g * t));
+  };
+  const dEnd = disp(T);
+  const denom = Math.abs(1 - dEnd) > 1e-4 ? 1 - dEnd : 1;
+  return (1 - disp(p * T)) / denom;
+}
 
 /** Easing curve on p in [0,1] (JS). Must match easeExpr in the renderer. */
 export function ease(e: Ease, p: number): number {
   p = Math.min(1, Math.max(0, p));
+  if (typeof e === 'object') {
+    if ('bezier' in e) return solveCubicBezier(e.bezier[0], e.bezier[1], e.bezier[2], e.bezier[3], p);
+    return evalSpring(e.spring.stiffness ?? 220, e.spring.damping ?? 18, e.spring.mass ?? 1, p);
+  }
   switch (e) {
     case 'linear':
       return p;
@@ -237,6 +310,38 @@ export function sampleKeys(keys: Key[], prop: KeyProp, t: number): number {
 const bad = (msg: string, hint?: string) => new TmepError('E_INPUT', msg, hint);
 const LIMITS: Record<KeyProp, [number, number]> = { s: [0.05, 10], x: [-2, 2], y: [-2, 2], r: [-3600, 3600], o: [0, 1] };
 
+/** Validate and normalize either a named EaseName or parametric cubic-bezier / spring ease spec. */
+export function validateEase(raw: unknown): Ease {
+  if (typeof raw === 'string') {
+    if (!(EASES as readonly string[]).includes(raw)) throw bad(`unknown easing "${raw}"`, `easings: ${EASES.join(',')}`);
+    return raw as EaseName;
+  }
+  if (raw && typeof raw === 'object') {
+    const r = raw as Record<string, unknown>;
+    if ('bezier' in r) {
+      const b = r.bezier;
+      if (!Array.isArray(b) || b.length !== 4 || b.some((x) => typeof x !== 'number' || !Number.isFinite(x))) {
+        throw bad('bezier ease needs 4 finite numbers [x1, y1, x2, y2]');
+      }
+      if (b[0]! < 0 || b[0]! > 1 || b[2]! < 0 || b[2]! > 1 || b[1]! < -4 || b[1]! > 5 || b[3]! < -4 || b[3]! > 5) {
+        throw bad('bezier control points require x1,x2 in [0,1] and y1,y2 in [-4,5]');
+      }
+      return { bezier: [b[0]!, b[1]!, b[2]!, b[3]!] };
+    }
+    if ('spring' in r && r.spring && typeof r.spring === 'object') {
+      const sp = r.spring as Record<string, unknown>;
+      const stiffness = sp.stiffness === undefined ? 220 : Number(sp.stiffness);
+      const damping = sp.damping === undefined ? 18 : Number(sp.damping);
+      const mass = sp.mass === undefined ? 1 : Number(sp.mass);
+      if (!Number.isFinite(stiffness) || stiffness < 10 || stiffness > 2000) throw bad('spring stiffness must be in [10, 2000]');
+      if (!Number.isFinite(damping) || damping < 1 || damping > 200) throw bad('spring damping must be in [1, 200]');
+      if (!Number.isFinite(mass) || mass < 0.1 || mass > 20) throw bad('spring mass must be in [0.1, 20]');
+      return { spring: { stiffness, damping, mass } };
+    }
+  }
+  throw bad(`unknown easing ${JSON.stringify(raw)}`, `easings: ${EASES.join(',')} or {bezier:[...]} or {spring:{...}}`);
+}
+
 /** Validate + normalise keys (sorted, unique times, ranges). */
 export function validateKeys(keys: Key[]): Key[] {
   if (!Array.isArray(keys) || keys.length < 1) throw bad('kf needs at least one key', 'keys="0:s=1;1.5:s=1.2,e=out"');
@@ -249,10 +354,7 @@ export function validateKeys(keys: Key[]): Key[] {
       if (typeof v !== 'number' || !Number.isFinite(v) || v < LIMITS[p][0] || v > LIMITS[p][1]) throw bad(`key ${p}=${v} out of range [${LIMITS[p].join(',')}]`);
       n[p] = v;
     }
-    if (k.e !== undefined) {
-      if (!EASES.includes(k.e)) throw bad(`unknown easing "${k.e}"`, `easings: ${EASES.join(',')}`);
-      n.e = k.e;
-    }
+    if (k.e !== undefined) n.e = validateEase(k.e);
     if (KEY_PROPS.every((p) => n[p] === undefined)) throw bad(`key at t=${k.t} sets no property`, 'props: s x y r o');
     return n;
   });
@@ -272,8 +374,10 @@ export function parseKeys(v: unknown): Key[] {
     for (const kv of m[2]!.split(',').filter((x) => x.trim())) {
       const [name, val] = kv.split('=').map((x) => x.trim());
       if (!name || val === undefined) throw bad(`bad key property "${kv}"`);
-      if (name === 'e') k.e = val;
-      else if ((KEY_PROPS as readonly string[]).includes(name)) k[name] = Number(val);
+      if (name === 'e') {
+        const bm = /^cubic-bezier\(\s*([^)]+)\s*\)$/i.exec(val);
+        k.e = bm ? { bezier: bm[1]!.split(/\s+/).map(Number) } : val;
+      } else if ((KEY_PROPS as readonly string[]).includes(name)) k[name] = Number(val);
       else throw bad(`unknown key property "${name}"`, 'props: s x y r o e');
     }
     return k as unknown as Key;
@@ -327,10 +431,7 @@ export function validateMaskKeys(keys: MaskKey[]): MaskKey[] {
       if (p === 'feather' && (k[p]! < 0 || k[p]! > 0.5)) throw bad('mask key feather must be in [0, 0.5]');
       n[p] = k[p];
     }
-    if (k.e !== undefined) {
-      if (!EASES.includes(k.e)) throw bad(`unknown easing "${k.e}"`);
-      n.e = k.e;
-    }
+    if (k.e !== undefined) n.e = validateEase(k.e);
     return n;
   });
   out.sort((a, b) => a.t - b.t);
@@ -417,7 +518,7 @@ export function validateEffect(e: Effect): Effect {
       return e;
     case 'mblur':
       if (!Number.isInteger(e.frames) || e.frames < 2 || e.frames > 16) throw bad('mblur frames must be integer 2..16');
-      return e;
+      return { ...e, ...(e.gate !== undefined && { gate: Boolean(e.gate) }) };
     case 'persp':
       for (const k of ['x0', 'y0', 'x1', 'y1', 'x2', 'y2', 'x3', 'y3'] as const) {
         if (!Number.isFinite(e[k]) || e[k] < -0.5 || e[k] > 1.5) throw bad(`persp ${k} out of range [-0.5, 1.5]`);

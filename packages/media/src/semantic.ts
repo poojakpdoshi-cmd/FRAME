@@ -228,7 +228,7 @@ export function findSubjects(tracks: Track[], dur: number): SemanticRecord['infe
 const keyAt = (keys: { t: number; cx: number }[], t: number) => { if (!keys.length) return 0.5; if (t <= keys[0]!.t) return keys[0]!.cx; for (let i = 1; i < keys.length; i++) if (t < keys[i]!.t) { const p = keys[i - 1]!, q = keys[i]!; return p.cx + ((q.cx - p.cx) * (t - p.t)) / (q.t - p.t); } return keys.at(-1)!.cx; };
 export const centreToOffset = (centre: number, crop: number) => (crop >= 0.999 ? 0.5 : Math.round(Math.min(1, Math.max(0, (centre - crop / 2) / (1 - crop))) * 1000) / 1000);
 
-export function reframeKeys(tr: Track | undefined, src: { w: number; h: number }, aspect: [number, number], shots: Pick<Shot, 't0'>[]): SemanticRecord['inferred']['reframe'][number] {
+export function reframeKeys(tr: Track | undefined, src: { w: number; h: number }, aspect: [number, number], shots: Pick<Shot, 't0'>[], eyeline?: number): SemanticRecord['inferred']['reframe'][number] {
   const label = `${aspect[0]}:${aspect[1]}`;
   const cw = Math.min(1, (src.h * aspect[0]) / aspect[1] / src.w), ch = Math.min(1, (src.w * aspect[1]) / aspect[0] / src.h);
   if (!tr) return { aspect: label, keys: [], subjectInside: 0, basis: 'no subject track: centre crop' };
@@ -236,15 +236,21 @@ export function reframeKeys(tr: Track | undefined, src: { w: number; h: number }
   let cx = 0.5, cy = 0.5, inside = 0, shotIdx = -1;
   for (const [t, x, y, w, h] of tr.boxes) {
     const si = shots.filter((s) => s.t0 <= t).length - 1;
-    const sx = x + w / 2, sy = y + h * 0.4; // bias towards the head
+    // Keep ~33% upper-third eyeline headroom for human subjects instead of low body-box centre.
+    const sy = eyeline !== undefined && tr.label === 'person'
+      ? eyeline + ch * 0.17
+      : tr.label === 'person'
+        ? y + h * 0.25 + ch * 0.12
+        : y + h * 0.4;
+    const sx = x + w / 2;
     if (si !== shotIdx) {
       // Hold the previous framing up to the cut (a hard step, not a pan across it; Phase 7).
       const prevKey = keys.at(-1), cutT = shots[si]?.t0;
       if (prevKey && cutT !== undefined && cutT - 0.04 > prevKey.t) keys.push({ t: r3(cutT - 0.04), cx: prevKey.cx, cy: prevKey.cy });
       cx = sx; cy = sy; shotIdx = si;
     } else {
-      if (Math.abs(sx - cx) > cw * 0.3) cx += (sx - cx) - Math.sign(sx - cx) * cw * 0.3;
-      if (Math.abs(sy - cy) > ch * 0.3) cy += (sy - cy) - Math.sign(sy - cy) * ch * 0.3;
+      if (Math.abs(sx - cx) > cw * 0.22) cx += (sx - cx) - Math.sign(sx - cx) * cw * 0.22;
+      if (Math.abs(sy - cy) > ch * 0.22) cy += (sy - cy) - Math.sign(sy - cy) * ch * 0.22;
     }
     cx = Math.min(1 - cw / 2, Math.max(cw / 2, cx)); cy = Math.min(1 - ch / 2, Math.max(ch / 2, cy));
     // Kept = the crop holds as much of the subject as it can (a close-up wider than the crop counts when
@@ -474,6 +480,11 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
   const tracks = trackObjects(frames, fps, cuts, a.observed.camera);
   const subjects = findSubjects(tracks, seconds);
   const subj = tracks.find((t) => t.id === subjects.primary);
+  const eyeSamples = frames.flatMap((f) => [
+    ...(f.poses ?? []).filter((p) => p.kp.nose[2] > 0.4).map((p) => p.kp.nose[1]),
+    ...(f.faces ?? []).map((fc) => fc[1] + fc[3] * 0.35),
+  ]);
+  const subjEyeline = eyeSamples.length ? median(eyeSamples) : undefined;
   const gestures = frames.flatMap((f) => (f.hands ?? []).filter((x) => x[0] !== 'None' && x[1] >= 0.5).map(([label, score, hand, x, y, bw, bh]) => ({ t: f.t, label, score, hand, box: { x: r3(x + bw / 2), y: r3(y + bh / 2), w: bw, h: bh } })));
   const text = textOverTime(a.observed.text ?? [], opts.textStep ?? textStep(a));
   const dups = similarShots(a.observed.shots, frames, a.inferred.moments.map((m) => m.t));
@@ -481,7 +492,11 @@ export async function analyzeSemantics(ffmpeg: string, a: FootageAnalysis, opts:
     observed: { tracks, gestures, textTracks: text.tracks, frames: frames.length, fps },
     inferred: {
       subjects,
-      reframe: [reframeKeys(subj, a.asset, [9, 16], a.observed.shots), reframeKeys(subj, a.asset, [1, 1], a.observed.shots), reframeKeys(subj, a.asset, [4, 5], a.observed.shots)],
+      reframe: [
+        reframeKeys(subj, a.asset, [9, 16], a.observed.shots, subjEyeline),
+        reframeKeys(subj, a.asset, [1, 1], a.observed.shots, subjEyeline),
+        reframeKeys(subj, a.asset, [4, 5], a.observed.shots, subjEyeline),
+      ],
       activities: poseActivities(frames, tracks, a.observed.camera),
       sceneTypes: sceneTypes(a, frames),
       duplicates: dups,

@@ -1,6 +1,6 @@
-import { makeTranscript, parseTranscriptJson } from '../../speech/src/transcript.ts';
-import { sentences } from '../../speech/src/analyze.ts';
-import type { Word } from '../../core/src/index.ts';
+import { makeTranscript, parseTranscriptJson } from '../../packages/speech/src/transcript.ts';
+import { sentences } from '../../packages/speech/src/analyze.ts';
+import type { Word } from '../../packages/core/src/index.ts';
 
 export const FPS = 60;
 export const CONCEPTS = ['instruction', 'prompt', 'patterns', 'image', 'summary'];

@@ -33,7 +33,7 @@ import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import {
   FX_KINDS, FX_PRESETS, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
-  parseKeys, presetKeys, validateMask, validateEffect, shiftFx, scaleFx,
+  parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx,
   type Effect, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade,
 } from './effects.ts';
 
@@ -49,7 +49,7 @@ const ratio = oneOf(['9:16', '16:9', '1:1', '4:5'] as const);
 const fit = oneOf(['cover', 'contain', 'blur'] as const);
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
-export const TRANSITIONS = ['fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'slideup', 'smoothleft', 'smoothright', 'smoothup', 'circleopen', 'zoomin', 'radial', 'luma', 'none', ...Object.keys(TRANSITION_PRESETS)] as const;
+export const TRANSITIONS = ['fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'slideup', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown', 'circleopen', 'zoomin', 'radial', 'luma', 'none', ...Object.keys(TRANSITION_PRESETS)] as const;
 
 export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
@@ -63,8 +63,17 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   speed: obj({ op: str(), clip: str().optional(), x: num({ min: 0.25, max: 4 }) }),
   frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional() }),
   zoom: obj({ op: str(), at: anchor, d: num({ min: 0.1, max: 30 }).default(0.9), to: num({ min: 1, max: 3 }).default(1.15), mode: oneOf(['punch', 'smooth'] as const).default('punch') }),
-  transition: obj({ op: str(), type: oneOf(TRANSITIONS), d: num({ min: 0, max: 2 }).default(0.35), clip: str().optional(), at: anchor.optional(), all: bool().default(false) }),
-  broll: obj({ op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }), in: num({ min: 0 }).default(0), fit: fit.default('cover'), z: num({ int: true, min: -100, max: 100 }).optional() }),
+  transition: obj({
+    op: str(), type: oneOf(TRANSITIONS), d: num({ min: 0, max: 2 }).default(0.35), clip: str().optional(), at: anchor.optional(), all: bool().default(false),
+    ease: oneOf(['linear', 'io', 'out'] as const).optional(),
+    feather: num({ min: 0, max: 0.3 }).optional(),
+    bumperColor: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(),
+  }),
+  broll: obj({
+    op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }), in: num({ min: 0 }).default(0), fit: fit.default('cover'), z: num({ int: true, min: -100, max: 100 }).optional(),
+    enter: oneOf(['fade', 'slide-up', 'slide-left', 'scale', 'wipe'] as const).optional(),
+    exit: oneOf(['fade', 'slide-down', 'slide-right', 'scale', 'wipe'] as const).optional(),
+  }),
   gfx: obj({ op: str(), preset: str(), at: anchor, d: num({ min: 0.2, max: 600 }).default(2.5), props: record(any()).default({}), z: num({ int: true, min: -100, max: 100 }).optional() }),
   scene: obj({ op: str(), spec: visualSceneSchema }),
   set: obj({ op: str(), id: str(), at: anchor.optional(), d: num({ min: 0.1, max: 600 }).optional(), props: record(any()).optional(), vol: num({ min: -60, max: 12 }).optional(), gain: num({ min: 0, max: 4 }).optional(), mute: bool().optional(), z: num({ int: true, min: -100, max: 100 }).optional() }),
@@ -83,7 +92,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     script: oneOf(['latin', 'native'] as const).optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
-  music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), off: bool().default(false) }),
+  music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
   sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12) }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
@@ -94,7 +103,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     at: union([num({ min: 0 }), str({ min: 1 })]).default(0),
     d: num({ min: 0.05, max: 600 }).optional(),
     amt: num({ min: -0.9, max: 3 }).optional(),
-    e: oneOf(EASES).optional(),
+    e: any().optional(),
     keys: any().optional(),
     shape: oneOf(['rect', 'ellipse', 'poly', 'concave', 'bezier'] as const).default('rect'),
     x: num({ min: -1, max: 2 }).default(0.5),
@@ -124,6 +133,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     despill: bool().optional(),
     frames: num({ int: true, min: 2, max: 16 }).optional(),
     decay: num({ min: 0, max: 1 }).optional(),
+    gate: bool().optional(),
     x0: num({ min: -0.5, max: 1.5 }).optional(),
     y0: num({ min: -0.5, max: 1.5 }).optional(),
     x1: num({ min: -0.5, max: 1.5 }).optional(),
@@ -180,6 +190,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     lra: num({ min: 1, max: 20 }).optional(),
     twoPass: bool().optional(),
     limiter: num({ min: -9, max: 0 }).optional(),
+    roomTone: num({ min: -80, max: -25 }).optional(),
   }),
 };
 
@@ -330,7 +341,15 @@ export function revertTransition(tl: Timeline, i: number): boolean {
   return reverted;
 }
 
-export function addTransition(tl: Timeline, i: number, type: string, d: number, transcripts: Record<string, Word[] | undefined>, srcDur: (id: string) => number): number {
+export function addTransition(
+  tl: Timeline,
+  i: number,
+  type: string,
+  d: number,
+  transcripts: Record<string, Word[] | undefined>,
+  srcDur: (id: string) => number,
+  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string },
+): number {
   const c = tl.clips[i];
   const prev = tl.clips[i - 1];
   if (!c || !prev) return 0;
@@ -351,7 +370,15 @@ export function addTransition(tl: Timeline, i: number, type: string, d: number, 
   const useIn = r2(td - useOut, 3);
   prev.out = r2(prev.out + useOut, 3);
   c.in = r2(c.in - useIn, 3);
-  c.trans = { type, d: r2(td, 3), hOut: useOut, hIn: useIn };
+  c.trans = {
+    type,
+    d: r2(td, 3),
+    hOut: useOut,
+    hIn: useIn,
+    ...(meta?.ease && { ease: meta.ease }),
+    ...(meta?.feather !== undefined && { feather: meta.feather }),
+    ...(meta?.bumperColor && { bumperColor: meta.bumperColor }),
+  };
   return td;
 }
 
@@ -558,7 +585,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           if (op.bezierStart !== undefined) m.bezierStart = op.bezierStart as [number, number];
           if (op.beziers !== undefined) m.beziers = op.beziers as FxMask['beziers'];
           if (op.keys !== undefined) m.keys = op.keys as FxMask['keys'];
-          if (op.reveal !== undefined) m.reveal = { at: op.at as number, d: op.reveal as number, e: (op.e as Ease | undefined) ?? 'out', from: op.from as RevealFrom };
+          if (op.reveal !== undefined) m.reveal = { at: op.at as number, d: op.reveal as number, e: op.e !== undefined ? validateEase(op.e) : 'out', from: op.from as RevealFrom };
           eff = validateMask(m);
         } else if (kind === 'blur') {
           eff = validateEffect({ type: 'blur', mode: (op.mode as 'gaussian' | 'directional') ?? 'gaussian', sigma: (op.sigma as number) ?? 6, ...(op.angle !== undefined ? { angle: op.angle as number } : {}) });
@@ -571,7 +598,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         } else if (kind === 'chromakey') {
           eff = validateEffect({ type: 'chromakey', color: (op.color as string) ?? '#00ff00', similarity: (op.similarity as number) ?? 0.14, blend: (op.blend as number) ?? 0.08, ...(op.despill !== undefined ? { despill: op.despill as boolean } : {}) });
         } else if (kind === 'mblur') {
-          eff = validateEffect({ type: 'mblur', frames: (op.frames as number) ?? 3, ...(op.decay !== undefined ? { decay: op.decay as number } : {}) });
+          eff = validateEffect({ type: 'mblur', frames: (op.frames as number) ?? 3, ...(op.decay !== undefined ? { decay: op.decay as number } : {}), ...(op.gate !== undefined ? { gate: op.gate as boolean } : {}) });
         } else if (kind === 'persp') {
           eff = validateEffect({
             type: 'persp',
@@ -597,7 +624,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
             at = (op.at as number) ?? 0;
           }
           const d = (op.d as number | undefined) ?? Math.max(0.05, clipDur - at);
-          eff = { type: 'kf', keys: presetKeys(kind as (typeof FX_PRESETS)[number], at, d, op.amt as number | undefined, op.e as never) };
+          eff = { type: 'kf', keys: presetKeys(kind as (typeof FX_PRESETS)[number], at, d, op.amt as number | undefined, op.e !== undefined ? validateEase(op.e) : undefined) };
         }
         (c.fx ??= []).push(eff);
       }
@@ -633,6 +660,11 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       let applied = 0, first = 0;
       // A still image can be held as long as needed, so its handle is unlimited.
       const handleDur = (id: string) => (ctx.assets[id]?.kind === 'image' ? Infinity : ctx.assets[id]?.dur ?? Infinity);
+      const trMeta = {
+        ...(op.ease !== undefined && { ease: op.ease as 'linear' | 'io' | 'out' }),
+        ...(op.feather !== undefined && { feather: op.feather as number }),
+        ...(op.bumperColor !== undefined && { bumperColor: op.bumperColor as string }),
+      };
       for (const c of targets) {
         const idx = tl.clips.indexOf(c);
         if (idx <= 0) { first++; continue; }
@@ -642,7 +674,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           continue;
         }
         // jump cuts inside continuous speech get no transition: it would overlap words
-        if (addTransition(tl, idx, tr.type, tr.d, ctx.transcripts, handleDur) > 0) applied++;
+        if (addTransition(tl, idx, tr.type, tr.d, ctx.transcripts, handleDur, Object.keys(trMeta).length ? trMeta : undefined) > 0) applied++;
       }
       const noHandle = targets.length - first - applied;
       const why = [first ? `${first} skipped: the first clip has no previous clip` : '', tr && noHandle > 0 ? `${noHandle} skipped: no silent handle footage` : ''].filter(Boolean).join('; ');
@@ -655,7 +687,12 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const inT = op.in as number;
       const d = a.kind === 'image' ? (op.d as number) : Math.min(op.d as number, a.dur - inT);
       if (d <= 0) throw new TmepError('E_RANGE', `broll in=${inT} is past the end of ${op.src}`);
-      tl.broll.push({ id, src: op.src as string, in: inT, ref: anchorAt(placed(), at), d, fit: op.fit as 'cover', ...(op.z !== undefined ? { z: op.z as number } : {}) });
+      tl.broll.push({
+        id, src: op.src as string, in: inT, ref: anchorAt(placed(), at), d, fit: op.fit as 'cover',
+        ...(op.z !== undefined ? { z: op.z as number } : {}),
+        ...(op.enter !== undefined ? { enter: op.enter as 'fade' | 'slide-up' | 'slide-left' | 'scale' | 'wipe' } : {}),
+        ...(op.exit !== undefined ? { exit: op.exit as 'fade' | 'slide-down' | 'slide-right' | 'scale' | 'wipe' } : {}),
+      });
       created.push(id);
       return `broll ${id}@${r2(at)}`;
     }
@@ -722,7 +759,15 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       }
       if (!op.src) throw new TmepError('E_INPUT', 'music needs src (audio asset id) or off:true');
       needAsset(ctx, op.src as string, ['audio', 'video']);
-      tl.music = { src: op.src as string, vol: op.vol as number, duck: op.duck as boolean, fade: op.fade as number };
+      tl.music = {
+        src: op.src as string,
+        vol: op.vol as number,
+        duck: op.duck as boolean,
+        fade: op.fade as number,
+        ...(op.bpm !== undefined && { bpm: op.bpm as number }),
+        ...(Array.isArray(op.swellAt) && op.swellAt.length && { swellAt: op.swellAt as number[] }),
+        ...(op.resolveEnd !== undefined && { resolveEnd: op.resolveEnd as boolean }),
+      };
       return `music ${op.src}`;
     }
     case 'sfx': {
@@ -955,15 +1000,45 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const d = op.d as number;
       const drift = op.drift as number;
       const baseZ = op.z as number;
+      for (const s of srcs) needAsset(ctx, s, ['video', 'image']);
+      const allImages = srcs.every((s) => ctx.assets[s]?.kind === 'image');
+      if (allImages) {
+        const id = nextId(tl, 'scene');
+        const spec = visualSceneSchema.parse({
+          v: 1,
+          at: r2(at),
+          duration: r2(d),
+          ratio: tl.settings.ratio,
+          z: baseZ,
+          camera: [{ t: 0, x: -drift / 2, s: 1 + drift }, { t: r2(d), x: drift / 2, s: 1 + drift * 1.4, e: 'io' }],
+          layers: srcs.map((asset, i) => ({
+            id: `p${i}`,
+            kind: 'image',
+            asset,
+            x: 0.5,
+            y: 0.5,
+            w: 1,
+            h: 1,
+            fit: 'cover',
+            bleed: true,
+            overlap: true,
+            depth: Math.round(i * 0.9 * 100) / 100,
+          })),
+        });
+        if (!spec.ok) throw new TmepError('E_INPUT', `parallax scene invalid: ${formatIssues(spec.issues)}`);
+        (tl.scenes ??= []).push({ id, spec: spec.value });
+        created.push(id);
+        return `parallax scene ${id} (2.5D x${srcs.length})@${r2(at)}`;
+      }
       const ref = anchorAt(placed(), at);
       for (let i = 0; i < srcs.length; i++) {
-        needAsset(ctx, srcs[i]!, ['video', 'image']);
-        const depth = (i + 1) / srcs.length;
-        const dx = drift * depth;
+        const depth = i * 0.8;
+        const k = 1 / (1 + depth);
+        const dx = drift * k;
         const id = nextId(tl, 'b');
         tl.broll.push({
           id, src: srcs[i]!, in: 0, ref, d, fit: 'cover', z: baseZ + i,
-          fx: [{ type: 'kf', keys: [{ t: 0, s: 1 + dx * 2, x: -dx / 2 }, { t: d, s: 1 + dx * 2, x: dx / 2, e: 'linear' }] }],
+          fx: [{ type: 'kf', keys: [{ t: 0, s: 1 + drift * 2, x: -dx / 2 }, { t: d, s: 1 + drift * 2, x: dx / 2, e: 'linear' }] }],
         });
         created.push(id);
       }
@@ -997,7 +1072,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         return `audio ${c.id}`;
       }
       tl.master = { ...(tl.master ?? {}) };
-      for (const k of ['target', 'lufs', 'tp', 'lra', 'twoPass', 'limiter'] as const) {
+      for (const k of ['target', 'lufs', 'tp', 'lra', 'twoPass', 'limiter', 'roomTone'] as const) {
         if (op[k] !== undefined) (tl.master as Record<string, unknown>)[k] = op[k];
       }
       if (op.lufs !== undefined) tl.loudness = op.lufs as number;

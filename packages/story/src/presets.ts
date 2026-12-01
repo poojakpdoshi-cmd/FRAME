@@ -92,6 +92,7 @@ export const presetSchema = obj({
   headFamily: str({ min: 1, max: 80 }).optional(),
   bodyFamily: str({ min: 1, max: 80 }).optional(),
   panel: color.optional(),
+  energy: oneOf(['calm', 'balanced', 'energetic'] as const).default('balanced'),
   textMotion: oneOf(['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'] as const).default('auto'),
   sizeTier: oneOf(['auto', 'hero', 'title', 'label'] as const).default('auto'),
   icon: str({ min: 1, max: 40 }).optional(),
@@ -112,8 +113,10 @@ export const presetSchema = obj({
   /** Phase 13: the primary medium is a video (screen recording) rather than a still; its source time. */
   mediaVideo: bool().default(false),
   in1: num({ min: 0, max: 86400 }).default(0),
-  /** media_focus/ui_demo: normalized crop region {x,y,w,h} or zoom keyframes into a detail area. */
+  /** media_focus/ui_demo: normalized crop region {x,y,w,h} or multi-region sequence. */
   region: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional(),
+  regions: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }), t: num({ min: 0 }).optional(), label: str({ min: 1, max: 48 }).optional() }), { min: 1, max: 10 }).optional(),
+  assets: arr(str(), { min: 1, max: 10 }).optional(),
   /** media_pip: the speaker card's corner. */
   corner: oneOf(['tl', 'tr', 'bl', 'br'] as const).optional(),
   clicks: arr(obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), t: num({ min: 0 }), label: str({ min: 1, max: 40 }).optional() }), { min: 1, max: 12 }).optional(),
@@ -125,7 +128,7 @@ export const presetSchema = obj({
   /** kinetic_list: strike each row through just after it appears (things to avoid, myths, rejected options). */
   strike: bool().default(false),
   edges: arr(arr(num({ int: true, min: 0, max: 7 }), { min: 2, max: 2 }), { max: 16 }).optional(),
-  layout: oneOf(['auto', 'row', 'column', 'grid'] as const).default('auto'),
+  layout: oneOf(['auto', 'row', 'column', 'grid', 'timeline', 'cycle'] as const).default('auto'),
   stat: obj({ value: num(), unit: str({ max: 16 }).default(''), label: str({ max: 80 }).default(''), prefix: str({ max: 12 }).default('') }).optional(),
   compare: obj({ leftTitle: str({ min: 1, max: 60 }), leftPoints: arr(str({ min: 1, max: 80 }), { min: 1, max: 4 }), rightTitle: str({ min: 1, max: 60 }), rightPoints: arr(str({ min: 1, max: 80 }), { min: 1, max: 4 }) }).optional(),
   sectionNumber: num({ int: true, min: 1, max: 99 }).optional(),
@@ -260,6 +263,17 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   const P = { ...STYLE_PROFILES[inp.profile]! };
   if (inp.headFamily) P.head = inp.headFamily;
   if (inp.bodyFamily) P.body = inp.bodyFamily;
+  if (inp.energy === 'calm') {
+    P.enter *= 1.35;
+    P.stagger *= 1.3;
+    P.ease = 'smooth';
+    P.exit = 'smooth';
+  } else if (inp.energy === 'energetic') {
+    P.enter *= 0.72;
+    P.stagger *= 0.75;
+    P.beat *= 0.8;
+    P.ease = 'back';
+  }
   if (inp.textMotion !== 'auto') P.textMotion = inp.textMotion;
   const pal = {
     ...P.palette,
@@ -304,11 +318,31 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   const textAnim = (at: number, by: 'char' | 'word' | 'line' = P.textBy, motionKind: TextMotion = P.textMotion) => {
     const exit = { at: out, stagger: 0.01, d: 0.35, e: P.exit, to: { o: 0 } };
     if (motionKind === 'typewriter') return { by: 'char' as const, at, stagger: 0.025, d: 0.02, e: 'linear' as Ease, from: { o: 0 }, out: exit };
-    if (motionKind === 'pop-emph') return { by: 'word' as const, at, stagger: P.stagger, d: Math.max(0.25, P.enter * 0.75), e: 'back' as Ease, overshoot: 0.14, from: { o: 0, s: 0.72, y: 0.2 }, out: exit };
-    if (motionKind === 'highlight-sweep') return { by, at, stagger: by === 'char' ? P.stagger * 0.5 : P.stagger, d: P.enter, e: P.ease, from: { o: 0, x: -0.2 }, out: exit };
-    return { by, at, stagger: by === 'char' ? P.stagger * 0.5 : by === 'word' ? P.stagger : P.stagger * 2, d: P.enter, e: P.ease, anticipate: 0.06, from: { o: 0, y: by === 'line' ? 0.35 : 0.5 }, out: exit };
+    if (motionKind === 'pop-emph') return { by: 'word' as const, at, stagger: P.stagger, d: Math.max(0.25, P.enter * 0.75), e: 'back' as Ease, overshoot: inp.energy === 'energetic' ? 0.18 : 0.14, from: { o: 0, s: 0.72, y: 0.2 }, out: exit };
+    if (motionKind === 'highlight-sweep') return { by, at, stagger: by === 'char' ? P.stagger * 0.5 : P.stagger, d: P.enter, e: P.ease, ...(inp.energy === 'energetic' && { overshoot: 0.08 }), from: { o: 0, x: -0.2 }, out: exit };
+    return { by, at, stagger: by === 'char' ? P.stagger * 0.5 : by === 'word' ? P.stagger : P.stagger * 2, d: P.enter, e: P.ease, anticipate: inp.energy === 'calm' ? 0 : 0.06, ...(inp.energy === 'energetic' && { overshoot: 0.1 }), from: { o: 0, y: by === 'line' ? 0.35 : 0.5 }, out: exit };
   };
   const fade = (k = 1) => [{ t: 0, o: 0 }, { t: Math.min(D * 0.3, P.enter * k), o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }];
+  /** Secondary follow-through settlement keys (enter -> subtle overshoot -> clean rest -> exit). */
+  const settle = (fromScale = 0.92, k = 1, lead = 0, startOffset = 0) => {
+    const dur = Math.max(0.2, D - startOffset);
+    const localOut = Math.max(P.enter + 0.01, out - startOffset);
+    const tEnter = Math.min(dur * 0.38, lead + P.enter * k);
+    const tOutEnd = Math.min(dur - 0.05, localOut + 0.4);
+    if (inp.energy === 'calm') {
+      return [{ t: lead, o: 0, s: 0.98 }, { t: tEnter, o: 1, s: 1, e: 'smooth' as Ease }, { t: localOut, o: 1, s: 1 }, { t: tOutEnd, o: 0, s: 0.99, e: P.exit }];
+    }
+    if (inp.energy === 'energetic' && tEnter + 0.18 < localOut) {
+      return [
+        { t: lead, o: 0, s: fromScale },
+        { t: tEnter * 0.78, o: 1, s: 1.03, e: 'back' as Ease },
+        { t: tEnter + 0.12, o: 1, s: 1, e: 'out' as Ease },
+        { t: localOut, o: 1, s: 1 },
+        { t: tOutEnd, o: 0, s: 0.96, e: P.exit },
+      ];
+    }
+    return [{ t: lead, o: 0, s: fromScale }, { t: tEnter, o: 1, s: 1, e: P.ease }, { t: localOut, o: 1, s: 1 }, { t: tOutEnd, o: 0, s: 0.97, e: P.exit }];
+  };
 
   switch (inp.kind) {
     case 'kinetic_title': {
@@ -337,15 +371,15 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
         layers.push({ id: 'plate', kind: 'rrect', x: b.x, y: b.y, w: pw, h: total + padY * 2, radius: inp.variant === 'band' ? P.radius : P.radius + 8, overlap: true,
           gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] },
           ...(P.shadow && { shadow: { color: '#00000059', blur: 32, x: 0, y: 12 } }),
-          keys: [{ t: 0, o: 0, s: 0.92 }, { t: Math.min(D * 0.3, P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, s: 0.97, e: P.exit }] });
+          keys: settle(0.92, 1) });
         if (cr !== undefined && cr < 4.5) corrections.push({ code: 'contrast', msg: `title text has ${cr.toFixed(1)}:1 contrast on footage of luma ${Math.round(inp.backdrop!)}: set on a plate` });
       }
       style('head', P.head, head.size, pal.text);
       layers.push({ id: 'head', kind: 'text', text: title, style: 'head', accentColor: pal.accent, x: b.x, y: top + hH / 2, w: headW, h: hH, wrap: true, maxLines: inp.sizeTier === 'hero' ? 3 : 2, render: 'canvas', anim: textAnim(0) });
       if (showRule && inp.rule === 'bar') {
-        layers.push({ id: 'rule', kind: 'rrect', x: b.x - Math.max(headW, w * 0.3) / 2 - 0.02, y: b.y, w: Math.max(0.006, 8 / W), h: total, radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'top', at: beat(1), d: P.enter, e: P.ease }, keys: fade() });
+        layers.push({ id: 'rule', kind: 'rrect', x: b.x - Math.max(headW, w * 0.3) / 2 - 0.02, y: b.y, w: Math.max(0.006, 8 / W), h: total, radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'top', at: beat(1), d: P.enter, e: P.ease }, keys: settle(0.95, 0.9, beat(0.5)) });
       } else if (showRule) {
-        layers.push({ id: 'rule', kind: 'rrect', x: b.x, y: top + hH + 0.01, w: w * 0.28, h: Math.max(0.003, 6 / H), radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'left', at: beat(2), d: P.enter, e: P.ease }, keys: fade() });
+        layers.push({ id: 'rule', kind: 'rrect', x: b.x, y: top + hH + 0.01, w: w * 0.28, h: Math.max(0.003, 6 / H), radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'left', at: beat(2), d: P.enter, e: P.ease }, keys: settle(0.95, 0.9, beat(1)) });
       }
       if (inp.icon) {
         style('ico', P.head, 24, pal.accent);
@@ -447,7 +481,14 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     }
     case 'ui_demo': {
       const asset = inp.asset ?? bad('ui_demo needs an image or video asset');
-      const clicks = inp.clicks ?? bad('ui_demo needs clicks [{x,y,t}] in screenshot fractions');
+      const clicks = inp.clicks ?? (inp.regions?.length
+        ? inp.regions.map((r, idx) => ({
+            x: r.x,
+            y: r.y,
+            t: r.t ?? Math.round((0.5 + ((Math.max(1.2, inp.duration - 1.2)) * idx) / Math.max(1, inp.regions!.length - 1)) * 100) / 100,
+            ...(r.label && { label: r.label }),
+          }))
+        : bad('ui_demo needs clicks [{x,y,t}] in screenshot fractions'));
       const w = Math.min(area.w, portrait ? 0.86 : 0.74), h = Math.min(area.h * 0.8, portrait ? 0.42 : 0.7);
       const b = place(w, h, { x: area.x, y: portrait ? 0.4 : area.y }, 'screen');
       layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), asset, x: b.x, y: b.y, w, h, fit: 'contain', radius: P.radius, ...(P.shadow && { shadow: { color: '#00000077', blur: 30, x: 0, y: 14 } }), keys: fade(0.8) });
@@ -524,39 +565,87 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       const nodes = inp.nodes ?? bad('animated_diagram needs nodes');
       const n = nodes.length;
       const layout = inp.layout === 'auto' ? (portrait ? (n <= 4 ? 'column' : 'grid') : n <= 5 ? 'row' : 'grid') : inp.layout;
-      const cols = layout === 'row' ? n : layout === 'column' ? 1 : Math.ceil(Math.sqrt(n * (portrait ? 0.6 : 1.6)));
-      const rows = Math.ceil(n / cols);
-      const reg = place(Math.min(area.w, portrait ? 0.84 : 0.8), Math.min(area.h * 0.85, portrait ? 0.5 : 0.62), { x: area.x, y: portrait ? 0.4 : area.y }, 'diagram');
-      const gx = 0.04, gy = portrait ? 0.035 : 0.06;
-      const nw = (reg.w - gx * (cols - 1)) / cols, nh = Math.min((reg.h - gy * (rows - 1)) / rows, portrait ? 0.08 : 0.16);
+      const reg = place(Math.min(area.w, portrait ? 0.86 : 0.84), Math.min(area.h * 0.85, portrait ? 0.56 : 0.66), { x: area.x, y: portrait ? 0.4 : area.y }, 'diagram');
+      let nw: number, nh: number, centers: { x: number; y: number }[];
+      if (layout === 'cycle') {
+        nw = Math.min(reg.w * 0.34, portrait ? 0.3 : 0.22);
+        nh = Math.min(reg.h * 0.24, portrait ? 0.075 : 0.14);
+        const rx = Math.max(0.05, (reg.w - nw) * 0.46), ry = Math.max(0.05, (reg.h - nh) * 0.46);
+        centers = nodes.map((_, i) => {
+          const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+          return { x: reg.x + rx * Math.cos(ang), y: reg.y + ry * Math.sin(ang) };
+        });
+      } else if (layout === 'timeline') {
+        const gy = portrait ? 0.028 : 0.04;
+        const spineX = reg.x - reg.w * 0.34;
+        if (portrait) {
+          nw = reg.w * 0.68;
+          nh = Math.min((reg.h - gy * (n - 1)) / n, 0.078);
+          const totalH = n * nh + (n - 1) * gy;
+          const topY = reg.y - totalH / 2 + nh / 2;
+          layers.push({
+            id: 'spine', kind: 'path', style: 'spine', x: spineX, y: reg.y, w: Math.max(0.008, 6 / W), h: Math.max(0.05, totalH - nh),
+            view: { w: 10, h: 100 }, d: 'M5 0 L5 100', stroke: 4, overlap: true, bleed: true,
+            draw: [{ t: 0, from: 0, to: 0 }, { t: P.enter * 1.2, from: 0, to: 1, e: P.ease }], keys: fade(),
+          });
+          styles.push({ id: 'spine', color: pal.accent, font: 'regular', size: 18 });
+          centers = nodes.map((_, i) => ({ x: reg.x + reg.w * 0.12, y: topY + i * (nh + gy) }));
+        } else {
+          const gx = 0.035;
+          nw = Math.min(0.24, (reg.w - gx * (n - 1)) / Math.max(1, n));
+          nh = Math.min(reg.h * 0.34, 0.14);
+          const rowW = n * nw + (n - 1) * gx;
+          layers.push({
+            id: 'spine', kind: 'path', style: 'spine', x: reg.x, y: reg.y, w: Math.max(0.05, rowW - nw * 0.5), h: Math.max(0.008, 6 / H),
+            view: { w: 100, h: 10 }, d: 'M0 5 L100 5', stroke: 4, overlap: true, bleed: true,
+            draw: [{ t: 0, from: 0, to: 0 }, { t: P.enter * 1.2, from: 0, to: 1, e: P.ease }], keys: fade(),
+          });
+          styles.push({ id: 'spine', color: pal.accent, font: 'regular', size: 18 });
+          centers = nodes.map((_, i) => ({
+            x: reg.x - rowW / 2 + nw / 2 + i * (nw + gx),
+            y: reg.y + (i % 2 === 0 ? -nh * 0.85 : nh * 0.85),
+          }));
+        }
+      } else {
+        const cols = layout === 'row' ? n : layout === 'column' ? 1 : Math.ceil(Math.sqrt(n * (portrait ? 0.6 : 1.6)));
+        const rows = Math.ceil(n / cols);
+        const gx = 0.04, gy = portrait ? 0.035 : 0.06;
+        nw = (reg.w - gx * (cols - 1)) / cols;
+        nh = Math.min((reg.h - gy * (rows - 1)) / rows, portrait ? 0.08 : 0.16);
+        centers = nodes.map((_, i) => {
+          const r = Math.floor(i / cols), c = i % cols, inRow = Math.min(cols, n - r * cols);
+          const rowW = inRow * nw + (inRow - 1) * gx;
+          return { x: reg.x - rowW / 2 + nw / 2 + c * (nw + gx), y: reg.y - (rows * nh + (rows - 1) * gy) / 2 + nh / 2 + r * (nh + gy) };
+        });
+      }
       const size = Math.min(...nodes.map((t) => fitText(t, 'bold', nw * W - 28, nh * H - 16, px(P.scale.label * 1.2), 14, 2).size));
       style('node', 'bold', size, pal.text);
-      const centers = nodes.map((_, i) => {
-        const r = Math.floor(i / cols), c = i % cols, inRow = Math.min(cols, n - r * cols);
-        const rowW = inRow * nw + (inRow - 1) * gx;
-        return { x: reg.x - rowW / 2 + nw / 2 + c * (nw + gx), y: reg.y - (rows * nh + (rows - 1) * gy) / 2 + nh / 2 + r * (nh + gy) };
-      });
-      const edges = inp.edges ?? nodes.slice(1).map((_, i) => [i, i + 1]);
+      const defaultEdges = layout === 'cycle' && n > 2 ? [...nodes.slice(1).map((_, i) => [i, i + 1]), [n - 1, 0]] : nodes.slice(1).map((_, i) => [i, i + 1]);
+      const edges = layout === 'timeline' && !inp.edges ? [] : (inp.edges ?? defaultEdges);
       edges.forEach(([a, b2], k) => {
         if (a! >= n || b2! >= n) bad(`edge ${a}-${b2} references a missing node`);
         const A = centers[a!]!, B = centers[b2!]!;
         const dx = B.x - A.x, dy = B.y - A.y;
-        // Clip connector endpoints to node borders so arrows meet edges cleanly instead of crossing text.
+        const padHalfW = nw / 2 + 0.008, padHalfH = nh / 2 + 0.008;
         const tEdge = (d0: number, half: number) => (Math.abs(d0) > 1e-4 ? half / Math.abs(d0) : Infinity);
-        const clipA = Math.min(0.45, Math.min(tEdge(dx, nw / 2), tEdge(dy, nh / 2)));
-        const ax = A.x + dx * clipA, ay = A.y + dy * clipA;
-        const bx = B.x - dx * clipA, by = B.y - dy * clipA;
-        const x0 = Math.min(ax, bx), y0 = Math.min(ay, by), ew = Math.max(0.008, Math.abs(bx - ax)), eh = Math.max(0.008, Math.abs(by - ay));
-        const sx = ax <= bx ? 0 : 100, sy = ay <= by ? 0 : 100;
-        const ex = 100 - sx, ey = 100 - sy;
+        const clipStep = Math.min(0.45, Math.min(tEdge(dx, padHalfW), tEdge(dy, padHalfH)));
+        const ax = A.x + dx * clipStep, ay = A.y + dy * clipStep;
+        const bx = B.x - dx * clipStep, by = B.y - dy * clipStep;
+        const marginX = 0.012, marginY = (0.012 * W) / H;
+        const minX = Math.min(ax, bx) - marginX, maxX = Math.max(ax, bx) + marginX;
+        const minY = Math.min(ay, by) - marginY, maxY = Math.max(ay, by) + marginY;
+        const ew = Math.max(0.024, maxX - minX), eh = Math.max(0.024, maxY - minY);
+        const vw = Math.max(24, Math.round(ew * W)), vh = Math.max(24, Math.round(eh * H));
+        const sx = ((ax - minX) / ew) * vw, sy = ((ay - minY) / eh) * vh;
+        const ex = ((bx - minX) / ew) * vw, ey = ((by - minY) / eh) * vh;
         const ang = Math.atan2(ey - sy, ex - sx);
-        const ah = 18;
-        const a1x = Math.max(0, Math.min(100, ex - ah * Math.cos(ang - 0.5))), a1y = Math.max(0, Math.min(100, ey - ah * Math.sin(ang - 0.5)));
-        const a2x = Math.max(0, Math.min(100, ex - ah * Math.cos(ang + 0.5))), a2y = Math.max(0, Math.min(100, ey - ah * Math.sin(ang + 0.5)));
+        const ah = Math.min(14, Math.max(7, Math.hypot(ex - sx, ey - sy) * 0.25));
+        const a1x = ex - ah * Math.cos(ang - 0.5), a1y = ey - ah * Math.sin(ang - 0.5);
+        const a2x = ex - ah * Math.cos(ang + 0.5), a2y = ey - ah * Math.sin(ang + 0.5);
         const t0 = inp.nodeTimes?.[Math.max(a!, b2!)] ?? beat(2 + 2 * Math.max(a!, b2!) - 1);
         styles.push({ id: `e${k}`, color: pal.line, font: 'regular', size: 20 });
-        layers.push({ id: `e${k}`, kind: 'path', style: `e${k}`, x: x0 + ew / 2, y: y0 + eh / 2, w: ew, h: eh, view: { w: 100, h: 100 },
-          d: `M${sx} ${sy} L${ex} ${ey} M${a1x.toFixed(1)} ${a1y.toFixed(1)} L${ex} ${ey} L${a2x.toFixed(1)} ${a2y.toFixed(1)}`,
+        layers.push({ id: `e${k}`, kind: 'path', style: `e${k}`, x: minX + ew / 2, y: minY + eh / 2, w: ew, h: eh, view: { w: vw, h: vh },
+          d: `M${sx.toFixed(1)} ${sy.toFixed(1)} L${ex.toFixed(1)} ${ey.toFixed(1)} M${a1x.toFixed(1)} ${a1y.toFixed(1)} L${ex.toFixed(1)} ${ey.toFixed(1)} L${a2x.toFixed(1)} ${a2y.toFixed(1)}`,
           stroke: 4, overlap: true, bleed: true,
           draw: [{ t: t0, from: 0, to: 0 }, { t: t0 + P.enter, from: 0, to: 1, e: P.ease }], keys: fade() });
       });
@@ -565,7 +654,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
         const t0 = inp.nodeTimes?.[i] ?? beat(2 * i);
         layers.push({ id: `n${i}`, kind: 'rrect', x: q.x, y: q.y, w: nw, h: nh, radius: P.radius, overlap: true,
           gradient: { type: 'linear', angle: 135, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, strokeWidth: 3, strokeColor: pal.accent,
-          start: t0, keys: [{ t: 0, s: 0.85, o: 0 }, { t: P.enter, s: 1, o: 1, e: P.ease }, { t: Math.max(P.enter + 0.01, out - t0), o: 1 }, { t: Math.max(P.enter + 0.02, Math.min(D - t0 - 0.05, out - t0 + 0.4)), o: 0, e: P.exit }] });
+          start: t0, keys: settle(0.85, 0.95, 0, t0) });
         layers.push({ id: `t${i}`, kind: 'text', text: t, style: 'node', x: q.x, y: q.y, w: nw - 0.02, h: nh - 0.01, wrap: true, maxLines: 2, overlap: true, render: 'canvas',
           start: t0, anim: { ...textAnim(0.1, 'word'), out: { at: Math.max(0.2, out - t0), stagger: 0.01, d: 0.35, e: P.exit, to: { o: 0 } } } });
       });
@@ -623,7 +712,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       style('chip', 'bold', chip.size, pal.accentText);
       layers.push({ id: 'chip', kind: 'text', overlap: true, text: inp.title, style: 'chip', x: b.x - w / 2 + cw / 2, y: top + padY + chipH / 2, w: cw, h: chipH, bg: pal.accent, radius: chipH * H / 2, pad: 10, render: 'canvas', anim: textAnim(beat(1), 'line') });
     }
-    layers.push({ id: 'media', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset, x: b.x, y: top + padY + (chipH ? chipH + padY : 0) + h / 2, w, h, fit: 'contain', radius: P.radius, keys: [{ t: 0, o: 0, s: 0.96 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'media', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset, x: b.x, y: top + padY + (chipH ? chipH + padY : 0) + h / 2, w, h, fit: 'contain', radius: P.radius, keys: [{ t: 0, o: 0, s: 0.96 }, { t: Math.min(out - 0.03, beat(1) + P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1, s: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
   }
 
   if (inp.kind === 'media_split') {
@@ -652,8 +741,8 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       b1 = { x: left + w1 / 2, y: top0 + availH / 2, w: w1, h: h1 }; b2 = { x: left + w1 + gap + w2 / 2, y: top0 + availH / 2, w: w2, h: h2 };
     }
     const sh = P.shadow ? { shadow: { color: '#00000077', blur: 36, x: 0, y: 16 } } : {};
-    layers.push({ id: 'primary', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.95 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
-    layers.push({ id: 'secondary', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: b2.x, y: b2.y, w: b2.w, h: b2.h, fit: 'cover', radius: P.radius + 6, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: P.enter * 1.4, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'primary', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.95 }, { t: Math.min(out - 0.03, beat(1) + P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'secondary', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: b2.x, y: b2.y, w: b2.w, h: b2.h, fit: 'cover', radius: P.radius + 6, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: Math.min(out - 0.03, P.enter * 1.4), o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
     if (inp.title) {
       const chip = fitText(inp.title, 'bold', b1.w * 0.6 * W, 60, px(P.scale.label), 16, 1);
       const cw = Math.min(b1.w * 0.7, balancedWidth(inp.title, 'bold', chip.size, b1.w * W) / W + 0.04), chH = Math.max(0.03, (chip.size * 1.3 + 26) / H);
@@ -682,8 +771,8 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     const cx = corner.endsWith('l') ? area.x - area.w / 2 + cw / 2 : area.x + area.w / 2 - cw / 2;
     const cy = portrait ? top0 + h1 + 0.02 + ch / 2 : corner.startsWith('t') ? top0 + ch / 2 : top0 + availH - ch / 2;
     const sh = P.shadow ? { shadow: { color: '#00000088', blur: 30, x: 0, y: 12 } } : {};
-    layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: P.enter * 1.2, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
-    layers.push({ id: 'speaker', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: cx, y: cy, w: cw, h: ch, fit: 'cover', radius: Math.round(cw * W * 0.12), ...sh, keys: [{ t: 0, o: 0, s: 0.9 }, { t: beat(1) + P.enter, o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: Math.min(out - 0.03, P.enter * 1.2), o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
+    layers.push({ id: 'speaker', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: cx, y: cy, w: cw, h: ch, fit: 'cover', radius: Math.round(cw * W * 0.12), ...sh, keys: [{ t: 0, o: 0, s: 0.9 }, { t: Math.min(out - 0.03, beat(1) + P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
     if (inp.title) {
       const chip = fitText(inp.title, 'bold', b1.w * 0.6 * W, 60, px(P.scale.label), 16, 1);
       const tw = Math.min(b1.w * 0.7, balancedWidth(inp.title, 'bold', chip.size, b1.w * W) / W + 0.04), chH = Math.max(0.03, (chip.size * 1.3 + 26) / H);
@@ -693,6 +782,53 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   }
 
   if (inp.kind === 'media_focus') {
+    // Multi-region pan-zoom walkthrough or multi-still Ken-Burns sequence (#25, #48)
+    if (inp.regions && inp.regions.length >= 2) {
+      const subOps: Record<string, unknown>[] = [];
+      let firstSpec: VisualScene | undefined;
+      const regs = inp.regions;
+      const startAt = inp.at;
+      const totalD = Math.max(1.2, inp.duration);
+      for (let i = 0; i < regs.length; i++) {
+        const rg = regs[i]!;
+        const tRel = rg.t ?? (totalD * i) / regs.length;
+        const nextRel = regs[i + 1]?.t ?? (totalD * (i + 1)) / regs.length;
+        const segDur = Math.max(0.85, nextRel - tRel);
+        const sub = compilePreset({
+          ...inp,
+          regions: undefined,
+          assets: undefined,
+          at: Math.round((startAt + tRel) * 100) / 100,
+          duration: Math.round(segDur * 100) / 100,
+          region: { x: rg.x, y: rg.y, w: rg.w, h: rg.h },
+          ...(rg.label && { title: rg.label }),
+        } as never, defaults);
+        if (!firstSpec) firstSpec = sub.spec;
+        subOps.push(...sub.ops);
+        corrections.push(...sub.corrections);
+      }
+      return { ops: subOps, spec: firstSpec!, corrections };
+    }
+    if (!inp.asset && inp.assets && inp.assets.length >= 2) {
+      const subOps: Record<string, unknown>[] = [];
+      let firstSpec: VisualScene | undefined;
+      const nStills = inp.assets.length;
+      const totalD = Math.max(1.2, inp.duration);
+      const eachD = Math.max(0.85, totalD / nStills);
+      for (let i = 0; i < nStills; i++) {
+        const sub = compilePreset({
+          ...inp,
+          assets: undefined,
+          asset: inp.assets[i]!,
+          at: Math.round((inp.at + i * eachD) * 100) / 100,
+          duration: Math.round(eachD * 100) / 100,
+        } as never, defaults);
+        if (!firstSpec) firstSpec = sub.spec;
+        subOps.push(...sub.ops);
+        corrections.push(...sub.corrections);
+      }
+      return { ops: subOps, spec: firstSpec!, corrections };
+    }
     // A full-frame cutaway designed for reading: the genuine screen fills the width above the caption band on the
     // production's panel, presenter audio continues, and a slow push keeps the still alive. Use when a card beside the
     // presenter would shrink the screen below a readable size.
@@ -779,12 +915,13 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
             d: inp.mark === 'x' ? 'M15 15 L85 85 M85 15 L15 85' : 'M12 55 L40 82 L90 20', draw: [{ t: ti + 0.1, from: 0, to: 0 }, { t: ti + 0.45, from: 0, to: 1, e: P.ease }], keys: show(0.08) });
         }
       }
+      const rowWeight = P.body === 'regular' ? 'bold' : P.body;
       const tx = mx + mw / 2 + 0.03, tw = left + w - 0.025 - tx;
-      const fit = fitText(it.text, 'bold', tw * W, rh * H * 0.8, size, Math.round(size * 0.6), 1);
-      if (fit.shrunk) corrections.push({ code: 'font-fit', msg: `list row ${i + 1} set at ${fit.size}px to fit one line` });
+      const fit = fitText(it.text, rowWeight, tw * W, rh * H * 0.86, size, Math.max(18, Math.round(size * 0.48)), 2);
+      if (fit.shrunk) corrections.push({ code: 'font-fit', msg: `list row ${i + 1} set at ${fit.size}px` });
       const sid = fit.size === size ? 'item' : `${k}t`;
-      if (sid !== 'item') style(sid, P.body === 'regular' ? 'bold' : P.body, fit.size, pal.text);
-      layers.push({ id: `${k}t`, kind: 'text', text: it.text, style: sid, align: 'left', x: tx + tw / 2, y: cy, w: tw, h: rh * 0.9, overlap: true, render: 'canvas', anim: { ...textAnim(ti + 0.06), out: undefined }, keys: show() });
+      if (sid !== 'item') style(sid, rowWeight, fit.size, pal.text);
+      layers.push({ id: `${k}t`, kind: 'text', text: it.text, style: sid, align: 'left', lineHeight: 1.12, maxLines: 2, x: tx + tw / 2, y: cy, w: tw, h: rh * 0.9, overlap: true, render: 'canvas', anim: { ...textAnim(ti + 0.06), out: undefined }, keys: show() });
       if (inp.strike) {
         const lw = Math.min(tw, balancedWidth(it.text, 'bold', fit.size, tw * W) / W);
         layers.push({ id: `${k}x`, kind: 'rrect', x: tx + lw / 2, y: cy, w: lw + 0.01, h: Math.max(0.003, (fit.size * 0.1) / H), radius: 3, fill: '#EF4444', overlap: true,

@@ -31,10 +31,10 @@ export interface EditorialFinding {
   detail?: Record<string, unknown>;
 }
 export interface EditorialOptions {
-  constraints?: { target?: number; ratio?: string; captions?: boolean; zooms?: boolean; graphics?: boolean; minimal?: boolean; transitions?: boolean; music?: string | boolean; product?: string; glossary?: string[]; design?: { profile?: string; plate?: string; rule?: string }; brand?: { colors?: string[]; fonts?: unknown }; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
+  constraints?: { target?: number; ratio?: string; captions?: boolean | { burn?: boolean; style?: string; pos?: string; emphasis?: boolean; emphasisWords?: string[] }; zooms?: boolean; graphics?: boolean; minimal?: boolean; transitions?: boolean; music?: string | boolean; product?: string; glossary?: string[]; design?: { profile?: string; plate?: string; rule?: string }; brand?: { colors?: string[]; fonts?: unknown }; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
   genre?: string;
   goal?: string | { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string };
-  direction?: { beats?: { id?: string; kind?: string; title?: string; label?: string }[] };
+  direction?: { beats?: { id?: string; kind?: string; title?: string; label?: string }[]; sections?: { id: string; t0?: number; t1?: number }[] };
   glossary?: string[];
   /** Transcript quality of the sources (engine without measured caption-grade accuracy, or approximate timing). */
   transcript?: { approx?: boolean; unverified?: string };
@@ -55,6 +55,14 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const norm = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}%.]+/gu, ' ').trim();
 const STOP = new Set('the a an and or of to in on for with is are was were be this that it its at by from as your you we our'.split(' '));
 const GOAL_STOP = new Set('show explain make help build create learn use watch how why what when where which who the this that these their developers users people teams founders creators customers videos reels shorts clips audio music design fast simple clean best new more better every automate automation workflow walkthrough guide tutorial tips steps demo demos calm restrained minimal'.split(' '));
+const GENRE_FLOORS: Record<string, { minPerMin: number; captions: boolean }> = {
+  product: { minPerMin: 2.5, captions: true },
+  informative: { minPerMin: 2.0, captions: true },
+  educational: { minPerMin: 2.0, captions: true },
+  podcast: { minPerMin: 0.5, captions: true },
+  sports: { minPerMin: 0.5, captions: false },
+  cinematic: { minPerMin: 0, captions: false },
+};
 
 export async function editorialFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: EditorialOptions = {}): Promise<{ findings: EditorialFinding[]; summary: { objective: number; advisory: number; preference: number; note: string } }> {
   const out: EditorialFinding[] = [];
@@ -246,16 +254,44 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   if (dur >= 15 && perMin > lim) add({ code: 'effects-density', class: c.maxEffectsPerMinute === undefined && (c.zooms === true || c.transitions === true || c.graphics === true) ? 'preference' : c.maxEffectsPerMinute !== undefined ? 'objective' : 'advisory', msg: `${fxCount} weighted effects in ${r2(dur)} s (${r2(perMin)}/min; limit ${lim}/min)`, evidence: [`zooms ${zooms}, transitions ${trans}, graphics ${tl.gfx.length}, scenes ${sceneSpans.length}, sfx ${looseSfx}, b-roll ${tl.broll.length}`] });
   const designedTotal = tl.gfx.length + sceneSpans.length + tl.broll.length;
   const designedPerMin = dur > 0 ? (designedTotal / dur) * 60 : 0;
+  const genreFloor = o.genre ? GENRE_FLOORS[o.genre]?.minPerMin ?? 1.5 : 1.5;
+  const capDeclined = c.captions === false || (typeof c.captions === 'object' && (c.captions.burn === false || c.captions.style === 'none'));
+  const capRequested = c.captions === true || (typeof c.captions === 'object' && (c.captions.burn === true || (!!c.captions.style && c.captions.style !== 'none')));
   const calmWithCaptions = o.genre && ['informative', 'educational'].includes(o.genre) && tl.captions.style !== 'none' && (designedTotal >= 1 || restrained);
-  if (dur >= 18 && c.graphics !== false && !restrained && o.genre && ['product', 'informative', 'educational'].includes(o.genre) && !calmWithCaptions && (designedPerMin < 2 || (designedTotal === 0 && tl.captions.style === 'none' && words.length >= 10))) {
-    const rawUnedited = designedTotal === 0 && tl.captions.style === 'none' && c.captions !== false && words.length >= 10;
+  if (dur >= 18 && c.graphics !== false && !restrained && genreFloor > 0 && !calmWithCaptions && (designedPerMin < genreFloor || (designedTotal === 0 && tl.captions.style === 'none' && words.length >= 10))) {
+    const rawUnedited = designedTotal === 0 && tl.captions.style === 'none' && !capDeclined && words.length >= 10;
     const explicitMissing = c.graphics === true && designedTotal === 0;
     add({
       code: 'under-designed',
       class: rawUnedited || explicitMissing ? 'objective' : 'advisory',
-      msg: `visually minimal output: ${designedTotal} graphic/scene/b-roll moments in ${r2(dur)} s (${r2(designedPerMin)}/min, captions ${tl.captions.style}); verify visually if restrained talking-head style is intended`,
+      msg: `visually minimal output: ${designedTotal} graphic/scene/b-roll moments in ${r2(dur)} s (${r2(designedPerMin)}/min, floor ${genreFloor}/min, captions ${tl.captions.style}); verify visually if restrained talking-head style is intended`,
       evidence: [`genre ${o.genre}; ${designedTotal} designed visuals, captions ${tl.captions.style}`],
-      detail: { reviewRequired: true },
+      detail: { reviewRequired: true, designedPerMin: r2(designedPerMin), genreFloor },
+    });
+  }
+  // ---- section differentiation & beat survival checks (#9, #13)
+  if (dur >= 20 && sceneSpans.length >= 3 && !c.design && !restrained && o.genre && ['product', 'informative', 'educational'].includes(o.genre)) {
+    const secSignatures = sceneSpans.map((s) => {
+      const fills = s.layers.map((l) => (l as { fill?: string; bg?: string }).fill ?? (l as { bg?: string }).bg).filter(Boolean).slice(0, 2).join(',');
+      return `${s.layers.map((l) => l.kind).slice(0, 3).join('+')}:${fills}`;
+    });
+    if (new Set(secSignatures).size === 1) {
+      add({
+        code: 'undifferentiated-sections',
+        class: 'advisory',
+        msg: `all ${sceneSpans.length} scene compositions share identical surface palette and layout; differentiate section acts unless intentional`,
+        evidence: [secSignatures[0]!],
+        detail: { reviewRequired: true },
+      });
+    }
+  }
+  const directedVisual = (o.direction?.beats ?? []).filter((b) => b.kind && ['title', 'keyword', 'hook', 'quote', 'stat', 'compare', 'card', 'split', 'pip', 'focus', 'ui', 'chart', 'steps', 'compose', 'end_card', 'broll'].includes(b.kind));
+  if (directedVisual.length > 0 && designedTotal === 0 && dur >= 3) {
+    add({
+      code: 'directed-beat-dropped',
+      class: 'advisory',
+      msg: `direction specified ${directedVisual.length} visual beat(s) but 0 graphics/scenes/b-roll compiled onto the timeline`,
+      evidence: directedVisual.slice(0, 4).map((b) => `${b.id ?? '?'}:${b.kind}`),
     });
   }
   const types = placed.filter((p) => p.clip.trans).map((p) => p.clip.trans!.type);
@@ -311,10 +347,29 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const matchedShown = (o.assetTerms?.size ?? 0) > 0
       ? [...shownAssets].some((id) => (o.assetTerms?.get(id) ?? []).some((t) => prodLower.some((pt) => norm(t).includes(pt))))
       : shownAssets.size > 0;
+    const hasInteractiveOrVideo = tl.broll.some((b) => shownAssets.has(b.src)) || (tl.scenes ?? []).some((sc) => sc.spec.layers.some((l) => l.kind === 'video' || l.id === 'cursor'));
     const minMentions = c.product ? 2 : 3;
     if (mentions >= minMentions && !matchedShown) {
       const sustainedDemo = o.genre === 'product' && Boolean(c.product) && mentions >= 3;
-      add({ code: 'product-not-demonstrated', class: sustainedDemo ? 'objective' : 'advisory', msg: `product (${prodTerms.join(', ')}) named ${mentions}× in speech without visual demo/UI overlay; confirm via review if a casual mention was intentional`, evidence: [`${shownAssets.size} media overlay(s) in edit`], detail: { reviewRequired: !sustainedDemo }, fixOps: [] });
+      add({ code: 'product-not-demonstrated', class: sustainedDemo ? 'objective' : 'advisory', msg: `product (${prodTerms.join(', ')}) named ${mentions}× in speech without visual demo/UI overlay; confirm via review if a casual mention was intentional`, evidence: [`${shownAssets.size} media overlay(s) in edit`], detail: { reviewRequired: !sustainedDemo, hasInteractiveOrVideo }, fixOps: [] });
+    } else if (matchedShown && !hasInteractiveOrVideo && o.genre === 'product' && mentions >= 3) {
+      add({ code: 'static-product-only', class: 'advisory', msg: `product (${prodTerms.join(', ')}) shown via static screenshot only; consider adding an animated ui_demo cursor click or screen recording`, evidence: ['no video layer or ui_demo cursor animation found'], detail: { reviewRequired: true, hasInteractiveOrVideo: false } });
+    }
+  }
+  if (tl.captions.style !== 'none' && words.length >= 12 && !restrained && !tl.captions.emphasis && !(tl.captions.emphasisWords?.length)) {
+    const keySet = new Set<string>([
+      ...(o.glossary ?? []),
+      ...(c.product ? [c.product] : []),
+      ...words.filter((w) => /\d{2,}/.test(w.w)).map((w) => w.w.replace(/[^\p{L}\p{N}%]/gu, '')),
+    ].filter((x) => x.length >= 2));
+    if (keySet.size) {
+      add({
+        code: 'unemphasised-key-term',
+        class: 'advisory',
+        msg: `key terms/figures (${[...keySet].slice(0, 4).join(', ')}) appear in captions without typographic emphasis`,
+        evidence: ['captions.emphasis is disabled and emphasisWords is empty'],
+        fixOps: [{ op: 'captions', emphasis: true, emphasisWords: [...keySet].slice(0, 6) }],
+      });
     }
   }
   const fullSpeech = words.map((w) => w.w).join(' ');
@@ -355,8 +410,8 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   const req = (ok: boolean, what: string, fixOps?: Record<string, unknown>[]) => { if (!ok) add({ code: 'unfulfilled-requirement', class: 'objective', msg: what, evidence: ['production constraints'], ...(fixOps && { fixOps }) }); };
   if (c.target !== undefined) req(dur <= c.target + 1.5, `length ${r2(dur)} s exceeds the requested ${c.target} s`);
   if (c.ratio) req(tl.settings.ratio === c.ratio, `ratio ${tl.settings.ratio} but ${c.ratio} was requested`, [{ op: 'format', ratio: c.ratio }]);
-  if (c.captions === true) req(tl.captions.style !== 'none', 'captions were requested but none are burned in', [{ op: 'captions', pos: 'lower' }]);
-  if (c.captions === false) req(tl.captions.style === 'none', 'captions were declined but are burned in', [{ op: 'captions', style: 'none' }]);
+  if (capRequested) req(tl.captions.style !== 'none', 'captions were requested but none are burned in', [{ op: 'captions', pos: 'lower' }]);
+  if (capDeclined) req(tl.captions.style === 'none', 'captions were declined but are burned in', [{ op: 'captions', style: 'none' }]);
   if (c.zooms === false) req(zooms === 0 && !placed.some((p) => (p.clip.fx ?? []).some((e) => e.type === 'kf')), 'zooms were declined but the edit zooms');
   if (c.graphics === false) req(tl.gfx.length === 0, `graphics were declined but ${tl.gfx.length} are present`, tl.gfx.map((g) => ({ op: 'remove', id: g.id })));
   if (c.transitions === false) req(trans === 0, `transitions were declined but ${trans} are present`);

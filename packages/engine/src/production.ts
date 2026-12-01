@@ -13,29 +13,34 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords } from '../../core/src/index.ts';
+import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords, duration, r2 } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
 import { compileDirection, opSpan, script, sentenceSegments, validateDirection, type BeatResult, type Direction } from './direction.ts';
 import { understandSources, combinedUnderstanding, creativeSourcePlan } from './creative-sources.ts';
 import type { LongformPlan } from '../../story/src/longform.ts';
-import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, type Acquisition, type Requirement } from './acquire.ts';
+import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, verifyDeclaredOcr, type Acquisition, type Requirement } from './acquire.ts';
 import { describeAsset } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
-import { beatGrid } from '../../media/src/sync.ts';
+import { run as runCmd } from '../../media/src/exec.ts';
+import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
 import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
 import { route, routeSummary, type Route } from './router.ts';
 import { editingBrief } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
-import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy } from '../../story/src/director.ts';
-import { presenterBox } from '../../story/src/treatments.ts';
+import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy, type CaptionConstraint } from '../../story/src/director.ts';
+import { presenterBox, type Design } from '../../story/src/treatments.ts';
+import { STYLE_PROFILES } from '../../story/src/presets.ts';
 import { understand, mergeUnderstanding, type ExternalUnderstanding, type StructuredGoal } from '../../story/src/understanding.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
+import { computeShotMatch } from '../../render/src/color.ts';
+import { grayFrame } from '../../render/src/design-qa.ts';
+import { reviewFrames } from '../../render/src/render.ts';
 import { captureUrl } from '../../media/src/capture.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
-import { scoreSentence, sentences, keywords } from '../../speech/src/analyze.ts';
+import { scoreSentence, sentences, keywords, extractEmphasisWords, computeWordProsody } from '../../speech/src/analyze.ts';
 
 export const PRODUCTION_SCHEMA = 'frame.production/1';
 export const STAGES = ['ingest', 'intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'preview', 'inspect', 'correct', 'final'] as const;
@@ -45,8 +50,22 @@ const MAX_CORRECTION_CYCLES = 2;
 const MAX_CREATIVE = 3;
 
 export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; append?: Record<string, unknown>[]; drop?: string[] }
+export interface HouseStyle {
+  profile?: string;
+  accent?: string;
+  accent2?: string;
+  panel?: string;
+  headFont?: string;
+  bodyFont?: string;
+  design?: Design;
+  captions?: Exclude<CaptionConstraint, boolean>;
+  music?: string;
+  sfx?: boolean;
+}
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'fulfill' | 'capture' | 'critique';
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique';
+  /** Profile names to compare for action:"variants" (e.g. ["editorial","bold","minimal"]), with optional preview render. */
+  profiles?: string[]; render?: boolean;
   /** Phase 13 fulfill / ad-hoc capture: requirement id, file path, or authorized URL (plus selector/title/tags/hosts). */
   requirement?: string; path?: string; url?: string; hosts?: string[]; selector?: string; title?: string; tags?: string[];
   /** Multimodal / agent critique findings submitted via action:"critique". */
@@ -90,6 +109,8 @@ export interface Production {
   routes?: Route[];
   /** Phase 9: an approved profile this production reused. */
   profile?: { name: string; reused: string[]; stale: string[] };
+  /** Approved reusable house style palette/typography/captions/audio preferences. */
+  house?: HouseStyle;
   /** Phase 13: visual requirements and their acquisition state. */
   acquisition?: Acquisition;
   /** Phase 15: multi-source production — the sources and the long-form plan (index, takes, chapters, order). */
@@ -98,6 +119,7 @@ export interface Production {
   externalUnderstanding?: ExternalUnderstanding;
   externalCritique?: Finding[];
   externalCritiqueRev?: number;
+  headDrift?: { at: string; stage: Stage; manualRev: number; baseRev: number; note: string };
   assets?: string[]; longform?: LongformPlan; longformOps?: { keep: Record<string, unknown>[] };
   sourceUnderstanding?: Record<string, ReturnType<typeof understand>>;
   /** Phase 14: boundary evidence, transition decisions and sound-cue decisions of the current edit. */
@@ -383,6 +405,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   const analyses = new Map<string, Awaited<ReturnType<typeof api.footageAnalysis>>['analysis']>();
   const wordsBy: Record<string, { w: string; s: number; e: number }[]> = {};
   let approx = false, unverified: string | undefined, analysisCached = false;
+  let cachedAutoEmphasis: string[] | undefined;
   const budget = inp.memoryMB ? { memoryBudgetMB: inp.memoryMB } : {};
   const libSig = async () => hashOf((await api.readLibrary(p)).entries.map((e) => [e.id, e.sha256, e.genuine ?? false, e.licence.status]));
   let libSigV = '';
@@ -404,7 +427,174 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   try { return await run(); } finally { await fsp.rm(lock, { force: true }); }
   } finally { RUNNING.delete(lock); }
 
+  async function autoEmphasisTerms(): Promise<string[]> {
+    if (cachedAutoEmphasis) return cachedAutoEmphasis;
+    const allW = pr.assets ? Object.values(wordsBy).flat() : words;
+    const lex = extractEmphasisWords(allW, pr.constraints.glossary, 8);
+    let prosody: string[] = [];
+    const srcMeta = await p.asset(pr.asset).catch(() => undefined);
+    if (words.length && srcMeta && srcMeta.kind !== 'image') {
+      try {
+        const ff = (await ffmpegInfo()).ffmpeg;
+        const samples = await pcm(ff, srcMeta.path, Math.min(180, Math.max(5, Math.ceil(srcMeta.dur))));
+        prosody = computeWordProsody(samples, SYNC_RATE, words as never)
+          .filter((x) => x.stress >= 0.72 && x.w.replace(/[^\p{L}\p{N}]/gu, '').length >= 3)
+          .sort((u, v) => v.stress - u.stress)
+          .map((x) => x.w.replace(/^[^\p{L}\p{N}%$]+|[^\p{L}\p{N}%$+]+$/gu, ''));
+      } catch {
+        prosody = [];
+      }
+    }
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const term of [...lex, ...prosody]) {
+      const k = term.toLowerCase();
+      if (term.length >= 2 && !seen.has(k)) { seen.add(k); merged.push(term); }
+      if (merged.length >= 12) break;
+    }
+    cachedAutoEmphasis = merged;
+    return merged;
+  }
+
   async function run(): Promise<Record<string, unknown>> {
+
+  async function buildVariants(): Promise<Record<string, unknown>> {
+    if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} needs strategy/roughcut before comparing variants`);
+    const tlBase = await p.timeline().catch(() => undefined);
+    if (!tlBase) throw new TmepError('E_INPUT', `production ${pr.id} has no timeline yet; run through roughcut or motion first`);
+    const s = pr.strategy;
+    const list = (inp.profiles?.length ? inp.profiles : ['editorial', 'bold', 'minimal'])
+      .filter((n, i, arr) => n in STYLE_PROFILES && arr.indexOf(n) === i);
+    if (!list.length) throw new TmepError('E_INPUT', `variants requires known STYLE_PROFILES names (${Object.keys(STYLE_PROFILES).join(', ')})`);
+    const origHead = (await p.manifest()).head;
+    const lib = (await api.readLibrary(p)).entries;
+    const allAssets = await p.assets();
+    const assetMap = new Map(allAssets.map((x) => [x.id, x]));
+    const wb = await api.transcriptsFor(p, [...new Set([pr.asset, ...(pr.assets ?? []), ...tlBase.clips.map((c) => c.src)])]);
+    const ans = new Map<string, FootageAnalysis>();
+    for (const aid of new Set([pr.asset, ...tlBase.clips.map((c) => c.src)])) {
+      ans.set(aid, (await api.footageAnalysis(p, { asset: aid })).analysis);
+    }
+    const a0 = ans.get(pr.asset)!;
+    const importedByLib = new Map<string, string>();
+    for (const e of lib) {
+      const hit = allAssets.find((as) => path.resolve(as.path) === path.resolve(e.file));
+      if (hit) importedByLib.set(e.id, hit.id);
+    }
+    const ranges = tlBase.clips.map((c) => [c.in, c.out] as [number, number]);
+    const totalDur = Math.max(0.5, duration(tlBase));
+    const variantsOut: Record<string, unknown>[] = [];
+    for (const profName of list) {
+      const prof = STYLE_PROFILES[profName]!;
+      const varDesign: Design = {
+        ...(s.design ?? { reason: 'variant comparison', maxPerTenSeconds: 2 }),
+        profile: profName as Design['profile'],
+        accent: prof.palette.accent,
+        ...(prof.palette.accent2 && { accent2: prof.palette.accent2 }),
+        panel: prof.palette.panel,
+        ...(prof.palette.line && { line: prof.palette.line }),
+      };
+      try {
+        const clearVisuals = [...tlBase.gfx, ...(tlBase.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id }));
+        let varOps: Record<string, unknown>[] = [];
+        if (pr.direction) {
+          const dirCompiled = await compileDirection(pr.direction, {
+            tl: tlBase,
+            words: timelineWords(tlBase, wb as never),
+            wordsBy: wb as Record<string, { w: string; s: number; e: number }[]>,
+            ratio: s.ratio,
+            captionPos: s.captions.position as never,
+            design: varDesign,
+            zooms: s.zooms.allowed,
+            analyses: ans,
+            library: lib,
+            assets: assetMap,
+            importLibrary: async (id) => {
+              if (!importedByLib.has(id)) {
+                const e = lib.find((x) => x.id === id)!;
+                importedByLib.set(id, ((await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] }).assets[0]!.id);
+              }
+              return importedByLib.get(id)!;
+            },
+          });
+          varOps = dirCompiled.ops.filter((o) => o.op === 'gfx' || o.op === 'scene');
+        } else {
+          const vPlan = buildPlan({
+            ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }),
+            framing: s.framing,
+            zooms: s.zooms.allowed,
+            design: varDesign,
+            asset: pr.asset,
+            dur: a0.asset.dur,
+            analysis: a0,
+            words: (wb[pr.asset] ?? []) as never,
+            library: lib,
+            ratio: s.ratio,
+            task: pr.genre,
+            baseRev: origHead,
+            pause: s.pacing.removePausesOver,
+            pad: s.pacing.padding,
+          });
+          const motionItems = itemsFor('motion', vPlan, s, totalDur / 60).filter((i) => i.kind === 'graphic');
+          varOps = compilePlan({ ...vPlan, items: motionItems }, (id) => importedByLib.get(id) ?? id, { ranges, timeline: tlBase })
+            .ops.filter((o) => o.op === 'gfx' || o.op === 'scene');
+        }
+        if (s.captions.burn) {
+          varOps.push({
+            op: 'captions',
+            ...(prof.body === 'bold' ? { style: 'boxed' } : {}),
+            accent: prof.palette.accent,
+          });
+        }
+        await api.edit(ctx, { ops: [...clearVisuals, ...varOps], note: `variant:${profName}` });
+        let outRel: string | undefined;
+        let frameRel: string | undefined;
+        if (inp.render) {
+          const varOut = path.join(p.root, '.tmep', 'variants', `${pr.id}-${profName}.mp4`);
+          const rr = await api.render(ctx, { out: varOut, preview: true, wait: 600, ...budget }) as { state: string };
+          if (rr.state === 'done') {
+            outRel = path.relative(p.root, varOut);
+            const rf = await reviewFrames(varOut, path.join(p.root, '.tmep', 'variants', `${pr.id}-${profName}-frames`), [Math.min(Math.max(0.1, totalDur * 0.4), totalDur - 0.05)], 540).catch(() => undefined);
+            frameRel = rf?.frames[0]?.file ? path.relative(p.root, rf.frames[0].file) : undefined;
+          }
+        }
+        const q = await qaReport(outRel ?? null) as {
+          defects?: number;
+          advisories?: number;
+          ok?: number;
+          critique?: { criteria?: { weight?: number; findings?: unknown[] }[] };
+        };
+        const weightedFindings = r2((q.critique?.criteria ?? []).reduce((sum, c) => sum + (c.weight ?? 1) * (c.findings?.length ?? 0), 0));
+        variantsOut.push({
+          profile: profName,
+          head: prof.head,
+          body: prof.body,
+          ease: prof.ease,
+          palette: prof.palette,
+          ops: varOps.length,
+          qa: { defects: q.defects ?? 0, advisories: q.advisories ?? 0, ok: q.ok ?? 0, weightedFindings },
+          ...(outRel && { file: outRel }),
+          ...(frameRel && { frame: frameRel }),
+        });
+      } finally {
+        await p.checkout(origHead);
+      }
+    }
+    const ranked = [...variantsOut].sort((u, v) => {
+      const qu = u.qa as { defects: number; weightedFindings: number };
+      const qv = v.qa as { defects: number; weightedFindings: number };
+      return qu.defects - qv.defects || qu.weightedFindings - qv.weightedFindings;
+    });
+    return {
+      ok: 1,
+      id: pr.id,
+      recommended: (ranked[0] as { profile?: string } | undefined)?.profile ?? list[0],
+      variants: variantsOut,
+    };
+  }
+
+  if (action === 'variants') return buildVariants();
+
   const until = inp.until ?? 'correct';
   const stop = STAGES.indexOf(until);
   // Phase 10: the previous good state is kept as <id>.json.bak, so a damaged state file can be recovered.
@@ -415,6 +605,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   libSigV = await libSig();
   const trSig = hashOf(await Promise.all([pr.asset, ...(pr.assets ?? [])].filter((v, i, a) => a.indexOf(v) === i).map(async (id) => [id, (await p.asset(id).catch(() => undefined))?.tr ?? null])));
   const recomputed: Stage[] = [];
+  delete pr.headDrift;
   for (const [k, st] of STAGES.entries()) {
     if (k > stop) break;
     if (signal?.aborted) { pr.stages[st] = { status: 'cancelled' }; pr.history.push({ at: now(), event: `cancelled before ${st}` }); await save(); throw new TmepError('E_CANCELLED', `production ${pr.id} cancelled before ${st}; resume to continue`); }
@@ -447,7 +638,11 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     const curHead = (await p.manifest()).head;
     if (EDIT_STAGES.includes(st) && lastRev && curHead !== lastRev) {
       const lastManaged = Math.max(0, ...EDIT_STAGES.map((s) => pr.stages[s].rev ?? 0));
-      if (lastManaged && curHead > lastManaged) pr.history.push({ at: now(), event: `note: manual edit rev ${curHead} outside production before ${st}; checking out stage base rev ${lastRev} (use overrides.${st}.append to persist extra ops)` });
+      if (lastManaged && curHead > lastManaged) {
+        const driftNote = `manual edit rev ${curHead} outside production before ${st}; checking out stage base rev ${lastRev} (use overrides.${st}.append to persist extra ops)`;
+        pr.history.push({ at: now(), event: `note: ${driftNote}` });
+        pr.headDrift = { at: now(), stage: st, manualRev: curHead, baseRev: lastRev, note: driftNote };
+      }
       await api.edit(ctx, { checkout: lastRev });
     }
     pr.stages[st] = { status: 'running' }; await save();
@@ -491,17 +686,30 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       case 'brief': { const b = editingBrief(a, pr.genre, words as never, 6); return { keys: Object.keys(b), size: JSON.stringify(b).length }; }
       case 'strategy': {
         if (pr.reference) {
-          const ra = (await api.footageAnalysis(p, { asset: pr.reference, temporalText: true, semantic: inp.semantic })).analysis;
-          const refPath = (await p.asset(pr.reference)).path;
-          pr.style = styleFromAnalysis(ra, await colourStats(refPath), await extractReferencePalette(refPath));
+          const refAsset = await p.asset(pr.reference);
+          const sFile = p.cachePath('ref', hashOf({ kind: 'reference-style-v1', media: refAsset.hash, maxSeconds: 120 }) + '.json');
+          const cachedStyle = await readJsonOr<StyleProfile | undefined>(sFile, undefined);
+          if (cachedStyle) pr.style = cachedStyle;
+          else {
+            const ra = (await api.footageAnalysis(p, { asset: pr.reference, faces: true, ocr: true, maxSeconds: 120, semantic: inp.semantic })).analysis;
+            pr.style = styleFromAnalysis(ra, await colourStats(refAsset.path, 120), await extractReferencePalette(refAsset.path, 120));
+            await writeJson(sFile, pr.style, false);
+          }
         }
         const lib = (await api.readLibrary(p)).entries;
-        // Recommendable visuals: declared or verified licences only (Phase 6 rule). Music: audio the user imported
-        // into the project (their own authorization); never fetched.
+        // Recommendable visuals & library audio: declared or verified licences only (Phase 6 rule).
         const assetTerms = lib.filter((e) => e.licence?.status !== 'unknown').flatMap((e) => [...e.tags, ...(e.modelTags ?? []), ...(e.title ? e.title.split(/\s+/) : [])]);
-        const music = (await p.assets()).filter((x) => x.kind === 'audio' && x.id !== pr.asset).map((x) => ({ id: x.id, tags: [x.name] }));
+        const music = [
+          ...(await p.assets()).filter((x) => x.kind === 'audio' && x.id !== pr.asset).map((x) => ({ id: x.id, tags: [x.name] })),
+          ...lib.filter((e) => e.kind === 'audio' && e.licence.status !== 'unknown').map((e) => ({ id: `library:${e.id}`, tags: e.tags, ...(e.audio && { audio: e.audio }) })),
+        ];
         // Phase 11: segment-level understanding and opportunities, merged with optional external frame.understanding/1.
-        const understandingOpts = { product: pr.constraints.product, captions: pr.constraints.captions, genre: pr.genre, ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }), ...(pr.goal && { goal: pr.goal }) };
+        const capFlag = typeof pr.constraints.captions === 'boolean'
+          ? pr.constraints.captions
+          : typeof pr.constraints.captions === 'object' && pr.constraints.captions !== null
+            ? (pr.constraints.captions.burn ?? (pr.constraints.captions.style === 'none' ? false : undefined))
+            : undefined;
+        const understandingOpts = { product: pr.constraints.product, captions: capFlag, genre: pr.genre, ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }), ...(pr.goal && { goal: pr.goal }) };
         pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib, understandingOpts);
         let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding);
         // Phase 13: visual requirements; authorized browser capture fills open genuine needs automatically.
@@ -552,9 +760,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const dirCap = pr.direction?.captions;
         const fixesAll = [...(pr.constraints.fixes ?? []), ...(pr.direction?.fixes ?? [])];
         const fixOpsList = fixesAll.map(([find, replace]) => ({ op: 'fix', find, replace }));
-        const captionSetup = s.captions.burn
-          ? { op: 'captions', style: dirCap?.style ?? 'kinetic', pos: dirCap?.pos ?? s.captions.position, ...(dirCap?.emphasisWords && { emphasisWords: dirCap.emphasisWords }) }
-          : { op: 'captions', style: 'none' };
+        const captionSetup = buildCaptionOp(s, dirCap, await autoEmphasisTerms(), 'roughcut');
         if ((await p.manifest()).head === 0 || !(await p.timeline().catch(() => undefined))) await api.edit(ctx, { ratio: s.ratio as never, ops: [] }).catch(() => undefined);
         const dirStruct = Array.isArray(pr.direction?.structure) && pr.direction.structure.length ? pr.direction.structure : undefined;
         if (dirStruct) {
@@ -585,7 +791,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           if (pr.assets) {
             pr.plan = creativeSourcePlan(await p.timeline(), analyses, wordsBy, pr.sourceUnderstanding ?? {}, s, lib, (await p.manifest()).head, pr.genre);
           } else {
-            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities }), ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
             pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
             const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
             const keptRanges = chunks.filter((c) => c.src === pr.asset).map((c) => c.range);
@@ -609,7 +815,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           return { ...res, sources: pr.assets!.length, chapters: pr.longform.chapters.length, cutaways: cut.length, seconds: Math.round(total * 10) / 10 };
         }
         const lib = (await api.readLibrary(p)).entries;
-        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities }), ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
         pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
@@ -674,7 +880,90 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           if (st !== 'fine') {
             const covered = (o: Record<string, unknown>) => { const sp = opSpan(o); return !!sp && (pr.direction!.mode === 'replace' || directed!.spans.some(([x, y]) => sp[0] < y && sp[1] > x)); };
             ops = ops.filter((o) => !covered(o));
-            if (st === 'motion') { ops.push(...directed.ops); pr.directionResults = directed.results; }
+            if (st === 'motion') {
+              ops.push(...directed.ops);
+              pr.directionResults = directed.results;
+              const needBeats = directed.results.filter((r) => r.need);
+              const existing = pr.acquisition?.requirements ?? [];
+              const prevOther = existing.filter((x) => !x.id.startsWith('r-dir-'));
+              if (needBeats.length || existing.some((x) => x.id.startsWith('r-dir-'))) {
+                const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
+                const browser = auth ? await capability() : { available: false, why: 'no capture authorization (constraints.capture.hosts)' };
+                const dirReqs: Requirement[] = needBeats.map((r) => {
+                  const n = r.need!;
+                  const reqId = `r-dir-${r.id}`;
+                  const old = existing.find((x) => x.id === reqId);
+                  const parts = n.query.split(/\s+/).filter(Boolean).slice(0, 6);
+                  const url = auth?.urls?.[reqId] ?? auth?.urls?.['*'];
+                  const call = `video_plan {mode:"produce", action:"fulfill", id:"${pr.id}", requirement:"${reqId}", path:"<capture.png|.mp4>"}`;
+                  return {
+                    id: reqId, opportunity: r.id, source: 'director', at: r.at ?? [0, 3], priority: 'essential',
+                    describe: n.describe, parts, genuine: n.genuine, treatment: r.kind,
+                    status: old?.status ?? 'open', ...(old?.asset && { asset: old.asset }),
+                    providers: [
+                      { name: 'library', available: true, why: 'no matching asset in library yet' },
+                      { name: 'browser-capture', available: browser.available && !!url && !!auth?.hosts.length, why: !browser.available ? browser.why : !url ? 'no authorized URL (constraints.capture.urls)' : `authorized: ${new URL(url).hostname}` },
+                      { name: 'agent', available: true, why: 'an agent with screenshot or screen-recording tools can fulfill it' },
+                      { name: 'user', available: true, why: 'the user can supply a capture' },
+                      { name: 'stock', available: !n.genuine, why: n.genuine ? 'genuine interface required' : 'illustrative stock allowed' },
+                      { name: 'generation', available: !n.genuine, why: n.genuine ? 'genuine interface required' : 'illustrative media allowed' },
+                    ],
+                    attempts: old?.attempts ?? [],
+                    instructions: `Fulfill director beat ${r.id} (${r.kind}): ${n.describe}. Call ${call}`,
+                  };
+                });
+                const resolvedOld = existing.filter((x) => x.id.startsWith('r-dir-') && !needBeats.some((r) => `r-dir-${r.id}` === x.id) && (x.status === 'acquired' || directed!.results.some((r) => `r-dir-${r.id}` === x.id && r.ok))).map((x) => ({ ...x, status: x.status === 'acquired' ? 'acquired' as const : 'satisfied' as const }));
+                pr.acquisition = { requirements: [...prevOther, ...dirReqs, ...resolvedOld], updated: now() };
+              }
+            }
+          }
+        }
+        if (st === 'motion' && s.design?.brand?.logo && s.graphics.allowed !== false && !pr.constraints.minimal && !ops.some((o) => o.op === 'scene' && ((o.spec as { layers?: { id?: string }[] })?.layers ?? []).some((l) => l.id === 'brand-logo'))) {
+          const tl0 = await p.timeline();
+          const allAssets = await p.assets();
+          const cleanLogo = s.design.brand.logo.replace(/^library:/, '');
+          let logoAsset = allAssets.find((x) => x.id === cleanLogo && x.kind === 'image');
+          if (!logoAsset) {
+            const libLogo = (await api.readLibrary(p)).entries.find((e) => e.id === cleanLogo && e.kind === 'image');
+            if (libLogo) {
+              const imp = (await api.importMedia(ctx, { paths: [libLogo.file] })) as { assets: { id: string }[] };
+              const impId = imp.assets[0]?.id;
+              if (impId) logoAsset = (await p.assets()).find((x) => x.id === impId && x.kind === 'image');
+            }
+          }
+          if (logoAsset) {
+            const totalDur = layout(tl0).reduce((m, q) => Math.max(m, q.start + q.dur), 0);
+            if (totalDur > 0.6) {
+              const [W, H] = [tl0.settings.w, tl0.settings.h];
+              const portrait = H > W;
+              const asp = logoAsset.w && logoAsset.h ? logoAsset.w / logoAsset.h : 1;
+              const wLogo = portrait ? 0.11 : 0.07;
+              const hLogo = Math.min(0.14, (wLogo * W) / asp / H);
+              const presX = a.inferred.presenter?.x ?? 0.5;
+              const lx = presX <= 0.52 ? 1 - (portrait ? 0.14 : 0.08) - wLogo / 2 : (portrait ? 0.08 : 0.06) + wLogo / 2;
+              const ly = s.captions.position === 'upper' ? 0.72 : (portrait ? 0.12 : 0.09);
+              ops.push({
+                op: 'scene',
+                spec: {
+                  v: 1,
+                  at: 0,
+                  duration: Math.round(Math.max(0.5, totalDur - 0.1) * 100) / 100,
+                  z: 5,
+                  layers: [{
+                    id: 'brand-logo',
+                    kind: 'image',
+                    asset: logoAsset.id,
+                    x: Math.round(lx * 1000) / 1000,
+                    y: ly,
+                    w: wLogo,
+                    h: Math.round(hLogo * 1000) / 1000,
+                    fit: 'contain',
+                    overlap: true,
+                    keys: [{ t: 0, o: 0 }, { t: 0.35, o: 0.78, e: 'out' }],
+                  }],
+                },
+              });
+            }
           }
         }
         if (st === 'motion' && s.sfx?.allowed) {
@@ -701,12 +990,65 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         if (st === 'fine') {
           const dirCap = pr.direction?.captions;
           const fixesAll = [...(pr.constraints.fixes ?? []), ...(pr.direction?.fixes ?? [])];
-          ops.push(s.captions.burn
-            ? { op: 'captions', ...(dirCap?.style && { style: dirCap.style }), pos: dirCap?.pos ?? s.captions.position, ...(dirCap?.emphasisWords && { emphasisWords: dirCap.emphasisWords }) }
-            : { op: 'captions', style: 'none' });
+          ops.push(buildCaptionOp(s, dirCap, await autoEmphasisTerms(), 'fine'));
           for (const [find, replace] of fixesAll) ops.push({ op: 'fix', find, replace });
         }
-        if (st === 'finish') { if (s.colour.look?.saturation) ops.push({ op: 'color', saturation: s.colour.look.saturation }); if (s.audio.music) ops.push({ op: 'music', src: s.audio.music }); }
+        if (st === 'finish') {
+          const tl0 = await p.timeline();
+          const placed = layout(tl0);
+          if (s.colour.corrective) {
+            const assetPaths = new Map((await p.assets()).map((x) => [x.id, x.path]));
+            const refQ = placed[0];
+            const refPath = refQ ? assetPaths.get(refQ.clip.src) : undefined;
+            for (let pi = 0; pi < placed.length; pi++) {
+              const q = placed[pi]!;
+              if (q.clip.color) continue;
+              const an = analyses.get(q.clip.src);
+              const shotFlags = an?.observed.quality.filter((qf) => {
+                const sh = an.observed.shots.find((ss) => ss.id === qf.shot);
+                return sh && sh.t0 < q.clip.out && sh.t1 > q.clip.in;
+              }).flatMap((qf) => qf.flags) ?? [];
+              if (shotFlags.includes('overexposed')) {
+                ops.push({ op: 'color', clip: q.clip.id, exposure: -0.35, highlights: -0.45 });
+              } else if (shotFlags.includes('dark')) {
+                ops.push({ op: 'color', clip: q.clip.id, exposure: 0.25, shadows: 0.2 });
+              } else if (pi > 0 && refQ && refPath && q.clip.src !== refQ.clip.src) {
+                const tgtPath = assetPaths.get(q.clip.src);
+                if (tgtPath) {
+                  const matched = await computeShotMatch(refPath, tgtPath, { refRange: [refQ.clip.in, refQ.clip.out], targetRange: [q.clip.in, q.clip.out] }).catch(() => undefined);
+                  if (matched && Object.keys(matched.grade).length) ops.push({ op: 'color', clip: q.clip.id, ...matched.grade });
+                }
+              }
+            }
+          }
+          if (s.colour.look?.saturation) ops.push({ op: 'color', saturation: s.colour.look.saturation });
+          if (s.audio.compress) {
+            for (const q of placed) {
+              if (!q.clip.audio && !q.clip.mute) ops.push({ op: 'audio', clip: q.clip.id, hp: 80, eq: 'dialogue', comp: 'medium' });
+            }
+          }
+          if (placed.length >= 2 && words.length && !s.audio.music && !pr.direction?.beats.some((b) => b.kind === 'music')) {
+            ops.push({ op: 'audio', roomTone: -56 });
+          }
+          if (s.audio.music) {
+            let musicSrc = s.audio.music;
+            let bpm: number | undefined;
+            if (musicSrc.startsWith('library:')) {
+              const libId = musicSrc.slice(8);
+              const e = lib.find((x) => x.id === libId);
+              if (e) {
+                bpm = e.audio?.bpm;
+                if (!imported.has(e.id)) {
+                  const imp = (await api.importMedia(ctx, { paths: [e.file] })) as { assets: { id: string }[] };
+                  if (imp.assets[0]?.id) imported.set(e.id, imp.assets[0].id);
+                }
+                musicSrc = imported.get(e.id) ?? musicSrc;
+              }
+            }
+            const secSwells = (pr.temporal?.transitions ?? []).filter((d) => d.kind !== 'cut').map((d) => d.t).slice(0, 6);
+            ops.push({ op: 'music', src: musicSrc, resolveEnd: true, ...(bpm !== undefined && { bpm }), ...(secSwells.length && { swellAt: secSwells }) });
+          }
+        }
         items = items.filter((i) => !skipped.some((x) => x.id === i.id));
         const res = await applyOps(ops, st);
         return { ...res, items: items.map((i) => i.id), ...(skipped.length && { skipped }) };
@@ -724,8 +1066,17 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600, ...budget }) as { state: string; s?: number; result?: { units?: number; unitsCached?: number } };
         if (r.state !== 'done') throw new TmepError('E_INTERNAL', `final render ${r.state}`);
         const checked = await qaReport(path.relative(p.root, out));
-        // Provenance report: sources, library assets + licences/rights, transcript engine and QA verification.
         const tlFinal = await p.timeline().catch(() => undefined);
+        const totalDur = tlFinal ? duration(tlFinal) : (r.s ?? 3);
+        const heroScene = (tlFinal?.scenes ?? []).find((sc) => typeof sc.spec.at === 'number' && sc.spec.duration >= 0.5);
+        const thumbT = heroScene && typeof heroScene.spec.at === 'number'
+          ? Math.min(Math.max(0.1, heroScene.spec.at + heroScene.spec.duration * 0.55), Math.max(0.1, totalDur - 0.1))
+          : Math.min(Math.max(0.1, totalDur * 0.25), Math.min(2.5, Math.max(0.1, totalDur - 0.1)));
+        const thumbRes = await exportThumbnail(
+          (await ffmpegInfo()).ffmpeg, out, path.join(p.root, 'renders', `${pr.id}-thumb.png`),
+          p.root, thumbT, !!presenterBox(a, pr.strategy!.ratio),
+        ).catch(() => ({ thumbnail: undefined, thumbnailQa: undefined }));
+        // Provenance report: sources, library assets + licences/rights, transcript engine and QA verification.
         const libEntries = (await api.readLibrary(p)).entries;
         const provFile = path.join(p.root, 'renders', `${pr.id}.provenance.json`);
         const prov = {
@@ -733,6 +1084,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           production: pr.id,
           genre: pr.genre,
           rendered: path.relative(p.root, out),
+          ...(thumbRes.thumbnail && { thumbnail: thumbRes.thumbnail }),
+          ...(thumbRes.thumbnailQa && { thumbnailQa: thumbRes.thumbnailQa }),
           at: now(),
           sources: (await p.assets()).map((x) => ({ id: x.id, name: x.name, kind: x.kind, hash: x.hash, dur: x.dur })),
           libraryAssets: libEntries.map((e) => ({ id: e.id, provenance: e.provenance, genuine: e.genuine ?? false, licence: e.licence, ...(e.acquisition && { acquisition: e.acquisition }) })),
@@ -740,7 +1093,16 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           verification: { ok: checked.ok, objectiveRemaining: (checked.findings as Finding[]).filter(objective).length },
         };
         await writeJson(provFile, prov, false);
-        return { file: path.relative(p.root, out), provenance: path.relative(p.root, provFile), seconds: r.s, ...unitStats(r), verification: { findings: checked.findings, metrics: checked.metrics, ok: checked.ok }, critique: checked.critique, ...(tlFinal && { clips: tlFinal.clips.length }) };
+        return {
+          file: path.relative(p.root, out),
+          provenance: path.relative(p.root, provFile),
+          ...(thumbRes.thumbnail && { thumbnail: thumbRes.thumbnail }),
+          ...(thumbRes.thumbnailQa && { thumbnailQa: thumbRes.thumbnailQa }),
+          seconds: r.s, ...unitStats(r),
+          verification: { findings: checked.findings, metrics: checked.metrics, ok: checked.ok },
+          critique: checked.critique,
+          ...(tlFinal && { clips: tlFinal.clips.length }),
+        };
       }
     }
   }
@@ -944,7 +1306,12 @@ async function admitTo(p: Awaited<ReturnType<typeof api.openProject>>, ctx: api.
   const lib = (await api.readLibrary(p)).entries;
   const probe = await describeAsset(f, {}, 'probe').catch(() => undefined);
   if (!probe) return { ok: false, why: ['the file cannot be read as media'] };
-  const why = await verifyAcquired((await ffmpegInfo()).ffmpeg, f, lib, probe);
+  const ff = (await ffmpegInfo()).ffmpeg;
+  const why = await verifyAcquired(ff, f, lib, probe);
+  if (authenticity === 'declared') {
+    const ocrWhy = await verifyDeclaredOcr(ff, f, r, probe.w, probe.h);
+    if (ocrWhy) why.push(ocrWhy);
+  }
   if (why.length) return { ok: false, why };
   const tags = [...new Set([r.product, ...r.parts].filter((t): t is string => !!t).map((t) => t.toLowerCase()))];
   const res = await api.library({ ...ctx, ...(ctx.mediaRoots && { mediaRoots: [...ctx.mediaRoots, p.root] }) }, { action: 'add', paths: [f], meta: {
@@ -962,8 +1329,8 @@ async function admitTo(p: Awaited<ReturnType<typeof api.openProject>>, ctx: api.
 function view(pr: Production, detail?: string, sec?: string): Record<string, unknown> {
   if (sec) return { ok: 1, id: pr.id, ...section(pr, sec) };
   const rep = pr.report ?? report(pr);
-  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.provenance ? { provenance: rep.provenance } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ...(pr.routes && { routes: routeSummary(pr.routes) }), ...(pr.profile && { profile: pr.profile }), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
-  return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
+  if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.provenance ? { provenance: rep.provenance } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ...(pr.headDrift && { headDrift: pr.headDrift }), ...(pr.routes && { routes: routeSummary(pr.routes) }), ...(pr.profile && { profile: pr.profile }), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
+  return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(pr.headDrift && { headDrift: pr.headDrift }), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
 }
 
 
@@ -987,25 +1354,142 @@ async function wordsHash(p: Awaited<ReturnType<typeof api.openProject>>, asset: 
   return hashOf(JSON.stringify((await api.transcriptsFor(p, [asset]))[asset] ?? []));
 }
 
-/** Save the user-approved decisions of a production as a reusable profile (style, constraints, structure). */
+function buildCaptionOp(
+  s: Strategy,
+  dirCap: Direction['captions'] | undefined,
+  autoEmphasis: string[],
+  mode: 'roughcut' | 'fine',
+): Record<string, unknown> {
+  if (!s.captions.burn || dirCap?.style === 'none') return { op: 'captions', style: 'none' };
+  const style = dirCap?.style ?? s.captions.style ?? (mode === 'roughcut' ? 'kinetic' : undefined);
+  const pos = dirCap?.pos ?? s.captions.position;
+  const emphasisWords = dirCap?.emphasisWords ?? s.captions.emphasisWords
+    ?? (s.captions.emphasis !== false && autoEmphasis.length ? autoEmphasis : undefined);
+  return {
+    op: 'captions',
+    ...(style && { style }),
+    pos,
+    ...(s.captions.emphasis !== undefined && { emphasis: s.captions.emphasis }),
+    ...(emphasisWords?.length && { emphasisWords }),
+    ...(s.captions.color && { color: s.captions.color }),
+    ...(s.captions.accent && { accent: s.captions.accent }),
+    ...(s.captions.font && { font: s.captions.font }),
+    ...(s.captions.size !== undefined && { size: s.captions.size }),
+    ...(s.captions.upper !== undefined && { upper: s.captions.upper }),
+  };
+}
+
+/** Export a candidate poster/thumbnail PNG from the finished render and verify exposure & contrast. */
+async function exportThumbnail(
+  ffmpeg: string,
+  videoPath: string,
+  thumbPath: string,
+  root: string,
+  t: number,
+  hasPresenter: boolean,
+): Promise<{ thumbnail?: string; thumbnailQa?: Record<string, unknown> }> {
+  await fsp.mkdir(path.dirname(thumbPath), { recursive: true });
+  const r = await runCmd(ffmpeg, ['-y', '-v', 'error', '-ss', Math.max(0, t).toFixed(3), '-i', videoPath, '-frames:v', '1', '-q:v', '2', thumbPath], { timeoutMs: 30000 }).catch(() => undefined);
+  const st = r?.code === 0 ? await fsp.stat(thumbPath).catch(() => undefined) : undefined;
+  const rel = path.relative(root, thumbPath);
+  if (!st || st.size <= 0) {
+    return { thumbnailQa: { file: rel, t: r2(t), ok: 0, hasPresenter, issues: ['thumbnail extraction failed'] } };
+  }
+  const px = await grayFrame(ffmpeg, thumbPath, 0, 160, 90);
+  if (!px?.length) {
+    return { thumbnail: rel, thumbnailQa: { file: rel, t: r2(t), bytes: st.size, ok: 1, hasPresenter, issues: [] } };
+  }
+  let sum = 0;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < px.length; i++) { const v = px[i]!; sum += v; hist[v] = hist[v]! + 1; }
+  const n = px.length;
+  const pct = (q: number) => {
+    let acc = 0; const target = n * q;
+    for (let v = 0; v < 256; v++) { acc += hist[v]!; if (acc >= target) return v; }
+    return 255;
+  };
+  const lumaMean = r2(sum / (n * 255));
+  const contrastSpan = r2((pct(0.9) - pct(0.1)) / 255);
+  const issues: string[] = [];
+  if (lumaMean < 0.08) issues.push('thumbnail too dark');
+  else if (lumaMean > 0.92) issues.push('thumbnail overexposed');
+  if (contrastSpan < 0.12) issues.push('thumbnail flat/low contrast');
+  return {
+    thumbnail: rel,
+    thumbnailQa: { file: rel, t: r2(t), bytes: st.size, lumaMean, contrastSpan, hasPresenter, ok: issues.length === 0 ? 1 : 0, issues },
+  };
+}
+
+/** Save the user-approved decisions of a production as a reusable profile (style, constraints, structure, house style). */
 async function approve(root: string, pr: Production, name?: string): Promise<Record<string, unknown>> {
   if (!name || !/^[a-z0-9-]{1,40}$/i.test(name)) throw new TmepError('E_INPUT', 'approve needs name (letters, digits, dashes)');
   if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} has no strategy yet; run it first`);
   const p = await api.openProject(root, false);
-  const prof = { schema: 'frame.profile/1', version: PROFILE_VERSION, name, created: now(), from: pr.id, genre: pr.genre, constraints: pr.constraints, ...(pr.style && { style: pr.style }),
-    ...(pr.strategy.story && { story: { structure: pr.strategy.story.structure, hook: pr.strategy.story.hook?.text, asset: pr.asset, wordsHash: await wordsHash(p, pr.asset) } }) };
+  const s = pr.strategy;
+  const houseCap: Exclude<CaptionConstraint, boolean> = {
+    pos: s.captions.position,
+    ...(s.captions.style && { style: s.captions.style as never }),
+    ...(s.captions.emphasis !== undefined && { emphasis: s.captions.emphasis }),
+    ...(s.captions.color && { color: s.captions.color }),
+    ...(s.captions.accent && { accent: s.captions.accent }),
+    ...(s.captions.font && { font: s.captions.font }),
+    ...(s.captions.size !== undefined && { size: s.captions.size }),
+    ...(s.captions.upper !== undefined && { upper: s.captions.upper }),
+  };
+  const house: HouseStyle = {
+    ...(s.design && {
+      design: s.design,
+      profile: s.design.profile,
+      ...(s.design.accent && { accent: s.design.accent }),
+      ...(s.design.accent2 && { accent2: s.design.accent2 }),
+      ...(s.design.panel && { panel: s.design.panel }),
+      ...(s.design.headFamily && { headFont: s.design.headFamily }),
+      ...(s.design.bodyFamily && { bodyFont: s.design.bodyFamily }),
+    }),
+    ...(pr.constraints.design?.fonts?.head && { headFont: pr.constraints.design.fonts.head }),
+    ...(pr.constraints.design?.fonts?.body && { bodyFont: pr.constraints.design.fonts.body }),
+    captions: houseCap,
+    ...(s.audio.music && { music: s.audio.music }),
+    sfx: s.sfx.allowed,
+  };
+  const prof = {
+    schema: 'frame.profile/1', version: PROFILE_VERSION, name, created: now(), from: pr.id, genre: pr.genre,
+    constraints: pr.constraints, ...(pr.style && { style: pr.style }), house,
+    ...(s.story && { story: { structure: s.story.structure, hook: s.story.hook?.text, asset: pr.asset, wordsHash: await wordsHash(p, pr.asset) } }),
+  };
   await writeJson(profileFile(root, name), prof, false);
-  return { ok: 1, profile: name, saved: Object.keys(prof).filter((k) => ['constraints', 'style', 'story'].includes(k)) };
+  return { ok: 1, profile: name, saved: Object.keys(prof).filter((k) => ['constraints', 'style', 'story'].includes(k)), house };
 }
 
-/** Reuse a profile: constraints and style always; the structure only when the transcript is unchanged. */
+/** Reuse a profile: constraints, style and house defaults always; story structure only when transcript is unchanged. */
 async function applyProfile(root: string, pr: Production, name: string, hash: string): Promise<void> {
-  const prof = await readJsonOr<{ version: string; constraints?: Constraints; style?: StyleProfile; story?: { structure: string; asset: string; wordsHash: string } } | undefined>(profileFile(root, name), undefined);
+  const prof = await readJsonOr<{ version: string; constraints?: Constraints; style?: StyleProfile; house?: HouseStyle; story?: { structure: string; asset: string; wordsHash: string } } | undefined>(profileFile(root, name), undefined);
   if (!prof) throw new TmepError('E_NOT_FOUND', `profile ${name} not found`);
   const reused: string[] = [], stale: string[] = [];
   if (prof.version !== PROFILE_VERSION) { stale.push(`profile version ${prof.version} ≠ ${PROFILE_VERSION}: nothing reused`); pr.profile = { name, reused, stale }; return; }
   if (prof.constraints) { pr.constraints = { ...prof.constraints, ...pr.constraints }; reused.push('constraints'); }
   if (prof.style) { pr.style = prof.style; reused.push('style'); }
+  if (prof.house) {
+    pr.house = prof.house;
+    if (!pr.constraints.design && prof.house.profile) {
+      pr.constraints.design = {
+        profile: prof.house.profile,
+        ...(prof.house.accent && { accent: prof.house.accent }),
+        ...(prof.house.accent2 && { accent2: prof.house.accent2 }),
+        ...(prof.house.panel && { panel: prof.house.panel }),
+        ...((prof.house.headFont || prof.house.bodyFont) && { fonts: { ...(prof.house.headFont && { head: prof.house.headFont }), ...(prof.house.bodyFont && { body: prof.house.bodyFont }) } }),
+      };
+    }
+    if (pr.constraints.captions === undefined && prof.house.captions) {
+      const hc = prof.house.captions;
+      if (hc.style || hc.color || hc.accent || hc.font || hc.emphasis !== undefined || hc.size !== undefined || hc.upper !== undefined) {
+        pr.constraints.captions = hc;
+      }
+    }
+    if (pr.constraints.music === undefined && prof.house.music) pr.constraints.music = prof.house.music;
+    if (pr.constraints.sfx === undefined && prof.house.sfx !== undefined) pr.constraints.sfx = prof.house.sfx;
+    reused.push('house');
+  }
   if (prof.story) {
     if (prof.story.wordsHash === hash && prof.story.asset === pr.asset) { pr.constraints = { structure: prof.story.structure as never, ...pr.constraints }; reused.push(`structure ${prof.story.structure}`); }
     else stale.push('structure: different footage or transcript — recomputed');
@@ -1032,9 +1516,72 @@ function routesFor(pr: Production, a: FootageAnalysis, words: number, q: { appro
   return rs;
 }
 
+/** Per-segment visual planning view connecting transcript segments, opportunities, library matches, capture commands, and framing hints. */
+function buildVisualPlan(pr: Production): Record<string, unknown> {
+  const u = pr.strategy?.understanding;
+  const opps = u?.opportunities ?? [];
+  const segs = u?.segments ?? [];
+  const reqs = pr.acquisition?.requirements ?? [];
+  const shotHintFor = (purpose: string, idx: number): string => {
+    if (purpose === 'hook') return 'close/punch-in to grab attention; keep upper/lower text zone clear';
+    if (purpose === 'demonstrate') return 'full-frame interface focus, multi-region zoom, or presenter PIP';
+    if (purpose === 'cta') return 'close framing or clean end-card at end of narrative';
+    if (purpose === 'claim' || purpose === 'comparison' || purpose === 'list') return idx % 2 === 0 ? 'medium framing with graphic offset band' : 'full-frame graphic or split comparison';
+    return idx % 2 === 1 ? 'tighten toward close/medium to vary visual scale' : 'medium framing matched to caption safe band';
+  };
+  const rows = segs.length
+    ? segs.map((seg, idx) => {
+        const matchOpps = opps.filter((o) => o.at[0] < seg.t1 + 0.2 && o.at[1] > seg.t0 - 0.2);
+        const primaryOpp = matchOpps.find((o) => o.priority === 'essential') ?? matchOpps[0];
+        const matchReq = reqs.find((r) => (primaryOpp && r.opportunity === primaryOpp.id) || (r.at[0] < seg.t1 + 0.2 && r.at[1] > seg.t0 - 0.2));
+        const visualNeed = primaryOpp?.need?.describe ?? matchReq?.describe ?? null;
+        const libraryMatch = primaryOpp?.need?.found?.asset ?? matchReq?.asset ?? null;
+        const recommendedTreatment = primaryOpp?.treatment ?? (seg.purpose.label === 'cta' ? 'end_card' : seg.purpose.label === 'claim' ? 'stat_counter' : seg.purpose.label === 'hook' ? 'kinetic_title' : null);
+        const captureCommand = matchReq && matchReq.status === 'open' ? `video_plan {mode:"produce", action:"fulfill", id:"${pr.id}", requirement:"${matchReq.id}", path:"<capture.png|.mp4>"}` : null;
+        return {
+          segment: seg.id,
+          at: [seg.t0, seg.t1],
+          sentence: seg.text,
+          purpose: seg.purpose.label,
+          confidence: seg.purpose.confidence,
+          density: seg.density,
+          visualNeed,
+          libraryMatch,
+          recommendedTreatment,
+          captureCommand,
+          shotHint: shotHintFor(seg.purpose.label, idx),
+        };
+      })
+    : opps.map((o, idx) => {
+        const matchReq = reqs.find((r) => r.opportunity === o.id || (r.at[0] < o.at[1] && r.at[1] > o.at[0]));
+        return {
+          segment: o.segment,
+          at: o.at,
+          sentence: o.purpose,
+          purpose: o.kind,
+          confidence: o.confidence,
+          visualNeed: o.need?.describe ?? matchReq?.describe ?? null,
+          libraryMatch: o.need?.found?.asset ?? matchReq?.asset ?? null,
+          recommendedTreatment: o.treatment,
+          captureCommand: matchReq && matchReq.status === 'open' ? `video_plan {mode:"produce", action:"fulfill", id:"${pr.id}", requirement:"${matchReq.id}", path:"<capture.png|.mp4>"}` : null,
+          shotHint: shotHintFor(o.kind, idx),
+        };
+      });
+  return {
+    visualPlan: rows,
+    summary: {
+      total: rows.length,
+      withVisualNeed: rows.filter((x) => x.visualNeed).length,
+      matchedInLibrary: rows.filter((x) => x.libraryMatch).length,
+      openCaptureNeeds: rows.filter((x) => x.captureCommand).length,
+    },
+  };
+}
+
 /** One section of a production, for progressive retrieval without reloading everything. */
 function section(pr: Production, name: string): Record<string, unknown> {
   const s = pr.strategy, rep = pr.report ?? report(pr);
+  if (name === 'visual-plan') return buildVisualPlan(pr);
   if (name === 'critique') return { critique: pr.stages.final.out?.critique ?? pr.stages.inspect.out?.critique ?? null };
   if (name === 'ask') return { ask: rep.ask ?? [] };
   if (name === 'decisions') return { decisions: s?.decisions ?? [], ...(s?.story && { story: { ...s.story, ranges: undefined } }) };
@@ -1047,7 +1594,7 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };

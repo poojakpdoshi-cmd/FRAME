@@ -9,13 +9,26 @@
  */
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { storyDecision } from './creative.ts';
-import type { Understanding, Opportunity, StructuredGoal } from './understanding.ts';
-import { designSystem, presenterBox, type Design, type DesignOptions } from './treatments.ts';
+import type { Understanding, Opportunity, Segment, StructuredGoal } from './understanding.ts';
+import { designSystem, presenterBox, sectionShotScale, SHOT_SCALE, type Design, type DesignOptions } from './treatments.ts';
 import type { StyleProfile } from '../../media/src/style.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
 export const GENRES = ['informative', 'cinematic', 'sports', 'podcast', 'product', 'educational'] as const;
 export type Genre = (typeof GENRES)[number];
+
+export type CaptionConstraint = boolean | {
+  burn?: boolean;
+  style?: 'kinetic' | 'karaoke' | 'clean' | 'boxed' | 'none';
+  pos?: 'lower' | 'upper' | 'middle';
+  emphasis?: boolean;
+  emphasisWords?: string[];
+  color?: string;
+  accent?: string;
+  font?: string;
+  size?: number;
+  upper?: boolean;
+};
 
 export interface Constraints {
   /** Timeline spans whose approved decisions automatic refinement must preserve. */
@@ -25,7 +38,7 @@ export interface Constraints {
   /** Minimum output length (s): when speech alone is shorter, motivated non-speech beats (moments) are kept. */
   min?: number;
   ratio?: '9:16' | '16:9' | '1:1' | '4:5';
-  captions?: boolean;
+  captions?: CaptionConstraint;
   zooms?: boolean;
   graphics?: boolean;
   transitions?: boolean;
@@ -71,18 +84,24 @@ export interface Strategy {
   zooms: { allowed: boolean; perMinute: number; on: 'strong-moments' | 'event-candidates' | 'none' };
   jumpCuts: 'punch-alternate' | 'leave';
   graphics: { allowed: boolean; kinds: string[] };
-  captions: { burn: boolean; position: 'upper' | 'lower'; reason: string };
+  captions: { burn: boolean; position: 'upper' | 'lower'; reason: string; style?: string; emphasis?: boolean; emphasisWords?: string[]; color?: string; accent?: string; font?: string; size?: number; upper?: boolean };
   transitions: { allowed: boolean; kinds: string[] };
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
   sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
   /** Phase 12: one design system (style profile, accent, density budget) for every graphic of the production. */
   design?: Design;
   /** Phase 11: segment-level understanding and creative opportunities (compact). */
-  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; opportunities: Opportunity[] };
+  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; segments?: Segment[]; opportunities: Opportunity[] };
   /** Phase 8: chosen story structure (candidates compared; close calls left open). */
   story?: { structure: string; ranges: [number, number][]; seconds: number; dropped?: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
-  /** Phase 7: how a multi-person frame is reframed. */
-  framing: { mode: 'active-speaker' | 'primary-subject' | 'centre'; reason: string };
+  /** Phase 7+: how multi-person frames or talking-head sections are reframed with eyeline & shot-scale variety. */
+  framing: {
+    mode: 'active-speaker' | 'primary-subject' | 'centre';
+    reason: string;
+    eyeline?: number;
+    sectionPlan?: { section: string; at: [number, number]; shot: 'wide' | 'medium' | 'close'; scale: number }[];
+    referenceComposition?: { subjectX: number; subjectY: number; subjectArea: number };
+  };
   colour: { corrective: boolean; look?: { saturation?: number; reason: string } };
   audio: { compress: boolean; music?: string };
   assets: { allowed: boolean };
@@ -112,7 +131,7 @@ export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
   return upper < lower ? 'upper' : 'lower';
 }
 
-export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[] }[]; understanding?: Understanding } = {}): Strategy {
+export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[]; audio?: { bpm?: number; mood?: string; energy?: string } }[]; understanding?: Understanding } = {}): Strategy {
   const g = intent.genre, P = POLICY[g], c = intent.constraints ?? {};
   const decisions: Strategy['decisions'] = [];
   const open: string[] = [];
@@ -121,14 +140,16 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
 
   // Captions: only from trustworthy timing, and in the band that covers the fewest heads (faces, pose
   // heads, tops of person boxes) — bodies may sit under captions, faces may not.
-  let position = captionBand(a);
+  const capObj = typeof c.captions === 'object' && c.captions !== null ? c.captions : undefined;
+  const capBool = typeof c.captions === 'boolean' ? c.captions : capObj?.burn ?? (capObj?.style === 'none' ? false : undefined);
+  let position: 'upper' | 'lower' = capObj?.pos && capObj.pos !== 'middle' ? capObj.pos : captionBand(a);
   const u = opts.understanding;
   // Phase 11: captions follow the content (speech present, not already captioned) — genre only when no evidence.
-  let burn = c.captions ?? (u ? u.captions.needed : P.captions);
-  let capReason = c.captions !== undefined ? 'explicit user instruction' : u ? u.captions.reason : `${g} policy`;
+  let burn = capBool ?? (u ? u.captions.needed : P.captions);
+  let capReason = capBool !== undefined || capObj ? 'explicit user instruction' : u ? u.captions.reason : `${g} policy`;
   if (!words.length) { burn = false; capReason = 'no transcript'; }
-  else if (opts.transcriptUnverified && c.captions === undefined) { burn = false; capReason = `transcript from ${opts.transcriptUnverified}, whose measured accuracy is too low to burn unreviewed captions`; open.push(`captions: review the ${opts.transcriptUnverified} transcript (or import subtitles), then set captions:true`); }
-  else if (opts.transcriptApprox && c.captions === undefined) { burn = false; capReason = 'transcript timing is approximate (segment-level): captions would drift — import subtitles or confirm captions explicitly'; open.push('captions: transcript timing is approximate; confirm or provide subtitles'); }
+  else if (opts.transcriptUnverified && capBool === undefined) { burn = false; capReason = `transcript from ${opts.transcriptUnverified}, whose measured accuracy is too low to burn unreviewed captions`; open.push(`captions: review the ${opts.transcriptUnverified} transcript (or import subtitles), then set captions:true`); }
+  else if (opts.transcriptApprox && capBool === undefined) { burn = false; capReason = 'transcript timing is approximate (segment-level): captions would drift — import subtitles or confirm captions explicitly'; open.push('captions: transcript timing is approximate; confirm or provide subtitles'); }
 
   const zoomsAllowed = user(c.zooms, P.zoomPerMin > 0, 'zooms');
   const graphicsAllowed = user(c.graphics, P.graphics.length > 0, 'graphics');
@@ -145,7 +166,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     cpmGoal = Math.max(lo, Math.min(hi, r.pacing.cutsPerMinute));
     say(`pacing goal ${cpmGoal} cuts/min`, `reference measures ${r.pacing.cutsPerMinute}; clamped to the ${g} range ${lo}–${hi} rather than copied`, 'reference');
     if (r.pacing.medianShotSec < 2.5) { pause = Math.max(0.4, pause - 0.2); say(`remove pauses over ${pause} s`, `reference median shot ${r.pacing.medianShotSec} s is brisk`, 'reference'); }
-    if (r.typography && burn && c.captions === undefined && r.typography.position !== 'middle' && !(r.typography.position === 'lower' && position === 'upper')) {
+    if (r.typography && burn && !capObj && capBool === undefined && r.typography.position !== 'middle' && !(r.typography.position === 'lower' && position === 'upper')) {
       position = r.typography.position;
       say(`captions ${r.typography.position}`, `reference text sits ${r.typography.position}; subject placement allows it`, 'reference');
     }
@@ -153,14 +174,28 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
       if (c.allowLook) look = { saturation: Math.max(-0.2, Math.min(0.2, Math.round((r.colour.saturation - 0.35) * 100) / 100)), reason: `reference saturation ${r.colour.saturation} (look allowed by user; bounded to ±0.2)` };
       else open.push(`colour look: reference saturation ${r.colour.saturation}, warmth ${r.colour.warmth} — not applied (looks need allowLook)`);
     }
+    if (r.motion.cameraMovingShare >= 0.35) {
+      say(`camera motion energy (${Math.round(r.motion.cameraMovingShare * 100)}% moving)`, `reference uses active camera movement (pan ${r.motion.cameraPanSpeed} w/s)`, 'reference');
+    }
   }
   say(`captions ${burn ? `burned, ${position}` : 'off'}`, capReason, c.captions !== undefined ? 'user' : 'policy');
   pause = user(undefined, pause, 'pause threshold');
-  // Framing (Phase 7): the active speaker when several faces share the screen, else the primary subject.
+  // Framing (Phase 7 + Phase 17): active speaker / primary subject + eyeline anchor + section shot ladder.
   const sp = a.inferred.speakers;
   const turns = sp?.segments.length ?? 0, voices = new Set(sp?.segments.map((x) => x.track)).size;
-  const framing: Strategy['framing'] = sp && voices >= 2 ? { mode: 'active-speaker', reason: `${turns} speaking turns by ${voices} faces (mouth movement during speech)` }
-    : a.inferred.subjects?.primary ? { mode: 'primary-subject', reason: `primary subject ${a.inferred.subjects.primary}` } : { mode: 'centre', reason: 'no tracked subject' };
+  const faceList = (a.observed.faces ?? []).flatMap((f) => f.boxes).filter((b) => (b.conf ?? 0.5) >= 0.4);
+  const eyeline = faceList.length ? Math.round((faceList.reduce((s, b) => s + (b.y + b.h * 0.35), 0) / faceList.length) * 1000) / 1000 : a.inferred.presenter?.eyeLine;
+  const sectionPlan = zoomsAllowed && u?.segments?.length
+    ? u.segments.filter((seg) => seg.t1 - seg.t0 >= 1.8).slice(0, 8).map((seg, idx) => {
+        const shot = sectionShotScale(seg.purpose.label, idx, opts.reference?.shotDistribution, a.asset.w);
+        return { section: seg.id, at: [seg.t0, seg.t1] as [number, number], shot, scale: SHOT_SCALE[shot] };
+      })
+    : undefined;
+  const framing: Strategy['framing'] = sp && voices >= 2
+    ? { mode: 'active-speaker', reason: `${turns} speaking turns by ${voices} faces (mouth movement during speech)`, ...(eyeline !== undefined && { eyeline }), ...(sectionPlan?.length && { sectionPlan }), ...(opts.reference?.composition && { referenceComposition: opts.reference.composition }) }
+    : a.inferred.subjects?.primary
+      ? { mode: 'primary-subject', reason: `primary subject ${a.inferred.subjects.primary}`, ...(eyeline !== undefined && { eyeline }), ...(sectionPlan?.length && { sectionPlan }), ...(opts.reference?.composition && { referenceComposition: opts.reference.composition }) }
+      : { mode: 'centre', reason: 'no tracked subject', ...(eyeline !== undefined && { eyeline }), ...(sectionPlan?.length && { sectionPlan }), ...(opts.reference?.composition && { referenceComposition: opts.reference.composition }) };
   say(`framing: ${framing.mode}`, framing.reason, 'footage');
   for (const r of sp?.recommendations ?? []) open.push(`split screen ${r.at[0]}–${r.at[1]} s: ${r.reason} (not applied automatically)`);
   // SFX: only on graphic entrances, only for genres whose graphics carry information, never by default elsewhere.
@@ -174,11 +209,17 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     if (sd.understanding.retakes || sd.understanding.fillers || sd.understanding.stutters) say(`clean speech: ${sd.understanding.retakes} retake(s), ${sd.understanding.fillers} filler(s), ${sd.understanding.stutters} stutter(s) removed`, 'a restarted line keeps only its final take', 'footage');
     open.push(...sd.unresolved);
   }
-  // Music (Phase 8): only authorized library tracks; applied only when the user asked for automatic music.
-  const tracks = opts.music ?? [];
+  // Music (Phase 8 + Phase 17): match mood & tempo metadata against genre/tone when auto-selecting.
+  const rawTracks = opts.music ?? [];
+  const targetMoods = g === 'cinematic' ? ['dramatic', 'calm'] : g === 'product' ? ['tech', 'upbeat'] : g === 'sports' ? ['upbeat', 'dramatic'] : ['calm', 'tech', 'neutral'];
+  const tracks = [...rawTracks].sort((x, y) => {
+    const sx = (x.audio?.mood && targetMoods.includes(x.audio.mood) ? 2 : 0) + (x.tags.some((t) => targetMoods.includes(t)) ? 1 : 0);
+    const sy = (y.audio?.mood && targetMoods.includes(y.audio.mood) ? 2 : 0) + (y.tags.some((t) => targetMoods.includes(t)) ? 1 : 0);
+    return sy - sx;
+  });
   let autoMusic: string | undefined;
   if (c.music === false) say('no music', 'music explicitly declined by user', 'user');
-  else if (c.music === 'auto') { autoMusic = tracks[0]?.id; if (autoMusic) say(`music: ${autoMusic}`, 'music:auto requested; first authorized track in the library', 'user'); else open.push('music: auto requested but the library has no track with a verified licence'); }
+  else if (c.music === 'auto') { autoMusic = tracks[0]?.id; if (autoMusic) say(`music: ${autoMusic}`, `music:auto matched track${tracks[0]?.audio?.mood ? ` (${tracks[0].audio.mood}${tracks[0].audio.bpm ? `, ${tracks[0].audio.bpm} BPM` : ''})` : ''}`, 'user'); else open.push('music: auto requested but the library has no track with a verified licence'); }
   else if (!c.music && tracks.length && g !== 'cinematic' && !c.minimal) open.push(`music: ${tracks.length} authorized track(s) available (${tracks.slice(0, 3).map((t) => t.id).join(', ')}); not applied without a choice`);
   // Phase 11: what each segment needs; missing genuine assets become questions, never substitutes.
   if (u) {
@@ -211,12 +252,24 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     zooms: { allowed: zoomsAllowed, perMinute: zoomsAllowed ? P.zoomPerMin : 0, on: zoomsAllowed ? P.zoomOn : 'none' },
     jumpCuts: zoomsAllowed ? P.jump : 'leave',
     graphics: { allowed: graphicsAllowed, kinds: graphicsAllowed ? P.graphics : [] },
-    captions: { burn, position, reason: capReason },
+    captions: {
+      burn,
+      position,
+      reason: capReason,
+      ...(capObj?.style && { style: capObj.style }),
+      ...(capObj?.emphasis !== undefined && { emphasis: capObj.emphasis }),
+      ...(capObj?.emphasisWords && { emphasisWords: capObj.emphasisWords }),
+      ...(capObj?.color && { color: capObj.color }),
+      ...(capObj?.accent && { accent: capObj.accent }),
+      ...(capObj?.font && { font: capObj.font }),
+      ...(capObj?.size !== undefined && { size: capObj.size }),
+      ...(capObj?.upper !== undefined && { upper: capObj.upper }),
+    },
     transitions: { allowed: transitionsAllowed, kinds: transitionsAllowed ? (P.transitions.length ? P.transitions : ['fade']) : [] },
     sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
     design,
-    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, opportunities: u.opportunities.slice(0, 60) } }),
+    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, segments: u.segments, opportunities: u.opportunities.slice(0, 60) } }),
     colour: { corrective: true, ...(look && { look }) },
     audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (typeof c.music === 'string' && c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? (c.music as string) }) },
     ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),

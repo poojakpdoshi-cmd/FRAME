@@ -34,6 +34,7 @@ export interface Opportunity {
   priority: 'essential' | 'recommended' | 'optional'; confidence: number; evidence: string[];
   /** What the audience needs to see; genuine = must be a real capture of the product (never generated). */
   need?: { describe: string; query: string; genuine: boolean; found?: { asset: string; score: number; kind: string; matched: string[] } };
+  cta?: { title: string; subtitle?: string };
   treatment: string; alternatives: string[];
 }
 export interface StructuredGoal { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string }
@@ -142,6 +143,18 @@ export function segmentContent(words: W[], a: FootageAnalysis, opts: { products?
   });
 }
 
+/** Derive concise end-card headline + subtitle directly from spoken CTA text. */
+export function ctaWording(text: string, product?: string): { title: string; subtitle?: string } {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const hasLinkBio = /\blink in\b/i.test(cleaned);
+  const actMatch = /\b(try|follow|subscribe|check out|download|start|get|visit|save|share|comment)\b(?:\s+([A-Za-z0-9_-]+(?:\s+[A-Za-z0-9_-]+)?))?/i.exec(cleaned);
+  const verb = actMatch?.[1] ? actMatch[1][0]!.toUpperCase() + actMatch[1]!.slice(1).toLowerCase() : 'Learn More';
+  const obj = actMatch?.[2] && !/^(this|it|now|today|for|below|to)$/i.test(actMatch[2]) ? actMatch[2].replace(/[.!?,]+$/, '') : (product ?? '');
+  const title = obj && !verb.toLowerCase().includes(obj.toLowerCase()) ? `${verb} ${obj}`.slice(0, 32) : (product ? `Try ${product}` : verb);
+  const subtitle = hasLinkBio ? 'Link in bio' : /\bcomment\b/i.test(cleaned) ? 'Drop a comment below' : undefined;
+  return { title, ...(subtitle && { subtitle }) };
+}
+
 /** Library entries that may stand for a real product interface: a genuine capture with a recorded licence. */
 const genuineCapture = (e: LibraryEntry) => e.genuine === true && e.licence.status !== 'unknown';
 
@@ -180,20 +193,40 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
         identity: { purpose: 'introduce the presenter or brand', treatment: 'lower_third name card' },
       };
       const entry = trMap[s.purpose.label]!;
-      add({ segment: s.id, at, kind: 'motion-graphic', purpose: entry.purpose, priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, treatment: entry.treatment, alternatives: ['caption emphasis only', 'no graphic'] });
+      let conceptNeed: Opportunity['need'] | undefined;
+      if (s.purpose.label === 'concept' || s.purpose.label === 'comparison') {
+        const kw = s.text.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter((w) => w.length > 3).slice(0, 5).join(' ');
+        if (kw) {
+          const hits = search(library, `${prod ?? ''} ${kw}`, { max: 3, usableOnly: true }).filter((h) => h.score >= 0.35);
+          const hit = hits[0] ? { h: hits[0], e: library.find((x) => x.id === hits[0]!.id)! } : undefined;
+          conceptNeed = {
+            describe: `an illustrative visual or diagram supporting: ${kw}`,
+            query: kw,
+            genuine: false,
+            ...(hit && { found: { asset: hit.e.id, score: hit.h.score, kind: hit.e.kind, matched: hit.h.matched } }),
+          };
+        }
+      }
+      add({ segment: s.id, at, kind: 'motion-graphic', purpose: entry.purpose, priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, ...(conceptNeed && { need: conceptNeed }), treatment: entry.treatment, alternatives: ['caption emphasis only', 'no graphic'] });
     }
     if (s.purpose.label === 'cta') {
       const idx = segs.indexOf(s);
+      const cta = ctaWording(s.text, prod);
       if (idx < segs.length - 1 && segs.length >= 3 && idx < Math.floor(segs.length * 0.75)) {
-        add({ segment: s.id, at, kind: 'restructure', priority: 'recommended', confidence: 0.72, evidence: ['CTA appears mid-video instead of near the ending'], purpose: 'move call-to-action to the closing beat', treatment: 'reorder segment to finale or place end_card at the end', alternatives: ['keep order if intentional'] });
+        add({ segment: s.id, at, kind: 'restructure', priority: 'recommended', confidence: 0.72, evidence: ['CTA appears mid-video instead of near the ending'], cta, purpose: 'move call-to-action to the closing beat', treatment: 'reorder segment to finale or place end_card at the end', alternatives: ['keep order if intentional'] });
       } else {
-        add({ segment: s.id, at, kind: 'cta', priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, purpose: 'close with a clear action card', treatment: 'end_card closing CTA', alternatives: ['caption emphasis'] });
+        add({ segment: s.id, at, kind: 'cta', priority: 'recommended', confidence: s.purpose.confidence, evidence: s.purpose.evidence, cta, purpose: 'close with a clear action card', treatment: 'end_card closing CTA', alternatives: ['caption emphasis'] });
       }
     }
     // 3. What is already on screen, or speech-free visual moments, should stay uncovered and unmoved.
     if (s.visible.showsScreen) add({ segment: s.id, at, kind: 'preserve', purpose: 'the footage already shows the information: do not cover it with graphics or zooms', priority: 'essential', confidence: 0.75, evidence: [`scene ${s.visible.scene ?? '?'}, ${s.visible.screenText} OCR words`], treatment: 'no overlays; captions only outside the text area', alternatives: ['zoom into the relevant region'] });
     else if (s.purpose.label === 'ambient' && (s.visible.motion >= 6 || ['scenery', 'performance', 'sports'].includes(s.visible.scene ?? ''))) add({ segment: s.id, at, kind: 'preserve', purpose: 'a speech-free visual moment carries itself: keep it uninterrupted', priority: 'recommended', confidence: 0.6, evidence: [`no speech, motion ${s.visible.motion}, scene ${s.visible.scene ?? '?'}`], treatment: 'no graphics, captions or punch-ins', alternatives: ['music cue', 'trim if pacing demands'] });
-    // 4. A long talking stretch with nothing else to show: an optional emphasis, never forced.
+    // 4. Negative-space composition opportunity when camera frames an off-centre subject or quiet upper zone (#55).
+    const quietZone = (a.inferred.quietRegions ?? []).find((q) => q.w * q.h >= 0.12 && q.activity < 0.2);
+    if (quietZone && s.visible.presenter && !s.visible.showsScreen && !ops.some((o) => o.segment === s.id)) {
+      add({ segment: s.id, at, kind: 'layout', purpose: `place a concise visual note in the quiet negative space (${Math.round(quietZone.w * 100)}×${Math.round(quietZone.h * 100)}% clean area)`, priority: 'optional', confidence: 0.55, evidence: [`quiet region at (${quietZone.x}, ${quietZone.y}) activity ${quietZone.activity}`], treatment: 'place:"free" graphic or lower/upper clean band aligned away from presenter', alternatives: ['crop tighter with shot framing to remove dead space'] });
+    }
+    // 5. A long talking stretch with nothing else to show: an optional emphasis, never forced.
     if (s.text && s.t1 - s.t0 >= 8 && !ops.some((o) => o.segment === s.id && o.kind !== 'preserve')) add({ segment: s.id, at, kind: 'emphasis', purpose: 'vary a long static stretch', priority: 'optional', confidence: 0.45, evidence: [`${r2(s.t1 - s.t0)} s of speech without other visual support`], treatment: 'one restrained punch-in on a sentence start', alternatives: ['leave as is'] });
   }
   // Captions: sound-off viewing needs them when there is speech, unless the footage already carries them.

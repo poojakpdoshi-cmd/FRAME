@@ -28,6 +28,8 @@ export interface EncParams {
   scale: number;
   /** FFmpeg has zscale (zimg): exact colour-space conversion and HDR tone mapping. */
   zscale?: boolean;
+  /** Optional relative .trf filenames in `work` for two-pass vidstab stabilization per clip id. */
+  vidstab?: Map<string, string>;
 }
 
 export interface Unit {
@@ -81,7 +83,7 @@ export function followExpr(keys: { t: number; v: number }[], T: string): string 
   return `if(lt(${T},${n3(keys[0]!.t)}),${n3(keys[0]!.v)},${e})`;
 }
 
-function fitChain(fit: Clip['fit'], W: number, H: number, cx: number, cy: number, bg: string, id: string, follow?: { c: Clip }): string {
+function fitChain(fit: Clip['fit'], W: number, H: number, cx: number, cy: number, bg: string, id: string, follow?: { c: Clip; staticOpticalZoom?: boolean }): string {
   if (fit === 'contain') return `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=${bg.replace('#', '0x')},setsar=1`;
   if (fit === 'blur') {
     const bw = even(W / 4);
@@ -94,6 +96,20 @@ function fitChain(fit: Clip['fit'], W: number, H: number, cx: number, cy: number
     const T = `(${n3(follow!.c.in)}+t*${n3(follow!.c.speed)})`;
     const ex = followExpr(f.map((k) => ({ t: k.t, v: k.cx })), T), ey = followExpr(f.map((k) => ({ t: k.t, v: k.cy })), T);
     return `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${W}:${H}:'(iw-${W})*(${ex})':'(ih-${H})*(${ey})',setsar=1`;
+  }
+  if (follow?.staticOpticalZoom && follow.c.base > 1) {
+    // Crop directly inside full-res source pixels around focus point before final Lanczos scale.
+    const B = n3(follow.c.base);
+    const fx = n3(follow.c.focus?.x ?? 0.5);
+    const fy = n3(follow.c.focus?.y ?? 0.45);
+    const ar = n3(W / H);
+    const bw = `if(gt(iw/ih,${ar}),ih*${ar},iw)`;
+    const bh = `if(gt(iw/ih,${ar}),ih,iw/${ar})`;
+    const x0 = `(iw-(${bw}))*${n3(cx)}`;
+    const y0 = `(ih-(${bh}))*${n3(cy)}`;
+    const x = `(${x0})+${fx}*(${bw})*(1-1/${B})`;
+    const y = `(${y0})+${fy}*(${bh})*(1-1/${B})`;
+    return `crop=w='max(2,trunc((${bw})/${B}/2)*2)':h='max(2,trunc((${bh})/${B}/2)*2)':x='max(0,min(iw-ow,${x}))':y='max(0,min(ih-oh,${y}))',scale=${W}:${H}:flags=lanczos,setsar=1`;
   }
   return `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${W}:${H}:(iw-${W})*${n3(cx)}:(ih-${H})*${n3(cy)},setsar=1`;
 }
@@ -182,12 +198,22 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       chain.push(`fps=${fps}`);
     }
     if (c.stabilize && m.kind === 'video' && !isFreeze) {
-      const rx = Math.min(64, Math.max(16, Math.round(((c.stabilize.shakiness ?? 5) * 4) / 16) * 16));
-      chain.push(`deshake=rx=${rx}:ry=${rx}:edge=clamp`);
+      const trf = enc.vidstab?.get(c.id);
+      if (trf) {
+        const sm = Math.min(40, Math.max(2, Math.round(c.stabilize.smoothing ?? 10)));
+        chain.push(`vidstabtransform=input=${trf}:smoothing=${sm}:optzoom=1`);
+      } else {
+        const rx = Math.min(64, Math.max(16, Math.round(((c.stabilize.shakiness ?? 5) * 4) / 16) * 16));
+        chain.push(`deshake=rx=${rx}:ry=${rx}:edge=clamp`);
+      }
     }
-    chain.push(fitChain(c.fit, W, H, c.cx, c.cy, tl.settings.bg, `c${j}`, { c }));
-    const z = zoomExpr(c, p.frames, fps);
+    const opticalStatic = c.fit === 'cover' && c.base > 1 && !c.follow?.length && !c.zoom.length && c.push === 0;
+    chain.push(fitChain(c.fit, W, H, c.cx, c.cy, tl.settings.bg, `c${j}`, { c, ...(opticalStatic && { staticOpticalZoom: true }) }));
+    const z = opticalStatic ? undefined : zoomExpr(c, p.frames, fps);
     if (z) chain.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
+    if (c.fit === 'cover' && (c.base >= 1.28 || c.zoom.some((zm) => zm.to >= 1.28))) {
+      chain.push('unsharp=3:3:0.45:3:3:0.0');
+    }
     const fx = compileFx(c, W, H, fps, tl.settings.bg, p.frames, `c${j}`, maskFiles);
     if (fx) chain.push(fx);
     const detectedCS = m.colorSpace && m.colorSpace !== 'bt709' ? m.colorSpace : undefined;
@@ -208,10 +234,42 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const off = (p.startFrame - unit.startFrame) / fps;
     const d = p.transFrames / fps;
     const rawTr = p.clip.trans?.type ?? 'fade';
+    const trEase = p.clip.trans?.ease ?? 'linear';
+    const Pe = trEase === 'io' ? '(if(lt(P,0.5),4*pow(P,3),1-pow(2-2*P,3)/2))' : trEase === 'out' ? '(1-pow(1-P,3))' : 'P';
+    const feather = Math.max(0, Math.min(0.3, p.clip.trans?.feather ?? 0));
+    const softMix = (normExpr: string) => {
+      const f = Math.max(0.015, feather);
+      const m = `clip((${Pe}*(1+${n3(f)})-(${normExpr}))/${n3(f)},0,1)`;
+      return `A*(1-${m})+B*${m}`;
+    };
     if (rawTr === 'wipe-circle') {
-      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='if(lt(hypot(X-W/2,Y-H/2),P*hypot(W/2,H/2)),B,A)':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+      const expr = feather > 0.001
+        ? softMix('hypot(X-W/2,Y-H/2)/hypot(W/2,H/2)')
+        : `if(lt(hypot(X-W/2,Y-H/2),${Pe}*hypot(W/2,H/2)),B,A)`;
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='${expr}':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
     } else if (rawTr === 'wipe-diagonal') {
-      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='if(lt(X/W+Y/H,2*P),B,A)':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+      const expr = feather > 0.001
+        ? softMix('(X/W+Y/H)/2')
+        : `if(lt(X/W+Y/H,2*${Pe}),B,A)`;
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='${expr}':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else if (rawTr === 'wipe-radial') {
+      const expr = softMix('(atan2(Y-H/2,X-W/2)+PI)/(2*PI)');
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='${expr}':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else if (rawTr === 'wipe-split') {
+      const expr = softMix('abs(X-W/2)/(W/2)');
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='${expr}':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else if (rawTr === 'wipe-band') {
+      const expr = softMix('abs(Y-H/2)/(H/2)');
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='${expr}':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else if (rawTr === 'bumper-flash') {
+      if (p.clip.trans?.bumperColor) {
+        const bCol = p.clip.trans.bumperColor.replace('#', '0x');
+        g.push(`[${cur}][v${j}]xfade=transition=fade:duration=${n3(d)}:offset=${n3(off)}[xb${j}]`);
+        g.push(`color=c=${bCol}@0.75:s=${W}x${H}:r=${fps}:d=${n3(d)},format=yuva420p,fade=t=in:st=0:d=${n3(d / 2)}:alpha=1,fade=t=out:st=${n3(d / 2)}:d=${n3(d / 2)}:alpha=1,setpts=PTS-STARTPTS+${n3(off)}/TB[bm${j}]`);
+        g.push(`[xb${j}][bm${j}]overlay=eof_action=pass:enable='between(t,${n3(off)},${n3(off + d)})'[x${j}]`);
+      } else {
+        g.push(`[${cur}][v${j}]xfade=transition=fadewhite:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+      }
     } else {
       const tr = rawTr === 'luma' ? 'fadegrays' : rawTr;
       g.push(`[${cur}][v${j}]xfade=transition=${tr}:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
@@ -233,10 +291,33 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const frames = Math.round(len * fps);
     if (m.kind === 'image') inputs.push('-loop', '1', '-framerate', String(fps), '-t', n3(len + 0.5), '-i', m.path);
     else inputs.push('-ss', n3(b.in + (s - T)), '-t', n3(len + 0.5), '-i', m.path);
+    const motionD = Math.min(0.28, b.d * 0.25);
+    const enterStyle = b.enter ?? 'fade';
+    const exitStyle = b.exit ?? 'fade';
+    const extraFx: Effect[] = [];
+    if (!b.scene && (enterStyle !== 'fade' || exitStyle !== 'fade')) {
+      const kfKeys: { t: number; s?: number; x?: number; y?: number; o?: number; e?: 'out' | 'in' }[] = [];
+      if (enterStyle === 'scale') kfKeys.push({ t: 0, s: 0.9, o: 0 }, { t: motionD, s: 1, o: 1, e: 'out' });
+      else if (enterStyle === 'slide-up') kfKeys.push({ t: 0, y: 0.08, o: 0 }, { t: motionD, y: 0, o: 1, e: 'out' });
+      else if (enterStyle === 'slide-left') kfKeys.push({ t: 0, x: 0.08, o: 0 }, { t: motionD, x: 0, o: 1, e: 'out' });
+      if (exitStyle === 'scale' || exitStyle === 'slide-down' || exitStyle === 'slide-right') {
+        const tEx = Math.max(motionD + 0.01, b.d - motionD);
+        if (!kfKeys.length) kfKeys.push({ t: 0, s: 1, x: 0, y: 0, o: 1 });
+        kfKeys.push({ t: tEx, s: 1, x: 0, y: 0, o: 1 });
+        if (exitStyle === 'scale') kfKeys.push({ t: b.d, s: 0.94, o: 0, e: 'in' });
+        else if (exitStyle === 'slide-down') kfKeys.push({ t: b.d, y: 0.08, o: 0, e: 'in' });
+        else if (exitStyle === 'slide-right') kfKeys.push({ t: b.d, x: 0.08, o: 0, e: 'in' });
+      }
+      if (kfKeys.length) extraFx.push({ type: 'kf', keys: kfKeys });
+      if (enterStyle === 'wipe') {
+        extraFx.push({ type: 'mask', shape: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, feather: 0.01, invert: false, reveal: { at: 0, d: motionD, e: 'out', from: 'left' } });
+      }
+    }
+    const mergedFx = extraFx.length ? [...(b.fx ?? []), ...extraFx] : b.fx;
     const fades: string[] = [];
-    if (!b.scene && T >= U0 - 1e-6) fades.push(`fade=t=in:st=0:d=0.12:alpha=1`);
-    if (!b.scene && T + b.d <= U1 + 1e-6) fades.push(`fade=t=out:st=${n3(Math.max(0, len - 0.12))}:d=0.12:alpha=1`);
-    const overlayFx = compileOverlayFx(b.fx, W, H, fps, frames, `b${bi}`, s - T, maskFiles);
+    if (!b.scene && enterStyle === 'fade' && T >= U0 - 1e-6) fades.push(`fade=t=in:st=0:d=0.12:alpha=1`);
+    if (!b.scene && exitStyle === 'fade' && T + b.d <= U1 + 1e-6) fades.push(`fade=t=out:st=${n3(Math.max(0, len - 0.12))}:d=0.12:alpha=1`);
+    const overlayFx = compileOverlayFx(mergedFx, W, H, fps, frames, `b${bi}`, s - T, maskFiles);
     const sw = b.scene && even(W * b.scene.w), sh = b.scene && even(H * b.scene.h);
     const rad = b.scene?.radius && sw && sh ? Math.min(Math.round(b.scene.radius), Math.floor(Math.min(sw, sh) / 2)) : 0;
     const sc = b.scene?.crop;

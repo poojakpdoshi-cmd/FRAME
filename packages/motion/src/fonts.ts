@@ -194,6 +194,22 @@ export function stageFonts(fonts: ResolvedFont[], dir: string): string {
   return out;
 }
 
+export const OFL_FONT_PACK: { family: string; role: FontRole; licence: string; source: string; notes: string }[] = [
+  { family: 'Inter', role: 'regular', licence: 'OFL-1.1', source: 'fonts.google.com/specimen/Inter', notes: 'Clean UI & body sans-serif' },
+  { family: 'Montserrat', role: 'heavy', licence: 'OFL-1.1', source: 'fonts.google.com/specimen/Montserrat', notes: 'Geometric bold/extrabold display headlines' },
+  { family: 'Bebas Neue', role: 'display', licence: 'OFL-1.1', source: 'fonts.google.com/specimen/Bebas+Neue', notes: 'High-impact condensed all-caps hooks' },
+  { family: 'Fraunces', role: 'serif', licence: 'OFL-1.1', source: 'fonts.google.com/specimen/Fraunces', notes: 'Editorial/documentary display serif' },
+  { family: 'JetBrains Mono', role: 'mono', licence: 'OFL-1.0', source: 'fonts.google.com/specimen/JetBrains+Mono', notes: 'Technical stats, code and timestamps' },
+];
+
+/** Report which typographic roles resolve to a locally installed font vs system fallback. */
+export function discoverFontFamilies(): { role: FontRole; family: string; installed: boolean; file?: string }[] {
+  return FONT_ROLES.map((role) => {
+    const r = resolveFont(role);
+    return { role, family: r.name, installed: !!r.file, ...(r.file && { file: r.file }) };
+  });
+}
+
 export function resetFontIndex(): void {
   index = undefined;
 }

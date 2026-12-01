@@ -13,7 +13,7 @@ Apply when underscoring product demos, vlogs, commercials, highlights, or docume
 - **Match energy & tempo to genre (`beatGrid`)**:
   - *Product/Commercial (`95–128 BPM`)*: clean rhythmic drive, tight transient clarity without busy vocals competing against speaker.
   - *Editorial/Documentary (`65–95 BPM`)*: sparse underscore, slow phrasing, minimal percussion.
-- **Lock key entrances to musical pulse**: Extract `beatGrid` (`bpm`, `beats`, `downbeats`) and snap major title reveals, UI transitions, or section switches (`b:N` anchor or `snap: true`) to the nearest downbeat within `±80 ms` without breaking spoken word boundaries.
+- **Lock key entrances, swells & endings to musical pulse**: Extract `beatGrid` (`bpm`, `beats`, `downbeats`) and classify audio moods on import (`classifyAudioMood`). Snap major title reveals, UI transitions, or section switches (`b:N` anchor or `snap: true`) to the nearest downbeat within `±80 ms` without breaking spoken word boundaries, lift energy cleanly across transitions with `swellAt`, and end cleanly on a bar boundary via `resolveEnd: true` (`qsin` tail fade).
 - **Protect speech intelligibility (`music-masks-speech`)**: Keep bed in gaps at least `>= 6 dB` below speech median (`-24` to `-30 LUFS` under voice).
 
 ## Common Failure Patterns

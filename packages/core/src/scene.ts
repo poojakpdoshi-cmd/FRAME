@@ -1,5 +1,5 @@
-import { arr, bool, num, obj, oneOf, str, union, type Infer } from './schema.ts';
-import { EASES } from './effects.ts';
+import { arr, bool, num, obj, oneOf, str, union, Schema, type Infer } from './schema.ts';
+import { EASES, type Ease } from './effects.ts';
 
 const id = str({ min: 1, max: 64, pattern: /^[A-Za-z][\w-]*$/ });
 const seconds = num({ min: 0, max: 60 });
@@ -11,8 +11,23 @@ const motion = {
   x: offset.optional(), y: offset.optional(), s: num({ min: .05, max: 5 }).optional(),
   r: num({ min: -360, max: 360 }).optional(),
 };
-// One easing vocabulary for effects, scenes and the FFmpeg/Canvas renderers.
-const easing = oneOf(EASES).optional();
+// One easing vocabulary for effects, scenes and the FFmpeg/Canvas renderers (named or parametric).
+const easeRaw = union([
+  oneOf(EASES),
+  obj({ bezier: arr(num({ min: -4, max: 5 }), { min: 4, max: 4 }) }),
+  obj({ spring: obj({ stiffness: num({ min: 10, max: 2000 }).default(220), damping: num({ min: 1, max: 200 }).default(18), mass: num({ min: 0.1, max: 20 }).default(1) }) }),
+]);
+const easeSpec = new Schema<Ease>(easeRaw.json, (v, path, issues) => {
+  const res = easeRaw.check(v, path, issues);
+  if (res && typeof res === 'object' && 'bezier' in res) {
+    const b = (res as { bezier: number[] }).bezier;
+    if (b[0]! < 0 || b[0]! > 1 || b[2]! < 0 || b[2]! > 1) {
+      issues.push({ path: `${path}.bezier`, msg: 'x1 and x2 must be in [0, 1]' });
+    }
+  }
+  return res as Ease;
+});
+const easing = easeSpec.optional();
 const cameraKey = obj({ t: seconds, ...motion, e: easing });
 const layerKey = obj({ t: localTiming, ...motion, o: num({ min: 0, max: 1 }).optional(), e: easing });
 const text = str({ min: 1, max: 800, pattern: /^[^\x00-\x09\x0b-\x1f\x7f]+$/ });

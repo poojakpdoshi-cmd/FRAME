@@ -14,7 +14,7 @@ Apply whenever showing software UI, terminal workflows, dashboards, docs, code, 
   1. *Establish (`0.6–1.0 s`)*: Brief full view or labelled context card showing where the control lives.
   2. *Focus / Zoom (`1.8–3.5 s`)*: Punch into the named ROI (`region` / `spotlight: true` / `ui` with `variant: "zoom"`), dim peripheral noise slightly, and animate cursor path to click onset (`<= 28 px` minimum effective text height on output).
   3. *Result (`1.2–2.0 s`)*: Hold steady on the outcome state or pull back as the speaker delivers the takeaway.
-- **Target by DOM/OCR labels instead of guessing coordinates**: Use `video_inspect { what: "library", action: "locate", find: "Export" }` or pass `marker: "Install"` / click `label` matching stored `regions`.
+- **Target by DOM/OCR labels instead of guessing coordinates**: Use `video_inspect { what: "library", action: "locate", find: "Export" }` or pass `marker: "Install"` / click `label` matching stored `regions`. When walking through multiple controls on one screen or several stills, author multi-region `clicks` / `regions` pans or multi-still Ken Burns `focus` beats instead of static single-crop frames (`static-product-only` flags static un-animated product stills). Note FRAME accounts for crop magnification when computing rendered optical glyph height (`unreadable-screenshot`).
 
 ## Common Failure Patterns
 - Putting a desktop landscape page inside a `54%`-wide picture card (`10 px` unreadable UI labels).

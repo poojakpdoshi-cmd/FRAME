@@ -1,5 +1,5 @@
 import {createCanvas} from '@napi-rs/canvas';
-import {ease} from './explainer-plan.ts';
+import {ease} from '../explainer/explainer-plan.ts';
 
 export function createLaunchReel(story){
   const fps=60,canvas=createCanvas(1080,1920),c=canvas.getContext('2d');

@@ -76,15 +76,35 @@ export function creativeOpportunities(tl: Timeline, words: TlWord[], opts: Edito
   return findings;
 }
 
+const GENRE_WEIGHTS: Record<string, Record<string, number>> = {
+  product: { 'visual storytelling': 1.5, 'asset relevance': 1.5, typography: 1.3, 'narrative coherence': 1.3, 'audience comprehension': 1.2 },
+  informative: { 'narrative coherence': 1.4, 'audience comprehension': 1.4, typography: 1.2, 'pacing and rhythm': 1.2 },
+  educational: { 'audience comprehension': 1.5, 'visual hierarchy': 1.3, typography: 1.3, 'narrative coherence': 1.2 },
+  cinematic: { 'colour consistency': 1.5, 'pacing and rhythm': 1.4, 'creative composition': 1.4, 'audio treatment': 1.3 },
+  podcast: { 'audio treatment': 1.5, 'subject visibility': 1.4, 'pacing and rhythm': 1.2 },
+  sports: { 'pacing and rhythm': 1.5, 'motion design': 1.3, 'creative composition': 1.3 },
+};
+
 export function creativeCritique(findings: { code: string; msg: string; evidence?: string[]; at?: [number, number]; detail?: Record<string, unknown> }[], opts: { rendered: boolean; range?: [number, number]; sources: number; analysed: number; genre?: string; hasPresenter?: boolean }) {
+  const gw = (opts.genre ? GENRE_WEIGHTS[opts.genre] : undefined) ?? {};
+  const criteria = CRITERIA.map(([name, codes, limitation]) => {
+    const matched = findings.filter((f) => codes.test(f.code));
+    const notMeasured = (!opts.rendered && /audio|colour|image quality|contrast|repetitive-framing/.test(name)) || (opts.hasPresenter === false && /subject visibility/.test(name));
+    const status = matched.length ? 'findings' : notMeasured ? 'not-measured' : 'measured';
+    const weight = gw[name] ?? 1.0;
+    const priority = weight >= 1.4 ? 'critical' : weight >= 1.1 ? 'high' : 'normal';
+    return {
+      name,
+      weight,
+      priority,
+      status,
+      findings: matched.map((f) => ({ code: f.code, ...(SUBJECTIVE_REVIEW_CODES.has(f.code) && { reviewRequired: true }), purpose: f.msg, ...(f.at && { affected: f.at }), evidence: f.evidence ?? f.detail ?? ['existing Inspector measurement'] })),
+      limitation,
+    };
+  }).sort((a, b) => (b.findings.length > 0 ? 1 : 0) - (a.findings.length > 0 ? 1 : 0) || b.weight - a.weight);
   return { schema: 'frame.critique/1', method: 'deterministic evidence-backed checks + optional multimodal review; no universal aesthetic scoring',
     scope: { encodedOutput: opts.rendered, range: opts.range ?? 'whole production', sources: opts.sources, analysed: opts.analysed, ...(opts.genre && { genre: opts.genre }) },
-    criteria: CRITERIA.map(([name, codes, limitation]) => {
-      const matched = findings.filter((f) => codes.test(f.code));
-      const notMeasured = (!opts.rendered && /audio|colour|image quality|contrast|repetitive-framing/.test(name)) || (opts.hasPresenter === false && /subject visibility/.test(name));
-      const status = matched.length ? 'findings' : notMeasured ? 'not-measured' : 'measured';
-      return { name, status, findings: matched.map((f) => ({ code: f.code, ...(SUBJECTIVE_REVIEW_CODES.has(f.code) && { reviewRequired: true }), purpose: f.msg, ...(f.at && { affected: f.at }), evidence: f.evidence ?? f.detail ?? ['existing Inspector measurement'] })), limitation };
-    }),
+    criteria,
     reviewRequired: ['complete video and audio playback', 'narrative meaning and factual context', 'audience comprehension', 'subjective alternatives and approved choices'],
     note: 'measured means no defect found by current checks (not aesthetic proof); not-measured means required input/preview was absent.' };
 }

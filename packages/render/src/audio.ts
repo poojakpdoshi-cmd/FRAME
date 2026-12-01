@@ -510,9 +510,16 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
   if (tl.music && mix.music) {
     inputs.push('-stream_loop', '-1', '-i', mix.music.path);
     const f = Math.min(tl.music.fade, total / 3);
+    const barSec = tl.music.bpm ? (60 / tl.music.bpm) * 4 : 0;
+    const fOut = tl.music.resolveEnd !== false && barSec > 0 && total > barSec * 0.75
+      ? Math.min(total / 3, Math.max(f, Math.min(barSec, 3.2)))
+      : f;
     const normShift = mix.musicLufs !== undefined && mix.musicLufs > -60 ? Math.max(-24, Math.min(18, -12 - mix.musicLufs)) : 0;
     const baseDb = tl.music.vol + normShift;
-    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(baseDb)}dB,afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - f))}:d=${n3(f)}[mus]`);
+    const swell = tl.music.swellAt?.length
+      ? `,volume='if(${tl.music.swellAt.slice(0, 12).map((t) => `between(t,${n3(Math.max(0, t - 0.6))},${n3(t + 0.6)})`).join('+')},1.33,1)':eval=frame`
+      : '';
+    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(baseDb)}dB${swell},afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - fOut))}:d=${n3(fOut)}:curve=qsin[mus]`);
     if (tl.music.duck && mix.duckEnvelope?.length) {
       // Look-ahead word-driven ducking envelope: dip 140 ms before speech, hold -12 dB (0.25x), recover over 400 ms in pauses >= 0.6 s.
       const merged: { t0: number; t1: number }[] = [];
@@ -535,6 +542,11 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
       cur = 'spm';
       buses.push('musd');
     } else buses.push('mus');
+  }
+  if (tl.master?.roomTone !== undefined) {
+    const rtDb = Math.max(-80, Math.min(-25, tl.master.roomTone));
+    g.push(`anoisesrc=c=pink:r=${SR}:s=11,highpass=f=85,lowpass=f=1800,atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(rtDb)}dB[rt]`);
+    buses.push('rt');
   }
   if (mix.sfxList) {
     inputs.push('-f', 'concat', '-safe', '0', '-i', mix.sfxList);
@@ -631,6 +643,10 @@ export interface AudioJob {
   limits?: AudioLimits;
   /** Output encoder arguments of the final pass (default: AAC; tests render PCM to compare). */
   codec?: string[];
+  /** Optional look-ahead speech spans for predictive music ducking. */
+  duckEnvelope?: { t0: number; t1: number }[];
+  /** Optional integrated loudness of music asset for bed level calibration. */
+  musicLufs?: number;
 }
 
 export interface AudioStats {
@@ -712,12 +728,14 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
   // A programme of pure digital silence (e.g. a source whose audio track is silent, with no music
   // or effects) makes loudnorm output NaN and the AAC encoder abort. Detect it on the PCM stems.
   const hasMusic = !!(music && (music.kind === 'audio' || music.audio));
-  const silent = targetLufs < 0 && !windows.length && !hasMusic && (await stemsSilent(job.work, job.signal));
+  const silent = targetLufs < 0 && !windows.length && !hasMusic && job.tl.master?.roomTone === undefined && (await stemsSilent(job.work, job.signal));
   if (job.tl.master?.twoPass && targetLufs < 0 && !silent) {
     const pass1 = finalMixArgs(job.tl, {
       speechList: 'speech.txt',
       ...(windows.length ? { sfxList: 'sfx.txt' } : {}),
       ...(music && (music.kind === 'audio' || music.audio) ? { music } : {}),
+      ...(job.duckEnvelope && { duckEnvelope: job.duckEnvelope }),
+      ...(job.musicLufs !== undefined && { musicLufs: job.musicLufs }),
       totalSamples,
       ...(job.range ? { range: job.range } : {}),
       out: '-',
@@ -738,6 +756,8 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
     speechList: 'speech.txt',
     ...(windows.length ? { sfxList: 'sfx.txt' } : {}),
     ...(music && (music.kind === 'audio' || music.audio) ? { music } : {}),
+    ...(job.duckEnvelope && { duckEnvelope: job.duckEnvelope }),
+    ...(job.musicLufs !== undefined && { musicLufs: job.musicLufs }),
     totalSamples,
     ...(job.range ? { range: job.range } : {}),
     out: job.out,

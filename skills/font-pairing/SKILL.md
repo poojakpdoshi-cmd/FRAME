@@ -24,8 +24,8 @@ Apply when establishing a production's visual voice (`constraints.design.fonts` 
 - Tiny `14–18 px` footers rendered on vertical phone exports.
 
 ## Executable FRAME Operations
-- Inspect available system/installed families with `video_help { topic: "design", schema: true }`.
-- Override fonts globally via `constraints.brand.fonts: { head: "serif", body: "regular" }` or `constraints.design: { profile: "editorial" }`, or per beat via `style: { headFamily: "display", bodyFamily: "mono" }`.
+- Inspect available system/curated OFL families (`Inter`, `Montserrat`, `Bebas Neue`, `Fraunces`, `JetBrains Mono`) via `video_help { topic: "design", schema: true }` (`installedFonts`) or `video_doctor` (`ofl-fonts` diagnostic check).
+- Override fonts globally via `constraints.brand.fonts: { head: "serif", body: "regular" }` or `constraints.design: { profile: "editorial" }` (persisted automatically inside `action: "approve"` house styles), or per beat via `style: { headFamily: "display", bodyFamily: "mono" }`.
 - In custom `scene` styles: `{ id: "kicker", font: "mono", size: 28, tracking: 0.08, upper: true, color: "$accent" }`.
 
 ## Expected Result & Verification

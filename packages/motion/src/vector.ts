@@ -630,6 +630,14 @@ export function drawVectorFrame(
         c.fillStyle = layer.fill ?? layer.color;
         c.fill();
       }
+      // Subtle top-edge specular sheen on translucent glass surfaces for material depth (#130).
+      if (kind === 'rrect' && !layer.stroke && layer.fill && /^#[0-9a-fA-F]{8}$/.test(layer.fill) && layer.fill.slice(7).toLowerCase() !== 'ff') {
+        c.save();
+        c.lineWidth = Math.max(1, 1.5 * scale);
+        c.strokeStyle = 'rgba(255,255,255,0.16)';
+        c.stroke();
+        c.restore();
+      }
       if (layer.stroke > 0) {
         c.shadowBlur = 0;
         c.lineWidth = layer.stroke;

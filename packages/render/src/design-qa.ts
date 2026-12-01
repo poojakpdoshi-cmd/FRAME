@@ -11,6 +11,7 @@
 import { layout, resolveRef, RATIOS, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { sceneRange } from '../../motion/src/scene.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { estimateGlyphHeightPx } from '../../media/src/library.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { cropCentre, sourceToOutput } from './footage-qa.ts';
 import { hasStrongSpokenHook, isRestrainedIntent } from './creative-qa.ts';
@@ -21,6 +22,12 @@ type L = { id: string; kind: string; x: number; y: number; w: number; h: number;
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const lin = (v: number) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const ratio = (a: number, b: number) => { const [x, y] = [lin(a), lin(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+const hexContrast = (a: string, b: string) => {
+  const ch = (h: string, i: number) => lin(parseInt(h.slice(i, i + 2), 16));
+  const l = (h: string) => 0.2126 * ch(h, 1) + 0.7152 * ch(h, 3) + 0.0722 * ch(h, 5);
+  const [x, y] = [l(a), l(b)].sort((p, q) => q - p);
+  return r2((x! + 0.05) / (y! + 0.05));
+};
 const overlapFrac = (a: Box, b: Box) => (Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2))) / Math.max(1e-9, b.w * b.h);
 
 /** Decode one grey frame of `file` at `t` seconds, scaled to `w`×`h`. */
@@ -98,14 +105,56 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         if (c && c.ratio < 3) add({ code: 'low-contrast-text', class: 'objective', msg: `scene ${e.id}: "${l.text!.slice(0, 40)}" measures ${c.ratio}:1 against its ground in the rendered frames around ${r2(tm)} s (needs ≥ 3:1)`, evidence: [`median of ${ms.length} decoded frames ${FW}×${FH} (${ms.map((m) => m!.ratio).join(', ')}:1); ground/glyph luma ${c.lo}–${c.hi}`], at, detail: { scene: e.id, layer: l.id, ratio: c.ratio } });
       }
     }
-    // ---- screenshot legibility at its displayed size (advisory)
+    // ---- chart label contrast against its panel background (objective below 3:1)
+    for (const l of layers as (L & { textColor?: string; mutedColor?: string })[]) {
+      if (l.kind !== 'chart') continue;
+      const panel = (layers as (L & { fill?: string; gradient?: { stops?: { color: string }[] } })[])
+        .find((q) => q !== l && q.kind !== 'text' && overlapFrac(q, l) >= 0.6);
+      const panelHex = (panel?.fill ?? panel?.gradient?.stops?.[0]?.color)?.slice(0, 7);
+      if (!panelHex || panelHex.length !== 7) continue;
+      for (const [role, col] of [['textColor', l.textColor], ['mutedColor', l.mutedColor]] as const) {
+        if (!col || col.length < 7) continue;
+        const c = hexContrast(col.slice(0, 7), panelHex);
+        if (c < 3) add({ code: 'low-contrast-chart-label', class: 'objective', msg: `scene ${e.id}/${l.id}: chart ${role} (${col}) against panel ${panelHex} measures ${c}:1 (< 3:1)`, evidence: [`chart ${role} contrast ${c}:1`], at, detail: { scene: e.id, layer: l.id, role, ratio: c } });
+      }
+    }
+    // ---- screenshot legibility at its displayed size (advisory, with automatic zoom-card fixOps)
     for (const l of layers.filter((x) => x.kind === 'image' && x.asset)) {
       const src = o.assets?.get(l.asset!);
       if (!src?.w || !src.h) continue;
-      const shown = l.fit === 'cover' ? l.w * OW : Math.min(l.w * OW, l.h * OH * (src.w / src.h));
-      const k = shown / src.w;
-      if (k < 0.45 && shown < 700) add({ code: 'unreadable-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} (${src.w} px wide) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)} %); interface text will be hard to read`, evidence: ['displayed width / source width'], at, detail: { scene: e.id, layer: l.id, scale: r2(k) } });
-      if (l.fit === 'cover' && Math.abs(l.w * OW / (l.h * OH) - src.w / src.h) > 0.15) add({ code: 'cropped-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} is cover-cropped; parts of the interface are cut`, evidence: [`box aspect ${r2((l.w * OW) / (l.h * OH))} vs source ${r2(src.w / src.h)}`], at });
+      const [srcW, srcH] = [src.w, src.h];
+      const shown = l.fit === 'cover' ? l.w * OW : Math.min(l.w * OW, l.h * OH * (srcW / srcH));
+      const shownH = l.fit === 'cover' ? l.h * OH : shown * (srcH / srcW);
+      const cropH = (l as { crop?: { h?: number } }).crop?.h;
+      const glyphPx = estimateGlyphHeightPx(shown, shownH, 120, cropH);
+      const k = shown / srcW;
+      if ((k < 0.45 && shown < 700 && (!cropH || cropH >= 0.75 || glyphPx < 22)) || (glyphPx < 14 && k < 0.65 && shown < 950)) {
+        const sf = e.spec.safe ?? { left: 0.05, top: 0.08, right: 0.11, bottom: 0.21 };
+        const safeW = Math.max(0.4, 1 - sf.left - sf.right);
+        const safeH = Math.max(0.3, 1 - sf.top - sf.bottom);
+        const cx = Math.round((sf.left + safeW / 2) * 1000) / 1000;
+        const widerW = Math.min(safeW - 0.01, Math.max(l.w * 1.45, OH > OW ? 0.83 : 0.78));
+        const newH = Math.min(safeH - 0.02, 0.62, Math.round(((widerW * OW * (srcH / srcW)) / OH) * 100) / 100);
+        const cy = Math.round(Math.min(1 - sf.bottom - newH / 2, Math.max(sf.top + newH / 2, l.y)) * 1000) / 1000;
+        add({
+          code: 'unreadable-screenshot',
+          class: 'advisory',
+          msg: `scene ${e.id}: ${l.asset} (${srcW} px wide) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)} %, est glyph ${glyphPx} px); interface text will be hard to read`,
+          evidence: ['displayed width / source width', `estimated glyph height ${glyphPx}px`],
+          at,
+          ...(widerW > l.w + 0.08 && {
+            fixOps: [{
+              op: 'scene',
+              spec: {
+                ...e.spec,
+                layers: e.spec.layers.map((sl) => (sl.id === l.id ? { ...sl, x: cx, y: cy, w: Math.round(widerW * 100) / 100, h: newH } : sl)),
+              },
+            }],
+          }),
+          detail: { scene: e.id, layer: l.id, scale: r2(k), glyphPx },
+        });
+      }
+      if (l.fit === 'cover' && Math.abs(l.w * OW / (l.h * OH) - srcW / srcH) > 0.15) add({ code: 'cropped-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} is cover-cropped; parts of the interface are cut`, evidence: [`box aspect ${r2((l.w * OW) / (l.h * OH))} vs source ${r2(srcW / srcH)}`], at });
     }
     // ---- obstruction of the presenter / subject (advisory). A full-bleed panel that re-shows the same footage in
     // its own card (split composition) does not hide the presenter.
@@ -118,7 +167,17 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       const reshown = layers.some((l) => l.kind === 'video' && l.asset === p.clip.src);
       const cover = layers.filter((l) => l.kind !== 'text' && !(reshown && l.bleed)).filter((l) => !(reshown && l.kind === 'video'));
       const f = Math.min(1, cover.reduce((s, l) => s + overlapFrac(l, box), 0));
-      if (f > 0.25) add({ code: 'composition-covers-subject', class: 'advisory', msg: `scene ${e.id} covers ${Math.round(f * 100)} % of the presenter`, evidence: [`presenter box ${r2(box.x)},${r2(box.y)} ${r2(box.w)}×${r2(box.h)} (analysis)`], at });
+      if (f > 0.25) {
+        const altY = box.y > 0.5 ? Math.max(0.16, Math.min(0.32, box.y - box.h / 2 - 0.14)) : Math.min(0.82, Math.max(0.68, box.y + box.h / 2 + 0.14));
+        add({
+          code: 'composition-covers-subject',
+          class: 'advisory',
+          msg: `scene ${e.id} covers ${Math.round(f * 100)} % of the presenter`,
+          evidence: [`presenter box ${r2(box.x)},${r2(box.y)} ${r2(box.w)}×${r2(box.h)} (analysis)`],
+          at,
+          fixOps: [{ op: 'scene', spec: { ...e.spec, layers: e.spec.layers.map((sl) => (cover.includes(sl as never) ? { ...sl, y: Math.round(altY * 100) / 100 } : sl)) } }],
+        });
+      }
     }
     // ---- reading time (advisory): on-screen words vs time visible
     const words = layers.filter((l) => l.kind === 'text').reduce((s, l) => s + (l.text ?? '').split(/\s+/).filter(Boolean).length, 0);
@@ -169,7 +228,17 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
   if (!lockedBrandDesign && !restrained) {
     for (let i = 0; i + 3 < signatures.length; i++) {
       if (signatures[i] === signatures[i + 1] && signatures[i] === signatures[i + 2] && signatures[i] === signatures[i + 3]) {
-        add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); vary treatments/profiles unless deliberate brand consistency`, evidence: [signatures[i]!], detail: { reviewRequired: true } });
+        const swapScene = when[i + 1]?.e;
+        const fixOps = swapScene ? [{
+          op: 'scene',
+          spec: {
+            ...swapScene.spec,
+            layers: swapScene.spec.layers.map((sl, li) => (li === 0 && (sl.kind === 'rect' || sl.kind === 'rrect')
+              ? { ...sl, fill: '#0F172AE8', strokeWidth: 3, strokeColor: '#38BDF8' }
+              : sl)),
+          },
+        }] : undefined;
+        add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); vary treatments/profiles unless deliberate brand consistency`, evidence: [signatures[i]!], detail: { reviewRequired: true }, ...(fixOps && { fixOps }) });
         break;
       }
     }

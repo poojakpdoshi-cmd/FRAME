@@ -12,9 +12,10 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { TmepError, hashOf } from '../../core/src/index.ts';
-import { hamming, type LibraryEntry } from '../../media/src/library.ts';
+import { hamming, estimateGlyphHeightPx, type LibraryEntry } from '../../media/src/library.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { browserCapability, captureUrl, type CaptureStep } from '../../media/src/capture.ts';
+import { extractFrameText } from '../../media/src/footage.ts';
 import type { Opportunity } from '../../story/src/understanding.ts';
 
 export interface CaptureAuth {
@@ -91,14 +92,31 @@ export async function verifyAcquired(ffmpeg: string, file: string, lib: LibraryE
   if (!g || g.length < frameSz) why.push('the file cannot be decoded');
   else {
     const nFrames = Math.floor(g.length / frameSz);
-    let maxSd = 0;
+    let maxSd = 0, maxMotion = 0;
+    let prevPx: number[] | undefined;
     for (let fi = 0; fi < nFrames; fi++) {
       const px = [...g.subarray(fi * frameSz, (fi + 1) * frameSz)];
       const m = px.reduce((s, v) => s + v, 0) / px.length;
       const sd = Math.sqrt(px.reduce((s, v) => s + (v - m) ** 2, 0) / px.length);
       if (sd > maxSd) maxSd = sd;
+      if (prevPx) {
+        const diff = px.reduce((s, v, idx) => s + Math.abs(v - prevPx![idx]!), 0) / frameSz;
+        if (diff > maxMotion) maxMotion = diff;
+      }
+      prevPx = px;
     }
     if (maxSd < 4) why.push(`blank capture (luma σ ${maxSd.toFixed(1)})`);
+    if (probe.kind === 'video' && (probe.dur ?? 0) >= 1.5 && nFrames >= 2 && maxMotion < 0.25) {
+      why.push(`static video capture (inter-frame delta ${maxMotion.toFixed(2)} < 0.25; capture an interactive flow or supply a screenshot)`);
+    }
+  }
+  if (probe.kind === 'image' && probe.w && probe.h) {
+    const shownW = Math.min(1080, probe.w);
+    const estChars = probe.w > 1800 ? 900 : 120;
+    const glyphPx = estimateGlyphHeightPx(shownW, shownW * (probe.h / probe.w), estChars);
+    if (glyphPx < 10 && probe.w > 1800) {
+      why.push(`full-viewport capture (${probe.w}×${probe.h}) scales glyphs to ~${glyphPx}px in 9:16 mobile view; capture a closer selector/region`);
+    }
   }
   return why;
 }
@@ -137,6 +155,12 @@ export async function captureFor(r: Requirement, auth: CaptureAuth, dir: string)
       ...(steps?.length && { steps }),
       ...(recordVideo && { recordVideo }),
     });
+    // Reject gated login walls or anti-bot pages unless login itself was requested.
+    const asksAuth = /\b(login|log in|sign in|password|auth)\b/i.test(`${r.describe} ${r.parts.join(' ')}`);
+    if (!asksAuth && /\b(sign in to|log in to|create an account|verify you are human|captcha|enter your password|forgot password)\b/i.test(c.text)) {
+      await fsp.rm(out, { force: true });
+      return { why: 'captured page is a login or anti-bot wall rather than the interface' };
+    }
     // The page must show what the requirement names: a product URL is not evidence of a specific screen.
     const miss = shownParts(r, c.text);
     if (miss.length) { await fsp.rm(out, { force: true }); return { why: `the captured page does not show ${miss.join(', ')}` }; }
@@ -176,6 +200,24 @@ export function shownParts(r: Pick<Requirement, 'parts'>, text: string): string[
   const parts = r.parts.map((x) => x.toLowerCase()).filter((x) => !ACTIONS.has(x) && x.length > 2);
   if (!parts.length) return [];
   return parts.filter((x) => !t.includes(x.slice(0, Math.max(4, x.length - 2))) && !fuzzyWordMatch(x, words));
+}
+
+/** Optional OCR verification on manually supplied files when Tesseract is locally available. */
+export async function verifyDeclaredOcr(ffmpeg: string, file: string, r: Pick<Requirement, 'parts' | 'describe'>, w?: number, h?: number): Promise<string | undefined> {
+  const extracted = await extractFrameText(ffmpeg, file, [0], w, h).catch(() => []);
+  const combined = extracted.map((x) => x.text).join(' ').trim();
+  if (!combined) return undefined;
+  const words = combined.split(/\s+/).filter(Boolean);
+  if (words.length < 5) return undefined;
+  const asksAuth = /\b(login|log in|sign in|password|auth)\b/i.test(`${r.describe} ${r.parts.join(' ')}`);
+  if (!asksAuth && /\b(sign in to|log in to|verify you are human|captcha|enter your password)\b/i.test(combined)) {
+    return 'OCR shows a login or anti-bot wall rather than the target interface';
+  }
+  const miss = shownParts(r, combined);
+  if (r.parts.length >= 2 && miss.length === r.parts.length) {
+    return `OCR text (${words.slice(0, 8).join(' ')}) does not match expected interface parts (${r.parts.join(', ')})`;
+  }
+  return undefined;
 }
 export function assertRequirement(acq: Acquisition | undefined, id: unknown): Requirement {
   const r = acq?.requirements.find((x) => x.id === id);

@@ -75,6 +75,45 @@ export function keywords(words: Word[], top = 12): { k: string; n: number }[] {
     .map(([k, n]) => ({ k, n }));
 }
 
+/** Extract high-signal terms (glossary, figures, mid-sentence proper nouns, top keywords) for automatic emphasis (#56). */
+export function extractEmphasisWords(words: Word[], glossary: string[] = [], limit = 10): string[] {
+  const scored = new Map<string, number>();
+  const bump = (tok: string, pts: number) => {
+    const t = tok.replace(/^[^\p{L}\p{N}%$]+|[^\p{L}\p{N}%$+]+$/gu, '');
+    if (t.length < 2 || STOPWORDS.has(t.toLowerCase())) return;
+    scored.set(t, Math.max(scored.get(t) ?? 0, pts));
+  };
+  for (const g of glossary) for (const part of g.split(/\s+/)) bump(part, 5);
+  for (let i = 0; i < words.length; i++) {
+    const raw = words[i]!.w;
+    if (/\d/.test(raw)) bump(raw, 4);
+    const prevEnd = i === 0 || /[.!?]["')\]]*$/.test(words[i - 1]!.w);
+    if (!prevEnd && /^\p{Lu}[\p{L}\p{N}-]{2,}/u.test(raw)) bump(raw, 3.5);
+  }
+  for (const k of keywords(words, limit)) bump(k.k, 2 + Math.min(2, k.n * 0.25));
+  return [...scored.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([t]) => t);
+}
+
+/** Measure per-word RMS energy and relative vocal stress (0..1) from PCM mono samples (#165). */
+export function computeWordProsody(samples: Float32Array, sampleRate: number, words: Word[]): { i: number; w: string; s: number; e: number; rmsDb: number; stress: number }[] {
+  if (!samples.length || !words.length || sampleRate <= 0) return [];
+  const dbs = words.map((w) => {
+    const i0 = Math.max(0, Math.min(samples.length - 1, Math.floor(w.s * sampleRate)));
+    const i1 = Math.max(i0 + 1, Math.min(samples.length, Math.ceil(w.e * sampleRate)));
+    let acc = 0;
+    for (let k = i0; k < i1; k++) acc += samples[k]! * samples[k]!;
+    const rms = Math.sqrt(acc / (i1 - i0));
+    return 10 * Math.log10(Math.max(1e-8, rms * rms));
+  });
+  const sorted = [...dbs].sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)] ?? -24;
+  return words.map((w, i) => {
+    const delta = dbs[i]! - med;
+    const stress = Math.round(Math.max(0, Math.min(1, delta / 8)) * 100) / 100;
+    return { i, w: w.w, s: w.s, e: w.e, rmsDb: Math.round(dbs[i]! * 10) / 10, stress };
+  });
+}
+
 /** Score a sentence for inclusion in a short edit (information density heuristics). */
 export function scoreSentence(s: Sentence, words: Word[], kw: Set<string>): number {
   const ws = words.slice(s.w0, s.w1 + 1);

@@ -42,6 +42,12 @@ export interface Zoom {
 export interface Transition {
   type: string;
   d: number;
+  /** Parametric curve applied to transition progress (supported by custom wipes/bumpers). */
+  ease?: 'linear' | 'io' | 'out';
+  /** Soft edge feather fraction (0..0.3) for geometric wipe transitions. */
+  feather?: number;
+  /** Flash/bumper tint hex colour (#RRGGBB) for bumper-flash transitions. */
+  bumperColor?: string;
   /** Handle footage this transition added to the previous clip's out / this clip's in (s), so it can be reverted. */
   hOut?: number;
   hIn?: number;
@@ -74,6 +80,8 @@ export interface AudioMaster {
   lra?: number;
   twoPass?: boolean;
   limiter?: number;
+  /** Optional continuous pink room-tone bed floor (dBFS, e.g. -56) across cuts and gaps. */
+  roomTone?: number;
 }
 
 export interface Clip {
@@ -146,6 +154,9 @@ export interface BRoll {
   ref: TimeRef;
   d: number;
   fit: Fit;
+  /** Optional entry/exit motion style (defaults to quick fade). */
+  enter?: 'fade' | 'slide-up' | 'slide-left' | 'scale' | 'wipe';
+  exit?: 'fade' | 'slide-down' | 'slide-right' | 'scale' | 'wipe';
   /** Clip-local effects, including keyframes and masks. Optional for older timelines. */
   fx?: Effect[];
   /** Explicit compositing order. Default 0; higher is in front. */
@@ -166,6 +177,9 @@ export interface Music {
   vol: number;
   duck: boolean;
   fade: number;
+  bpm?: number;
+  swellAt?: number[];
+  resolveEnd?: boolean;
 }
 
 export interface Captions {

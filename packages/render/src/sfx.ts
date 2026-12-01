@@ -17,6 +17,11 @@ export const SFX: Record<string, { desc: string; graph: string }> = {
   whoosh: { desc: 'air whoosh (transitions)', graph: `anoisesrc=d=0.55:c=pink:r=${SR}:a=0.6:s=7,highpass=f=350,lowpass=f=5200,afade=t=in:d=0.3:curve=qsin,afade=t=out:st=0.3:d=0.25:curve=qsin` },
   riser: { desc: 'rising sweep (build-up before reveal)', graph: `aevalsrc='0.32*sin(2*PI*t*(180+520*t))*min(t/0.9\\,1)':s=${SR}:d=1.0,afade=t=out:st=0.85:d=0.15` },
   swoosh: { desc: 'short high swish (text slides)', graph: `anoisesrc=d=0.3:c=white:r=${SR}:a=0.35:s=3,bandpass=f=3800:width_type=q:w=0.9,afade=t=in:d=0.12,afade=t=out:st=0.12:d=0.18` },
+  'ui-click': { desc: 'capacitive crisp UI tap (cursor / button click)', graph: `aevalsrc='0.55*sin(2*PI*3100*t)*exp(-t*180)+0.35*sin(2*PI*1450*t)*exp(-t*110)':s=${SR}:d=0.06` },
+  impact: { desc: 'tight low sub-hit (hero title / bold stat slam)', graph: `aevalsrc='0.7*sin(2*PI*t*(95-55*min(t/0.25\\,1)))*exp(-t*9)+0.25*sin(2*PI*180*t)*exp(-t*28)':s=${SR}:d=0.45` },
+  chime: { desc: 'warm harmonic resolve (end card / section close)', graph: `aevalsrc='0.28*(sin(2*PI*523.25*t)+0.7*sin(2*PI*659.25*t)+0.5*sin(2*PI*783.99*t))*exp(-t*3.2)':s=${SR}:d=1.1` },
+  tick: { desc: 'subtle rhythmic tick (stepped list / countdown)', graph: `aevalsrc='0.45*sin(2*PI*1900*t)*exp(-t*160)':s=${SR}:d=0.05` },
+  ambience: { desc: 'soft airy swell (section breather / b-roll texture)', graph: `anoisesrc=d=0.9:c=pink:r=${SR}:a=0.18:s=13,highpass=f=220,lowpass=f=2400,afade=t=in:d=0.35:curve=qsin,afade=t=out:st=0.45:d=0.45:curve=qsin` },
 };
 
 export const SFX_KINDS = Object.keys(SFX);
