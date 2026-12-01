@@ -13,12 +13,13 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords, duration, r2 } from '../../core/src/index.ts';
+import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords, resolveAnchor, duration, r2 } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
 import { compileDirection, opSpan, script, sentenceSegments, validateDirection, type BeatResult, type Direction } from './direction.ts';
 import { understandSources, combinedUnderstanding, creativeSourcePlan } from './creative-sources.ts';
 import type { LongformPlan } from '../../story/src/longform.ts';
+import { REORDERED } from '../../story/src/creative.ts';
 import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, verifyDeclaredOcr, type Acquisition, type Requirement } from './acquire.ts';
 import { describeAsset } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
@@ -39,6 +40,7 @@ import { computeShotMatch } from '../../render/src/color.ts';
 import { grayFrame } from '../../render/src/design-qa.ts';
 import { reviewFrames } from '../../render/src/render.ts';
 import { captureUrl } from '../../media/src/capture.ts';
+import { demoBeat, demoCaptureOptions, demoFailures, stepTimes, validateDemoBrief } from './demo.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { scoreSentence, sentences, keywords, extractEmphasisWords, computeWordProsody } from '../../speech/src/analyze.ts';
 
@@ -63,7 +65,9 @@ export interface HouseStyle {
   sfx?: boolean;
 }
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique';
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique' | 'demo';
+  /** action:"demo": a frame.demo/1 brief (semantic steps on an authorized page, each tied to a spoken phrase). */
+  demo?: unknown;
   /** Profile names to compare for action:"variants" (e.g. ["editorial","bold","minimal"]), with optional preview render. */
   profiles?: string[]; render?: boolean;
   /** Phase 13 fulfill / ad-hoc capture: requirement id, file path, or authorized URL (plus selector/title/tags/hosts). */
@@ -150,7 +154,7 @@ function stageHash(pr: Production, st: Stage, upstream: string, lib = '', trSig 
   const dir = pr.direction ? hashOf(pr.direction) : null;
   const extU = pr.externalUnderstanding ? hashOf(pr.externalUnderstanding) : null;
   const rel: Partial<Record<Stage, unknown>> = {
-    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, 'creative-sources-v1'],
+    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, typeof pr.direction?.structure === 'string' ? pr.direction.structure : null, 'creative-sources-v1'],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
     // Phase 15: a multi-source rough cut depends on the long-form plan's operations (a chapter revision changes them).
@@ -210,7 +214,7 @@ export function itemsFor(stage: Stage, plan: EditPlan, s: Strategy, minutes: num
   // Phase 11: an essential supporting visual (a genuine capture of what is being described) is content-driven and
   // survives a genre policy without assets; decorative ones follow the policy.
   if (stage === 'assets') return s.assets.allowed ? pick(['asset']) : pick(['asset']).filter((i) => i.priority === 'essential');
-  if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => i.ops[0]?.op === 'scene' || s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
+  if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => (i.family ? s.graphics.kinds.includes(i.family) : i.ops[0]?.op === 'scene') || s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
   if (stage === 'fine') {
     const zoomCap = Math.floor(s.zooms.perMinute * Math.max(0.5, minutes));
     const moments = s.zooms.allowed ? pick(['moment']).sort((a, b) => b.confidence - a.confidence).slice(0, zoomCap) : [];
@@ -391,6 +395,36 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     }
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
+    if (action === 'demo') {
+      // #3/#24: a semantic demonstration brief → a verified, speech-choreographed capture → a ui beat in the direction.
+      const auth = authFrom((pr.constraints as { capture?: unknown }).capture) ?? (inp.hosts?.length ? authFrom({ hosts: inp.hosts }) : undefined);
+      if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
+      const brief = validateDemoBrief(inp.demo, auth.hosts);
+      if (!(await p.manifest()).head) throw new TmepError('E_STATE', 'a demonstration is timed to the edit: run the production to "roughcut" first');
+      const tl0 = await p.timeline();
+      const tlw = timelineWords(tl0, await api.transcriptsFor(p, tl0.clips.map((cl) => cl.src)));
+      const times = stepTimes(brief, (a) => resolveAnchor(tl0, tlw, a).t);
+      const dir = path.join(p.root, '.tmep', 'acquired');
+      const out = path.join(dir, `demo-${hashOf(brief).slice(0, 12)}-${Date.now().toString(36)}.mp4`);
+      const c = await captureUrl(brief.url, out, demoCaptureOptions(brief, times, { hosts: auth.hosts, ...(auth.viewport && { viewport: auth.viewport }), ...(auth.deviceScaleFactor && { deviceScaleFactor: auth.deviceScaleFactor }), ...(auth.mobile !== undefined && { mobile: auth.mobile }), ...(auth.colorScheme && { colorScheme: auth.colorScheme }), ...(auth.redact?.length && { redact: auth.redact }) }));
+      const failures = demoFailures(brief, c);
+      const probe = failures.length ? undefined : await describeAsset(c.file, {}, 'probe').catch(() => undefined);
+      const rejected = failures.length ? failures : !probe ? ['captured file unreadable'] : await verifyAcquired((await ffmpegInfo()).ffmpeg, c.file, (await api.readLibrary(p)).entries, probe);
+      if (rejected.length) { await fsp.rm(c.file, { force: true }).catch(() => undefined); pr.history.push({ at: now(), event: `demo rejected: ${rejected.join('; ')}`.slice(0, 300) }); await writeJson(file(p.root, pr.id), pr, false); return { ok: 0, id: pr.id, rejected, steps: c.steps ?? [] }; }
+      const added = await api.library({ ...ctx, ...(ctx.mediaRoots && { mediaRoots: [...ctx.mediaRoots, p.root] }) }, { action: 'add', paths: [c.file], meta: {
+        kind: 'video', title: brief.title ?? (c.title || new URL(c.finalUrl).hostname), tags: [...new Set([...(pr.constraints.product ? [pr.constraints.product.toLowerCase()] : []), 'demo'])],
+        provenance: 'screen-capture', genuine: true, ...(c.regions?.length && { regions: c.regions }), ...(c.markers?.length && { markers: c.markers }),
+        licence: { id: 'screen-capture', source: c.finalUrl },
+        acquisition: { method: 'browser', source: c.finalUrl, production: pr.id, authenticity: 'captured', title: c.title, at: now(), brief: hashOf(brief), steps: c.steps },
+      } as never }) as { added?: { id: string }[] };
+      const libId = added.added?.[0]?.id;
+      if (!libId) throw new TmepError('E_MEDIA', 'the demonstration capture could not be added to the library');
+      const beatId = `demo-${hashOf(brief.url + JSON.stringify(brief.steps.map((x) => x.target ?? x.do))).slice(0, 8)}`;
+      const beat = demoBeat(brief, c, times, libId, beatId);
+      const prevDir = pr.direction ?? { schema: 'frame.direction/2', beats: [] } as unknown as Direction;
+      pr.direction = validateDirection({ ...prevDir, beats: [...prevDir.beats.filter((x) => x.id !== beatId), beat] });
+      pr.history.push({ at: now(), event: `demo ${beatId}: ${brief.steps.length} verified step(s) from ${c.finalUrl} as ${libId}` });
+    }
     if (action === 'revise') {
       if (inp.constraints) pr.constraints = { ...pr.constraints, ...inp.constraints };
       if (inp.overrides) pr.overrides = { ...pr.overrides, ...inp.overrides };
@@ -739,7 +773,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const lf = await buildLongform(p, { assets: pr.assets, analyses, words: wordsBy, ...(ch.drop && { drop: ch.drop }), ...(ch.order && { order: ch.order }) });
           pr.longform = lf.plan; pr.longformOps = { keep: lf.keep };
         }
-        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
+        // A director's named structure (e.g. "cold-open") selects among the story candidates like an approved one.
+        const dirNamed = typeof pr.direction?.structure === 'string' ? { structure: pr.direction.structure } : {};
+        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: { ...pr.constraints, ...dirNamed } }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
         // Duration-weighted multi-source captionBand vote when multiple video sources exist.
         if (pr.assets && pr.assets.length > 1) {
           let upperSec = 0, lowerSec = 0;
@@ -820,7 +856,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
         const story = s.story?.ranges.length ? s.story : undefined;
-        const fit = story ? (story.structure === 'hook-first' ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
+        const fit = story ? ((REORDERED as readonly string[]).includes(story.structure) ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
         retain.ops[0]!.ranges = fit.ranges;
         // A production starts from its own rough cut: overlays left by an earlier production in this project are removed.
         const prevTl = await p.timeline().catch(() => undefined);

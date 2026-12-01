@@ -61,7 +61,7 @@ function applyPinToScene(
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { search as librarySearch, type LibraryEntry } from '../../media/src/library.ts';
 import { compilePreset, STYLE_PROFILES } from '../../story/src/presets.ts';
-import { understand as storyUnderstand } from '../../story/src/creative.ts';
+import { understand as storyUnderstand, STRUCTURES, type StructureId } from '../../story/src/creative.ts';
 import { backdropLuma, subjectBoxes, presenterBox, shotFraming, type Design } from '../../story/src/treatments.ts';
 import { SFX_KINDS } from '../../render/src/sfx.ts';
 
@@ -85,6 +85,10 @@ export interface Beat {
   /** "@spoken phrase" | "w:N" | "c:clip" | "b:N" | "downbeat:N" | timeline seconds | {sentence:"<src>:<n>"}. */
   at: string | number | { sentence: string };
   kind: BeatKind; d?: number; why?: string;
+  /** Start this many seconds BEFORE the anchor (0–3), e.g. so a demo cursor travels in before the spoken step. */
+  lead?: number;
+  /** A speech-choreographed demonstration (frame.demo/1): its step anchors and the spacing the capture was timed to. */
+  demo?: { anchors: (string | number)[]; spacing: number[] };
   /** Snap graphic/SFX/transition timing to nearest music beat within +-80ms (outside words). */
   snap?: boolean;
   /** Text the director writes (titles, keywords, labels) — the director owns its wording. */
@@ -149,7 +153,7 @@ export interface Direction {
   schema?: (typeof DIRECTION_VERSIONS)[number];
   mode?: 'augment' | 'replace';
   transitions?: 'auto' | 'director';
-  structure?: 'chronological' | 'hook-first' | 'highlights' | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
+  structure?: StructureId | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
   captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[];
     /** canvas: speech-locked animated captions (scene text); ass: legacy subtitles. */
     engine?: 'ass' | 'canvas'; motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none'; highlight?: 'color' | 'box' | 'scale' | 'none' };
@@ -169,6 +173,7 @@ export function validateDirection(raw: unknown): Direction {
   if (d.schema && !(DIRECTION_VERSIONS as readonly string[]).includes(d.schema)) throw new TmepError('E_INPUT', `direction schema must be ${DIRECTION_VERSIONS.join(' or ')}`);
   if (d.beats.length > 200) throw new TmepError('E_INPUT', 'at most 200 beats per direction');
   if (d.mode && !['augment', 'replace'].includes(d.mode)) throw new TmepError('E_INPUT', 'direction.mode: augment | replace');
+  if (typeof d.structure === 'string' && !(STRUCTURES as readonly string[]).includes(d.structure)) throw new TmepError('E_INPUT', `direction.structure must be one of ${STRUCTURES.join('|')}, {chapters}, or a sentence list`);
   if (Array.isArray(d.structure)) {
     if (!d.structure.length || d.structure.length > 200) throw new TmepError('E_INPUT', 'direction.structure sentence list must have 1–200 items');
     for (const st of d.structure) {
@@ -183,6 +188,7 @@ export function validateDirection(raw: unknown): Direction {
     if (b.at === undefined && !['music', 'grade', 'pause'].includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: at is required ("@phrase", {sentence}, w:N or seconds)`);
     for (const k of ['title', 'subtitle', 'label', 'why'] as const) if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > 200)) throw new TmepError('E_INPUT', `beat ${i}: ${k} must be text ≤ 200 characters`);
     if (b.d !== undefined && !(b.d >= 0 && b.d <= 60)) throw new TmepError('E_INPUT', `beat ${i}: d must be 0–60 s`);
+    if (b.lead !== undefined && !(b.lead >= 0 && b.lead <= 3)) throw new TmepError('E_INPUT', `beat ${i}: lead must be 0–3 s`);
     if (b.items !== undefined && (!Array.isArray(b.items) || !b.items.length || b.items.length > 6 || b.items.some((x) => !x || typeof x.text !== 'string' || !x.text.length || x.text.length > 60))) throw new TmepError('E_INPUT', `beat ${i}: items must be 1–6 rows of text ≤ 60 characters`);
     if (b.kind === 'list' && !b.items) throw new TmepError('E_INPUT', `beat ${i}: list needs items`);
     if (b.kind === 'compose' && (!Array.isArray(b.blocks) || !b.blocks.length || b.blocks.length > 8)) throw new TmepError('E_INPUT', `beat ${i}: compose needs blocks:[1..8]`);
@@ -323,6 +329,13 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           t1 = r2(t1 + (nearest - t0));
           t0 = r2(nearest);
         }
+      }
+      if (b.lead) { t0 = r2(Math.max(0, t0 - b.lead)); t1 = r2(Math.max(t0 + 0.1, t1 - b.lead)); }
+      if (b.demo) {
+        // The capture's holds were timed to the speech; a later re-cut that changes the spacing is reported.
+        const now = b.demo.anchors.map((a) => resolve({ ...b, at: a as never, lead: 0, d: undefined } as Beat, c, sents)[0]);
+        const drift = now.slice(1).reduce((m, t, k) => Math.max(m, Math.abs(t - now[k]! - b.demo!.spacing[k]!)), 0);
+        if (drift > 0.15) appendNote(res, `the edit changed the speech timing of this demonstration by up to ${r2(drift)} s: re-run action "demo" to re-capture it in sync`);
       }
       if (t0 >= total) throw new TmepError('E_RANGE', `starts at ${t0} s, after the end of the edit (${r2(total)} s)`);
       t1 = Math.min(t1, total - 0.05);

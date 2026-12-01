@@ -54,6 +54,8 @@ import { type Transcript, makeTranscript, parseSubtitles, parseTranscriptJson, t
 import { transcribeWhisperCpp, transcribeFasterWhisper, whisperCppBatch, fasterWhisperBatch, findWhisperCpp, resolveGgmlModel, hasFasterWhisper, engineStatus, hasSherpa, transcribeSherpa, sherpaModel } from '../../speech/src/engines.ts';
 import { sentences, speechStats, keywords, searchSentences } from '../../speech/src/analyze.ts';
 import { planTimeline } from '../../story/src/planner.ts';
+import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
+import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
 import { compileStoryboard, storyboardSchema, STORYBOARD_FPS } from '../../story/src/storyboard.ts';
 export { planScript } from '../../story/src/script.ts';
@@ -399,7 +401,7 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
 }
 
 // ---------------------------------------------------------------- plan
-export async function plan(ctx: Ctx, inp: { reference?: string; src?: string | string[]; template?: string; target?: number; ratio?: Ratio; captions?: Record<string, unknown>; title?: string; sub?: string; music?: string; sfx?: boolean; graphics?: boolean; zooms?: boolean; transitions?: boolean }): Promise<Record<string, unknown>> {
+export async function plan(ctx: Ctx, inp: { reference?: string; src?: string | string[]; template?: string; target?: number; ratio?: Ratio; captions?: Record<string, unknown>; title?: string; sub?: string; music?: string; sfx?: boolean; graphics?: boolean; graphicsEngine?: 'scene' | 'legacy'; zooms?: boolean; transitions?: boolean }): Promise<Record<string, unknown>> {
   if (inp.ratio && !(inp.ratio in RATIOS)) throw new TmepError('E_INPUT', `ratio must be one of ${Object.keys(RATIOS).join('|')}`);
   const p = await openProject(ctx.project, true, ctx.projectRoots);
   return p.withLock(async () => {
@@ -421,7 +423,7 @@ export async function plan(ctx: Ctx, inp: { reference?: string; src?: string | s
     if (ref?.truncated) warn.push('reference analysis limited to the first 120 seconds');
     if (ref) warn.push('reference pace is advisory; narration is preserved, target duration ignored; no style replication');
     if (inp.music) await p.asset(inp.music);
-    const { tl, summary } = planTimeline({ referenceShotSec: ref ? Number(ref.medianShotSec) : undefined, template: inp.template ?? 'reel', sources, target: inp.target, ratio: inp.ratio, captions: inp.captions as never, title: inp.title, sub: inp.sub, music: inp.music, sfx: inp.sfx, graphics: inp.graphics, zooms: inp.zooms, transitions: inp.transitions });
+    const { tl, summary } = planTimeline({ referenceShotSec: ref ? Number(ref.medianShotSec) : undefined, template: inp.template ?? 'reel', sources, target: inp.target, ratio: inp.ratio, captions: inp.captions as never, title: inp.title, sub: inp.sub, music: inp.music, sfx: inp.sfx, graphics: inp.graphics, ...(inp.graphicsEngine && { graphicsEngine: inp.graphicsEngine }), zooms: inp.zooms, transitions: inp.transitions });
     const rev = await p.commit(tl, [{ op: 'plan', ...inp }], `plan ${inp.template ?? 'reel'}`);
     return shape(
       ctx.detail,
@@ -845,7 +847,8 @@ export async function editPlan(ctx: Ctx, inp: EditPlanInput): Promise<Record<str
   }
   const { ops, skipped } = compilePlan(pl, (id) => imported.get(id)!);
   if (inp.dryRun && [...imported.values()].some((v) => v.startsWith('('))) return { ok: 1, dryRun: true, ops, skipped, note: 'library assets would be imported first; ops show placeholders' };
-  const res = await edit(ctx, { ops, dryRun: inp.dryRun, note: `plan ${inp.asset}/${task}`, ...(!inp.rebase && { expectedRev: pl.baseRev }) });
+  // A fresh project gets the ratio the plan was composed for (its scene compositions are laid out for it).
+  const res = await edit(ctx, { ops, dryRun: inp.dryRun, note: `plan ${inp.asset}/${task}`, ...(pl.ratio in RATIOS && { ratio: pl.ratio as Ratio }), ...(!inp.rebase && { expectedRev: pl.baseRev }) });
   return { ...res, compiled: ops.length, ...((inp.dryRun || ctx.detail !== 'minimal') && { ops }), ...(skipped.length && { skipped }) };
 }
 
@@ -1271,7 +1274,7 @@ export function help(
     case 'anchors':
       return { anchors: { '12.5': 'timeline seconds', '@phrase': 'first occurrence in timeline transcript', '@phrase#2': 'nth occurrence', '@phrase^end': 'end of phrase', 'w:42': 'timeline word 42', 'c:c7': 'clip start', 'c:c7^end': 'clip end', end: 'timeline end' }, note: 'anchored items follow their words through later cuts' };
     case 'presets':
-      return { presets: presetCatalog(), storyPresets: PRESET_KINDS, profiles: Object.keys(STYLE_PROFILES) };
+      return { presets: presetCatalog(), storyPresets: PRESET_KINDS, profiles: Object.keys(STYLE_PROFILES), automatic: { ...AUTO_GRAPHIC_PRESETS, note: 'automatic graphics (spoken figures, lists, keywords, CTA, title) compile to these scene presets; graphicsEngine:"legacy" on video_plan keeps the flat presets; an explicit op gfx is never converted' } };
     case 'direction':
       return {
         schema: DIRECTION_SCHEMA,
@@ -1287,6 +1290,7 @@ export function help(
         section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',
         captions: 'captions {engine:"canvas", motion pop|rise|reveal|phrase|none, highlight color|box|scale|none} for speech-locked animated captions (help topic captions)',
+        structure: `structure: ${STRUCTURES.join('|')} | {chapters} | ["src:n", {sentence, hold}]. result-first / demo-first / cold-open (≤3.5 s teaser of the strongest later moment, then from the top) are never chosen automatically: they are listed under "opening alternatives" in section:"ask" and applied when named here. Semantic marks come from segment purposes (demonstrate → demo, proof → result, hook → hook), including a director's frame.understanding/1 document`,
       };
     case 'design':
       return includeSchema
