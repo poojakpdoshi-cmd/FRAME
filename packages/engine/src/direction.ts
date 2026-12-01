@@ -153,6 +153,8 @@ export interface Direction {
   schema?: (typeof DIRECTION_VERSIONS)[number];
   mode?: 'augment' | 'replace';
   transitions?: 'auto' | 'director';
+  /** Camera on the footage: "motivated" plans pushes/pull-outs/drift/holds from meaning (#102); "punch" (default) keeps the punch-in schedule. */
+  camera?: 'motivated' | 'punch';
   structure?: StructureId | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
   captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[];
     /** canvas: speech-locked animated captions (scene text); ass: legacy subtitles. */
@@ -173,6 +175,7 @@ export function validateDirection(raw: unknown): Direction {
   if (d.schema && !(DIRECTION_VERSIONS as readonly string[]).includes(d.schema)) throw new TmepError('E_INPUT', `direction schema must be ${DIRECTION_VERSIONS.join(' or ')}`);
   if (d.beats.length > 200) throw new TmepError('E_INPUT', 'at most 200 beats per direction');
   if (d.mode && !['augment', 'replace'].includes(d.mode)) throw new TmepError('E_INPUT', 'direction.mode: augment | replace');
+  if (d.camera !== undefined && !['motivated', 'punch'].includes(d.camera)) throw new TmepError('E_INPUT', 'direction.camera: motivated | punch');
   if (typeof d.structure === 'string' && !(STRUCTURES as readonly string[]).includes(d.structure)) throw new TmepError('E_INPUT', `direction.structure must be one of ${STRUCTURES.join('|')}, {chapters}, or a sentence list`);
   if (Array.isArray(d.structure)) {
     if (!d.structure.length || d.structure.length > 200) throw new TmepError('E_INPUT', 'direction.structure sentence list must have 1–200 items');

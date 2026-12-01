@@ -40,6 +40,8 @@ export interface Constraints {
   ratio?: '9:16' | '16:9' | '1:1' | '4:5';
   captions?: CaptionConstraint;
   zooms?: boolean;
+  /** Camera on the footage: "motivated" (#102) plans moves from meaning instead of the punch-in schedule. */
+  camera?: 'motivated' | 'punch';
   graphics?: boolean;
   transitions?: boolean;
   /** Intentional stripped-back/minimal style (suppresses hyperactive graphic, framing, and music advisories). */

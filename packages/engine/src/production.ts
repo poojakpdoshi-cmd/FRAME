@@ -40,6 +40,7 @@ import { computeShotMatch } from '../../render/src/color.ts';
 import { grayFrame } from '../../render/src/design-qa.ts';
 import { reviewFrames } from '../../render/src/render.ts';
 import { captureUrl } from '../../media/src/capture.ts';
+import { planCamera, cameraOps, maxCameraScale, frameFocus } from '../../story/src/camera.ts';
 import { visualStory, directionFromBriefs, type VisualBrief } from '../../story/src/visual-research.ts';
 import { demoBeat, demoCaptureOptions, demoFailures, stepTimes, validateDemoBrief } from './demo.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
@@ -122,6 +123,8 @@ export interface Production {
   /** Creative direction and external understanding persisted in the production. */
   direction?: Direction; directionResults?: BeatResult[];
   externalUnderstanding?: ExternalUnderstanding;
+  /** Motivated camera plan (#102). */
+  camera?: import('../../story/src/camera.ts').CameraPlan;
   /** Per-segment visual storytelling briefs (#58). */
   visualBriefs?: VisualBrief[];
   externalCritique?: Finding[];
@@ -1035,6 +1038,29 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           for (const d of ds) if (pr.direction?.transitions !== 'director' && !d.ops.some((o) => mine.has(String(o.clip)))) ops.push(...d.ops);
           pr.temporal = { ...(pr.temporal ?? { cues: [], cueSkips: [] }), boundaries: bs, transitions: ds };
         }
+        if (st === 'fine' && s.zooms.allowed && (pr.direction?.camera ?? pr.constraints.camera) === 'motivated') {
+          // #102: motivated camera moves replace the punch-in schedule.
+          for (let k = ops.length - 1; k >= 0; k--) if (ops[k]!.op === 'punch') ops.splice(k, 1);
+          const tl0 = await p.timeline();
+          const placed0 = layout(tl0);
+          const srcWords = pr.assets ? wordsBy : { [pr.asset]: words };
+          const tlw = timelineWords(tl0, srcWords as never);
+          const segs = (s.understanding?.segments ?? []).flatMap((g) => {
+            const src = (g as { source?: string }).source ?? pr.asset;
+            const ws = tlw.filter((w) => w.src === src && (srcWords as Record<string, { s: number }[]>)[src]?.[w.i] && (srcWords as Record<string, { s: number }[]>)[src]![w.i]!.s >= g.t0 - 0.01 && (srcWords as Record<string, { s: number }[]>)[src]![w.i]!.s <= g.t1 + 0.01);
+            if (!ws.length) return [];
+            const preserve = (s.understanding?.opportunities ?? []).some((o) => o.kind === 'preserve' && o.at[0] < g.t1 && o.at[1] > g.t0);
+            const key = ['hook', 'proof', 'claim'].includes(g.purpose.label) || !!g.meaning?.emphasis?.length;
+            return [{ t0: ws[0]!.s, t1: ws.at(-1)!.e, purpose: g.purpose.label, key, restraint: !!g.meaning?.restraint || preserve, screen: g.visible.showsScreen, ...(g.meaning?.takeaway && { why: `${g.purpose.label}: ${g.meaning.takeaway}` }) }];
+          }).sort((x, y) => x.t0 - y.t0);
+          const busy = (tl0.scenes ?? []).flatMap((sc) => typeof sc.spec.at === 'number' ? [[sc.spec.at, sc.spec.at + sc.spec.duration] as [number, number]] : []);
+          const pres = a.inferred.presenter;
+          const focus = pres ? { x: Math.round((pres.x + pres.w / 2) * 1000) / 1000, y: Math.round((s.framing.eyeline ?? pres.y + pres.h * 0.3) * 1000) / 1000 } : undefined;
+          const srcAsset = await p.asset(pr.asset);
+          const plan = planCamera(segs, { maxScale: maxCameraScale(srcAsset, tl0.settings), busy, perMinute: Math.max(2, s.zooms.perMinute), ...(focus && { focus }) });
+          ops.push(...cameraOps(plan, placed0, (f, c) => frameFocus(f, c, srcAsset, tl0.settings)));
+          pr.camera = plan;
+        }
         if (st === 'fine') {
           const dirCap = pr.direction?.captions;
           const fixesAll = [...(pr.constraints.fixes ?? []), ...(pr.direction?.fixes ?? [])];
@@ -1644,6 +1670,7 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
   if (name === 'chapters' || name === 'selection' || name === 'sources' || name === 'longform') return longformView(pr.longform, name);
   if (name === 'direction') return { direction: pr.direction ?? null, results: pr.directionResults ?? [] };
+  if (name === 'camera') return { camera: pr.camera ?? null, mode: pr.direction?.camera ?? pr.constraints.camera ?? 'punch' };
   if (name === 'semantics') {
     const u = s?.understanding;
     if (!u?.segments?.length) throw new TmepError('E_STATE', 'no understanding yet', 'run the production to "strategy" first');
@@ -1654,7 +1681,7 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | camera | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };
