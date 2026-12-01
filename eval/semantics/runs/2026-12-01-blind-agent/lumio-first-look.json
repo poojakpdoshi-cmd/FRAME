@@ -1,0 +1,94 @@
+{
+ "schema": "frame.understanding/1",
+ "products": [
+  "Lumio"
+ ],
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "demonstrate",
+    "confidence": 0.65,
+    "evidence": [
+     "introduces the product being shown"
+    ]
+   },
+   "meaning": {
+    "takeaway": "This is Lumio, a year-long personal build",
+    "tone": "casual, proud",
+    "emphasis": [
+     "Lumio",
+     "a year"
+    ],
+    "confidence": 0.65
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "demonstrate",
+    "confidence": 0.9,
+    "evidence": [
+     "'watch what happens' - live product action"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Dragging a clip onto Lumio triggers its feature",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "drag a clip"
+    ],
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g3",
+   "purpose": {
+    "label": "demonstrate",
+    "confidence": 0.8,
+    "evidence": [
+     "describes the visible result in the interface"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Lumio automatically sorts clips by speaker",
+    "dependsOn": [
+     "g2"
+    ],
+    "concepts": [
+     {
+      "text": "automatic sorting by speaker",
+      "importance": 0.75
+     }
+    ],
+    "emphasis": [
+     "sorts",
+     "who is speaking"
+    ],
+    "confidence": 0.75
+   }
+  },
+  {
+   "id": "g4",
+   "purpose": {
+    "label": "proof",
+    "confidence": 0.8,
+    "evidence": [
+     "measured time saving"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Speaker sorting saved the team about 6 hours a week",
+    "dependsOn": [
+     "g3"
+    ],
+    "emphasis": [
+     "6 hours a week"
+    ],
+    "confidence": 0.75
+   }
+  }
+ ]
+}

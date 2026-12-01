@@ -1,0 +1,48 @@
+{
+ "schema": "frame.understanding/1",
+ "products": [
+  "Cutline"
+ ],
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "demonstrate",
+    "confidence": 0.9,
+    "evidence": [
+     "step-by-step interface instruction in Cutline"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Start the export from the button at the top right",
+    "audience": "novice",
+    "emphasis": [
+     "export",
+     "top right"
+    ],
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "demonstrate",
+    "confidence": 0.85,
+    "evidence": [
+     "continues the interface walkthrough"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Choose the vertical preset and render",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "vertical preset",
+     "render"
+    ],
+    "confidence": 0.8
+   }
+  }
+ ]
+}

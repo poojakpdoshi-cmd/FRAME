@@ -1,0 +1,71 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "narrative",
+    "confidence": 0.85,
+    "evidence": [
+     "personal grief disclosure"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The speaker lost their father",
+    "tone": "tender, grieving",
+    "emphasis": [
+     "lost",
+     "dad"
+    ],
+    "restraint": "personal grief; graphics, zooms or cutaways would intrude on the moment",
+    "confidence": 0.85
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "narrative",
+    "confidence": 0.85,
+    "evidence": [
+     "memory of the father"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The father taught the speaker to fix bikes here",
+    "tone": "tender",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "taught",
+     "garage"
+    ],
+    "restraint": "personal grief; graphics, zooms or cutaways would intrude on the moment",
+    "confidence": 0.85
+   }
+  },
+  {
+   "id": "g3",
+   "purpose": {
+    "label": "narrative",
+    "confidence": 0.85,
+    "evidence": [
+     "emotional resolution of the memory"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The father's presence lives on in the toolbox",
+    "tone": "tender, bittersweet",
+    "dependsOn": [
+     "g1",
+     "g2"
+    ],
+    "emphasis": [
+     "he is here"
+    ],
+    "restraint": "personal grief; graphics, zooms or cutaways would intrude on the moment",
+    "confidence": 0.85
+   }
+  }
+ ]
+}

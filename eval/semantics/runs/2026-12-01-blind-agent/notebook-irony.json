@@ -1,0 +1,66 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "hook",
+    "confidence": 0.6,
+    "evidence": [
+     "sarcastic opener, not a literal claim"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Skepticism that another productivity app will help",
+    "tone": "sarcastic, ironic",
+    "emphasis": [
+     "definitely"
+    ],
+    "confidence": 0.75
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "narrative",
+    "confidence": 0.65,
+    "evidence": [
+     "personal experience; the number is anecdotal, not a statistic"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The speaker has cycled through many apps without success",
+    "tone": "wry",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "11"
+    ],
+    "confidence": 0.65
+   }
+  },
+  {
+   "id": "g3",
+   "purpose": {
+    "label": "statement",
+    "confidence": 0.65,
+    "evidence": [
+     "payoff of the ironic setup"
+    ]
+   },
+   "meaning": {
+    "takeaway": "A simple paper notebook worked where apps did not",
+    "tone": "wry, sincere",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "actually worked",
+     "paper notebook"
+    ],
+    "confidence": 0.7
+   }
+  }
+ ]
+}

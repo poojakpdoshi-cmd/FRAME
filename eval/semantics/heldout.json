@@ -1,0 +1,53 @@
+{
+  "about": "Held-out semantic decisions (#50). Each example is a short production: sentences with a gold communication purpose and a gold editorial decision (visual = genuine footage of the thing described is needed; graphic = an explanatory or figure graphic; cta = closing action card; preserve = leave untouched; none = nothing added). Optional: dependsOn (index of a sentence this one cannot be understood without), concept (what an explanation would show), audience. Written for evaluation only; not used by any FRAME heuristic.",
+  "examples": [
+    { "id": "garage-memory", "category": "minimal-edit", "sentences": [
+      { "text": "I lost my dad two years ago.", "purpose": "narrative", "act": "preserve" },
+      { "text": "He taught me to fix bikes in this garage.", "purpose": "narrative", "act": "preserve" },
+      { "text": "Every time I open that toolbox, he is here with me.", "purpose": "narrative", "act": "preserve", "dependsOn": 1 } ] },
+    { "id": "lumio-first-look", "category": "unfamiliar-subject", "product": "Lumio", "sentences": [
+      { "text": "Okay, so this is Lumio, the thing I have been building for a year.", "purpose": "identity", "act": "none" },
+      { "text": "Watch what happens when I drag a clip onto it.", "purpose": "demonstrate", "act": "visual", "dependsOn": 0 },
+      { "text": "It just sorts everything by who is speaking.", "purpose": "demonstrate", "act": "visual", "dependsOn": 1 },
+      { "text": "That alone saved my team about 6 hours a week.", "purpose": "proof", "act": "graphic", "dependsOn": 2 } ] },
+    { "id": "cell-energy", "category": "conceptual", "audience": "novice", "sentences": [
+      { "text": "Your cells need a way to turn food into usable energy.", "purpose": "concept", "act": "graphic", "concept": "food to cellular energy" },
+      { "text": "Mitochondria do that by passing electrons along a chain of proteins.", "purpose": "concept", "act": "graphic", "concept": "electron transport chain", "dependsOn": 0 },
+      { "text": "Think of it like water turning a mill wheel.", "purpose": "concept", "act": "graphic", "concept": "mill wheel metaphor", "dependsOn": 1 },
+      { "text": "So when they stop working well, you feel tired.", "purpose": "explain", "act": "none", "dependsOn": 1 } ] },
+    { "id": "notebook-irony", "category": "ambiguous", "sentences": [
+      { "text": "Sure, another productivity app will definitely fix my life.", "purpose": "statement", "act": "none" },
+      { "text": "I have tried 11 of them this year.", "purpose": "claim", "act": "graphic" },
+      { "text": "What actually worked was a paper notebook.", "purpose": "statement", "act": "none" } ] },
+    { "id": "spice-steps", "category": "process", "sentences": [
+      { "text": "First toast the seeds, then grind them, then stir them into the oil.", "purpose": "list", "act": "graphic" },
+      { "text": "The smell tells you when it is ready.", "purpose": "explain", "act": "none" } ] },
+    { "id": "bond-duration-experts", "category": "conceptual", "audience": "expert", "sentences": [
+      { "text": "Duration measures how sensitive a bond is to rate changes.", "purpose": "concept", "act": "none" },
+      { "text": "With rates this volatile, long duration is a liability this quarter.", "purpose": "statement", "act": "none" } ] },
+    { "id": "factory-fire", "category": "minimal-edit", "sentences": [
+      { "text": "We raised 40 million dollars and none of it mattered when the factory burned.", "purpose": "narrative", "act": "preserve" },
+      { "text": "I stood in the parking lot and watched it go.", "purpose": "narrative", "act": "preserve", "dependsOn": 0 } ] },
+    { "id": "old-vs-new", "category": "indirect-reference", "sentences": [
+      { "text": "The old one took ages to load.", "purpose": "comparison", "act": "graphic" },
+      { "text": "This one is basically instant.", "purpose": "comparison", "act": "graphic", "dependsOn": 0 } ] },
+    { "id": "soft-cta", "category": "ambiguous", "sentences": [
+      { "text": "That is the whole trick, honestly.", "purpose": "statement", "act": "none" },
+      { "text": "If this helped, you know what to do.", "purpose": "cta", "act": "cta" } ] },
+    { "id": "export-tutorial", "category": "demonstration", "product": "Cutline", "sentences": [
+      { "text": "In Cutline, click the export button in the top right corner.", "purpose": "demonstrate", "act": "visual" },
+      { "text": "Then pick the vertical preset and press render.", "purpose": "demonstrate", "act": "visual", "dependsOn": 0 } ] },
+    { "id": "render-benchmark", "category": "evidence", "sentences": [
+      { "text": "In our tests it rendered 4K footage 3x faster than last year.", "purpose": "proof", "act": "graphic" } ] },
+    { "id": "opening-question", "category": "hook", "sentences": [
+      { "text": "Why do most videos lose viewers in the first three seconds?", "purpose": "hook", "act": "none" },
+      { "text": "Because nothing on screen tells them what they will get.", "purpose": "explain", "act": "none", "dependsOn": 0 } ] },
+    { "id": "password-storage", "category": "indirect-reference", "audience": "novice", "sentences": [
+      { "text": "There are two ways to store passwords.", "purpose": "explain", "act": "none" },
+      { "text": "The first one is what most startups do, and it is the wrong one.", "purpose": "explain", "act": "none", "dependsOn": 0 },
+      { "text": "Hashing means you never keep the password itself, only a fingerprint of it.", "purpose": "concept", "act": "graphic", "concept": "password hashing", "dependsOn": 0 } ] },
+    { "id": "valley-dawn", "category": "minimal-edit", "sentences": [
+      { "text": "The valley goes quiet just before sunrise.", "purpose": "narrative", "act": "preserve" },
+      { "text": "You can hear the river from up here.", "purpose": "narrative", "act": "preserve" } ] }
+  ]
+}

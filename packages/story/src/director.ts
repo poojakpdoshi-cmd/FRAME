@@ -91,7 +91,7 @@ export interface Strategy {
   /** Phase 12: one design system (style profile, accent, density budget) for every graphic of the production. */
   design?: Design;
   /** Phase 11: segment-level understanding and creative opportunities (compact). */
-  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; segments?: Segment[]; opportunities: Opportunity[] };
+  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; segments?: Segment[]; opportunities: Opportunity[]; uncertain?: Understanding['uncertain']; provenance?: Understanding['provenance'] };
   /** Phase 8: chosen story structure (candidates compared; close calls left open). */
   story?: { structure: string; ranges: [number, number][]; seconds: number; dropped?: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
   /** Phase 7+: how multi-person frames or talking-head sections are reframed with eyeline & shot-scale variety. */
@@ -206,12 +206,15 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   // Semantic decisions for the opening alternatives come from segment purposes (heuristic, or a director's
   // frame.understanding/1 document): a demonstration, a proof/result, a hook.
   const marks = (u?.segments ?? []).flatMap((sg) => { const k = sg.purpose.label === 'demonstrate' ? 'demo' as const : sg.purpose.label === 'proof' ? 'result' as const : sg.purpose.label === 'hook' ? 'hook' as const : undefined; return k && sg.purpose.confidence >= 0.5 ? [{ kind: k, at: [sg.t0, sg.t1] as [number, number], why: sg.purpose.evidence.join(', ') }] : []; });
-  const sd = storyDecision({ words, dur: a.asset.dur ?? 0, genre: g, constraints: c, moments: a.inferred.moments, assetTerms: opts.assetTerms, pause, pad: 0.15, ...(marks.length && { marks }) });
+  const segById = new Map((u?.segments ?? []).map((sg) => [sg.id, sg]));
+  const dependencies = (u?.segments ?? []).flatMap((sg) => (sg.meaning?.dependsOn ?? []).flatMap((id) => { const on = segById.get(id); return on ? [{ at: [sg.t0, sg.t1] as [number, number], on: [on.t0, on.t1] as [number, number] }] : []; }));
+  const sd = storyDecision({ words, dur: a.asset.dur ?? 0, genre: g, constraints: c, moments: a.inferred.moments, assetTerms: opts.assetTerms, pause, pad: 0.15, ...(marks.length && { marks }), ...(dependencies.length && { dependencies }) });
   if (sd) {
     say(`structure: ${sd.chosen.id} (${sd.chosen.seconds} s)`, `${sd.ranking.map((r) => `${r.id} ${r.total}`).join(' > ')}; ${sd.chosen.notes.join('; ')}`, c.order === 'source' ? 'user' : 'footage');
     if (sd.understanding.retakes || sd.understanding.fillers || sd.understanding.stutters) say(`clean speech: ${sd.understanding.retakes} retake(s), ${sd.understanding.fillers} filler(s), ${sd.understanding.stutters} stutter(s) removed`, 'a restarted line keeps only its final take', 'footage');
     open.push(...sd.unresolved);
   }
+  for (const x of (u?.uncertain ?? []).slice(0, 5)) open.push(`semantics: ${x.segment} ${x.field} "${x.proposed.slice(0, 60)}" at confidence ${x.confidence} was not acted on (below the abstention threshold); confirm or revise it with section:"semantics"`);
   // Music (Phase 8 + Phase 17): match mood & tempo metadata against genre/tone when auto-selecting.
   const rawTracks = opts.music ?? [];
   const targetMoods = g === 'cinematic' ? ['dramatic', 'calm'] : g === 'product' ? ['tech', 'upbeat'] : g === 'sports' ? ['upbeat', 'dramatic'] : ['calm', 'tech', 'neutral'];
@@ -272,7 +275,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
     design,
-    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, segments: u.segments, opportunities: u.opportunities.slice(0, 60) } }),
+    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, segments: u.segments, opportunities: u.opportunities.slice(0, 60), ...(u.uncertain?.length && { uncertain: u.uncertain }), ...(u.provenance && { provenance: u.provenance }) } }),
     colour: { corrective: true, ...(look && { look }) },
     audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (typeof c.music === 'string' && c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? (c.music as string) }) },
     ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),

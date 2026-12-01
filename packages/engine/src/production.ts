@@ -34,12 +34,13 @@ import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } f
 import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy, type CaptionConstraint } from '../../story/src/director.ts';
 import { presenterBox, type Design } from '../../story/src/treatments.ts';
 import { STYLE_PROFILES } from '../../story/src/presets.ts';
-import { understand, mergeUnderstanding, type ExternalUnderstanding, type StructuredGoal } from '../../story/src/understanding.ts';
+import { understand, mergeUnderstanding, validateUnderstanding, discoverOpportunities, semanticRequest, type ExternalUnderstanding, type Segment, type StructuredGoal } from '../../story/src/understanding.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { computeShotMatch } from '../../render/src/color.ts';
 import { grayFrame } from '../../render/src/design-qa.ts';
 import { reviewFrames } from '../../render/src/render.ts';
 import { captureUrl } from '../../media/src/capture.ts';
+import { visualStory, directionFromBriefs, type VisualBrief } from '../../story/src/visual-research.ts';
 import { demoBeat, demoCaptureOptions, demoFailures, stepTimes, validateDemoBrief } from './demo.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { scoreSentence, sentences, keywords, extractEmphasisWords, computeWordProsody } from '../../speech/src/analyze.ts';
@@ -121,6 +122,8 @@ export interface Production {
   /** Creative direction and external understanding persisted in the production. */
   direction?: Direction; directionResults?: BeatResult[];
   externalUnderstanding?: ExternalUnderstanding;
+  /** Per-segment visual storytelling briefs (#58). */
+  visualBriefs?: VisualBrief[];
   externalCritique?: Finding[];
   externalCritiqueRev?: number;
   headDrift?: { at: string; stage: Stage; manualRev: number; baseRev: number; note: string };
@@ -139,7 +142,10 @@ const now = () => new Date().toISOString();
 function strategySection(st: Stage, s?: Strategy): unknown {
   if (!s) return null;
   switch (st) {
-    case 'roughcut': return [s.pacing, s.ratio, s.target];
+    // The plan is built here from the understanding's opportunities and the story decision: a revised understanding
+    // (e.g. a model's restraint or dependencies) must rebuild it, and everything downstream.
+    case 'roughcut': return [s.pacing, s.ratio, s.target, s.story ? [s.story.structure, s.story.ranges] : null,
+      s.understanding ? hashOf([s.understanding.opportunities.map((o) => [o.kind, o.at, o.priority, o.need?.query ?? null, o.need?.found?.asset ?? null]), (s.understanding.segments ?? []).map((g) => [g.id, g.purpose.label, g.meaning ?? null])]) : null];
     case 'assets': return s.assets;
     case 'motion': return [s.graphics, s.ratio, s.sfx, s.framing, 'cues-v1'];
     case 'fine': return [s.zooms, s.jumpCuts, s.captions, s.effectBudgetPerMinute, s.graphics.allowed, s.transitions, 'temporal-v1'];
@@ -248,7 +254,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     pr = { schema: PRODUCTION_SCHEMA, id, created: now(), updated: now(), asset: inp.asset, genre: inp.genre, ...(inp.goal && { goal: inp.goal }), constraints: inp.constraints ?? {}, ...(inp.reference && { reference: inp.reference }), overrides: inp.overrides ?? {}, stages: Object.fromEntries(STAGES.map((s) => [s, { status: 'pending' }])) as Production['stages'], history: [{ at: now(), event: 'start' }] };
     if (inp.assets && inp.assets.length > 1) pr.assets = [...inp.assets];
     if (inp.direction) pr.direction = validateDirection(inp.direction);
-    if (inp.understanding) pr.externalUnderstanding = inp.understanding as ExternalUnderstanding;
+    if (inp.understanding) pr.externalUnderstanding = validateUnderstanding(inp.understanding);
     if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
@@ -430,7 +436,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       if (inp.overrides) pr.overrides = { ...pr.overrides, ...inp.overrides };
       if (inp.goal) pr.goal = inp.goal;
       if (inp.direction !== undefined) { if (inp.direction === null) delete pr.direction; else pr.direction = validateDirection(inp.direction); }
-      if (inp.understanding !== undefined) { if (inp.understanding === null) delete pr.externalUnderstanding; else pr.externalUnderstanding = inp.understanding as ExternalUnderstanding; }
+      if (inp.understanding !== undefined) { if (inp.understanding === null) delete pr.externalUnderstanding; else pr.externalUnderstanding = validateUnderstanding(inp.understanding); }
       pr.history.push({ at: now(), event: `revise ${JSON.stringify({ constraints: inp.constraints, overrides: inp.overrides })}`.slice(0, 300) });
     }
   }
@@ -479,9 +485,11 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         prosody = [];
       }
     }
+    // Words a model judged to carry the meaning come first (semantic emphasis), then lexical and prosodic stress.
+    const semantic = (pr.strategy?.understanding?.segments ?? []).flatMap((g) => g.meaning?.emphasis ?? []);
     const merged: string[] = [];
     const seen = new Set<string>();
-    for (const term of [...lex, ...prosody]) {
+    for (const term of [...semantic, ...lex, ...prosody]) {
       const k = term.toLowerCase();
       if (term.length >= 2 && !seen.has(k)) { seen.add(k); merged.push(term); }
       if (merged.length >= 12) break;
@@ -745,7 +753,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             : undefined;
         const understandingOpts = { product: pr.constraints.product, captions: capFlag, genre: pr.genre, ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }), ...(pr.goal && { goal: pr.goal }) };
         pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib, understandingOpts);
-        let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding);
+        // Model conclusions re-derive the opportunities (single source: from the merged segments and this footage).
+        const rederive = (lib0: typeof lib) => pr.assets ? undefined : (segs: Segment[]) => discoverOpportunities(segs, a, lib0, { products: understand(words, a, lib0, understandingOpts).products, ...(capFlag !== undefined && { captions: capFlag }), genre: pr.genre }).opportunities;
+        let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding, rederive(lib));
         // Phase 13: visual requirements; authorized browser capture fills open genuine needs automatically.
         const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
         const browser = auth ? await capability() : { available: false, why: 'no capture authorization (constraints.capture.hosts)' };
@@ -760,13 +770,15 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         if (captured) {
           const lib2 = (await api.readLibrary(p)).entries;
           pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib2, understandingOpts);
-          understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib2, understandingOpts), pr.externalUnderstanding);
+          understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib2, understandingOpts), pr.externalUnderstanding, rederive(lib2));
           const prevAcq: Acquisition = { requirements: reqs, updated: now() };
           reqs = requirementsFrom(understanding.opportunities, prevAcq, { production: pr.id, browser, ...(auth && { capture: auth }) });
           for (const r of reqs) if (r.status === 'satisfied' && prevAcq.requirements.find((x) => x.id === r.id)?.attempts.some((t) => t.result.startsWith('acquired'))) r.status = 'acquired';
           libSigV = await libSig();
         }
         pr.acquisition = { requirements: reqs, updated: now() };
+        // #58: visual storytelling research per segment, recomputed with the understanding (and the library).
+        pr.visualBriefs = visualStory(understanding, (await api.readLibrary(p)).entries);
         if (pr.assets) {
           // Phase 15: the long-form plan over all sources (index, sync, takes, chapters, narrative order, strategies).
           const ch = (pr.constraints as { chapters?: { drop?: string[]; order?: string[] } }).chapters ?? {};
@@ -1604,14 +1616,20 @@ function buildVisualPlan(pr: Production): Record<string, unknown> {
           shotHint: shotHintFor(o.kind, idx),
         };
       });
+  // Research per segment: takeaway, what is shown, what is missing, the decision and its ranked options (with beats).
+  const briefs = pr.visualBriefs ?? [];
+  const withBriefs = rows.map((row) => { const b = briefs.find((x) => x.segment === row.segment); return b ? { ...row, takeaway: b.takeaway, shown: b.shown, missing: b.missing, decision: b.decision, why: b.why, options: b.options.slice(0, 3), research: b.research } : row; });
+  const apply = directionFromBriefs(briefs);
   return {
-    visualPlan: rows,
+    visualPlan: withBriefs,
     summary: {
       total: rows.length,
       withVisualNeed: rows.filter((x) => x.visualNeed).length,
       matchedInLibrary: rows.filter((x) => x.libraryMatch).length,
       openCaptureNeeds: rows.filter((x) => x.captureCommand).length,
+      decisions: briefs.reduce<Record<string, number>>((acc, b) => ({ ...acc, [b.decision]: (acc[b.decision] ?? 0) + 1 }), {}),
     },
+    ...(apply.beats.length && { apply: { direction: apply, submit: `video_plan {mode:"produce", action:"revise", id:"${pr.id}", direction:<apply.direction, edited as you see fit>}` } }),
   };
 }
 
@@ -1626,12 +1644,17 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
   if (name === 'chapters' || name === 'selection' || name === 'sources' || name === 'longform') return longformView(pr.longform, name);
   if (name === 'direction') return { direction: pr.direction ?? null, results: pr.directionResults ?? [] };
+  if (name === 'semantics') {
+    const u = s?.understanding;
+    if (!u?.segments?.length) throw new TmepError('E_STATE', 'no understanding yet', 'run the production to "strategy" first');
+    return semanticRequest({ ...u, segments: u.segments } as never, { id: pr.id, ...(pr.goal && { goal: pr.goal as never }) });
+  }
   if (name === 'temporal') { const t = pr.temporal; return { boundaries: t?.boundaries.length ?? 0, records: (t?.boundaries ?? []).map((b) => ({ t: b.t, role: b.role, sameShot: b.sameShot, lumaDelta: b.lumaDelta, motion: b.motion, camera: b.camera, sentenceEnd: b.sentenceEnd, speechAfter: b.speechAfter })), transitions: (t?.transitions ?? []).map((d) => ({ t: d.t, kind: d.kind, confidence: d.confidence, reason: d.reason, ...(d.alternatives.length && { alternatives: d.alternatives.map((x) => x.kind) }) })), cues: t?.cues ?? [], cueSkips: t?.cueSkips ?? [] }; }
   if (name === 'requirements') return { requirements: (pr.acquisition?.requirements ?? []).map((r) => ({ id: r.id, source: r.source, at: r.at, priority: r.priority, status: r.status, describe: r.describe, genuine: r.genuine, ...(r.asset && { asset: r.asset }), providers: r.providers.filter((v) => v.available).map((v) => v.name), ...(r.instructions && { instructions: r.instructions }), ...(r.attempts.length && { attempts: r.attempts.slice(-3) }) })) };
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };

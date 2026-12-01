@@ -1,0 +1,47 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "narrative",
+    "confidence": 0.8,
+    "evidence": [
+     "personal story; the figure is context for loss, not a statistic"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Money was meaningless against the loss of the factory",
+    "tone": "somber, reflective",
+    "emphasis": [
+     "none of it mattered",
+     "burned"
+    ],
+    "restraint": "personal story of loss; a statistic graphic for the 40 million would undercut the point that it did not matter",
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "narrative",
+    "confidence": 0.85,
+    "evidence": [
+     "first-person memory of the fire"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The speaker watched the factory burn, helpless",
+    "tone": "somber",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "watched it go"
+    ],
+    "restraint": "raw emotional memory; leave it untouched",
+    "confidence": 0.8
+   }
+  }
+ ]
+}

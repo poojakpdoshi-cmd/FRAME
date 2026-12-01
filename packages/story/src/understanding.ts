@@ -16,16 +16,44 @@
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { search, type LibraryEntry } from '../../media/src/library.ts';
 import { sentences } from '../../speech/src/analyze.ts';
+import { TmepError } from '../../core/src/index.ts';
 
 type W = { w: string; s: number; e: number };
 export type Purpose = 'demonstrate' | 'explain' | 'claim' | 'list' | 'hook' | 'cta' | 'narrative' | 'statement' | 'ambient' | 'concept' | 'identity' | 'proof' | 'comparison';
 export interface Referent { kind: 'product' | 'ui' | 'action' | 'figure' | 'step'; text: string; t: number }
+export const PURPOSES: readonly Purpose[] = ['demonstrate', 'explain', 'claim', 'list', 'hook', 'cta', 'narrative', 'statement', 'ambient', 'concept', 'identity', 'proof', 'comparison'];
+/**
+ * Where a conclusion came from: `measured` (deterministic signal: shots, OCR, motion, timing), `heuristic` (FRAME's
+ * transparent rules over measured signals), `model` (an agent's semantic conclusion via frame.understanding/1), `user`
+ * (an explicit instruction). Measured observations are never overwritten by model conclusions.
+ */
+export type Origin = 'measured' | 'heuristic' | 'model' | 'user';
+/** Model-authored meaning of a segment. Every field drives a decision (see mergeUnderstanding / the Director). */
+export interface SegmentMeaning {
+  /** What the viewer should understand or feel after this segment. */
+  takeaway?: string;
+  /** Ideas the segment depends on, with importance 0–1 (≥ 0.7: worth making visible if not already shown). */
+  concepts?: { text: string; importance: number }[];
+  /** Assumed audience knowledge: novices get explanations made visible, experts are spared basic ones. */
+  audience?: 'novice' | 'familiar' | 'expert';
+  /** Free text, e.g. neutral, excited, serious, humorous, reflective, urgent, emotional, wry. */
+  tone?: string;
+  /** Segments this one cannot be understood without (narrative dependency: never cut or moved apart). */
+  dependsOn?: string[];
+  /** Words or short phrases that carry the meaning (caption emphasis). */
+  emphasis?: string[];
+  /** Why this segment should be left untouched (no graphics, punch-ins or cutaways). */
+  restraint?: string;
+  confidence?: number;
+  origin?: Origin;
+}
 export interface Segment {
   id: string; t0: number; t1: number; text: string;
-  purpose: { label: Purpose; confidence: number; evidence: string[] };
+  purpose: { label: Purpose; confidence: number; evidence: string[]; origin?: Origin };
   referents: Referent[];
   visible: { scene?: string; screenText: number; presenter: boolean; motion: number; showsScreen: boolean };
   density: { wps: number; figures: number };
+  meaning?: SegmentMeaning;
 }
 export type OpportunityKind = 'supporting-visual' | 'motion-graphic' | 'preserve' | 'captions' | 'emphasis' | 'restructure' | 'layout' | 'cta';
 export interface Opportunity {
@@ -36,6 +64,7 @@ export interface Opportunity {
   need?: { describe: string; query: string; genuine: boolean; found?: { asset: string; score: number; kind: string; matched: string[] } };
   cta?: { title: string; subtitle?: string };
   treatment: string; alternatives: string[];
+  origin?: Origin;
 }
 export interface StructuredGoal { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string }
 export interface Understanding {
@@ -45,6 +74,10 @@ export interface Understanding {
   glossary?: string[];
   goal?: string | StructuredGoal;
   summary: { segments: number; purposes: Partial<Record<Purpose, number>>; essential: number; unresolvedAssets: number };
+  /** Model conclusions below the abstention threshold: recorded, never acted on. */
+  uncertain?: { segment: string; field: string; proposed: string; confidence: number }[];
+  /** How many segment conclusions each origin contributed. */
+  provenance?: Partial<Record<Origin, number>>;
 }
 export interface ExternalUnderstanding {
   schema: 'frame.understanding/1';
@@ -52,7 +85,7 @@ export interface ExternalUnderstanding {
   glossary?: string[];
   goal?: string | StructuredGoal;
   captions?: { needed: boolean; reason: string };
-  segments?: Partial<Segment>[];
+  segments?: (Partial<Omit<Segment, 'purpose'>> & { purpose?: Partial<Segment['purpose']> })[];
   opportunities?: Partial<Opportunity>[];
 }
 
@@ -249,49 +282,181 @@ export function understand(words: W[], a: FootageAnalysis, library: LibraryEntry
   return { ...u, ...(opts.glossary?.length && { glossary: opts.glossary }), ...(opts.goal && { goal: opts.goal }) };
 }
 
-/** Merge an agent-supplied `frame.understanding/1` document over local heuristic understanding. */
-export function mergeUnderstanding(base: Understanding, ext?: ExternalUnderstanding): Understanding {
-  if (!ext || ext.schema !== 'frame.understanding/1') return base;
-  const segments = ext.segments?.length
-    ? ext.segments.map((s, idx): Segment => {
-        const ref = (s.id ? base.segments.find((b) => b.id === s.id) : undefined) ?? base.segments[idx];
-        return {
-          id: s.id ?? ref?.id ?? `g${idx + 1}`,
-          t0: s.t0 ?? ref?.t0 ?? 0,
-          t1: s.t1 ?? ref?.t1 ?? 0,
-          text: s.text ?? ref?.text ?? '',
-          purpose: s.purpose ?? ref?.purpose ?? { label: 'statement', confidence: 0.7, evidence: ['external understanding'] },
-          referents: s.referents ?? ref?.referents ?? [],
-          visible: s.visible ?? ref?.visible ?? { screenText: 0, presenter: false, motion: 0, showsScreen: false },
-          density: s.density ?? ref?.density ?? { wps: 0, figures: 0 },
-        };
-      })
-    : base.segments;
+/** Model conclusions below this confidence are recorded as uncertain and never acted on. */
+export const ABSTAIN_BELOW = 0.55;
+const OPP_KINDS: readonly OpportunityKind[] = ['supporting-visual', 'motion-graphic', 'preserve', 'captions', 'emphasis', 'restructure', 'layout', 'cta'];
+
+/**
+ * Validate an untrusted `frame.understanding/1` document (agents are external; their documents are data). Throws
+ * E_INPUT with the path of the first problem. `dur` bounds every time when known.
+ */
+export function validateUnderstanding(raw: unknown, dur = Infinity): ExternalUnderstanding {
+  const bad = (msg: string): never => { throw new TmepError('E_INPUT', `understanding: ${msg}`, 'see video_plan {mode:"produce", action:"status", section:"semantics"} for the request packet and field spec'); };
+  const d = raw as ExternalUnderstanding;
+  if (!d || typeof d !== 'object' || d.schema !== 'frame.understanding/1') bad('schema must be "frame.understanding/1"');
+  const txt = (v: unknown, max: number, at: string) => { if (v !== undefined && (typeof v !== 'string' || !v.length || v.length > max || /[\u0000-\u0008\u000e-\u001f]/.test(v))) bad(`${at} must be text ≤ ${max} characters`); };
+  const conf = (v: unknown, at: string) => { if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= 1)) bad(`${at} must be 0–1`); };
+  const time = (v: unknown, at: string) => { if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= dur + 0.5)) bad(`${at} must be seconds within the source (0–${Math.round(dur * 100) / 100})`); };
+  const list = (v: unknown, max: number, at: string) => { if (v !== undefined && (!Array.isArray(v) || v.length > max)) bad(`${at} must be a list of ≤ ${max}`); return (v ?? []) as unknown[]; };
+  for (const [k, sg] of list(d.segments, 400, 'segments').entries()) {
+    const g = sg as NonNullable<ExternalUnderstanding['segments']>[number], at = `segments[${k}]`;
+    if (!g || typeof g !== 'object') bad(`${at} must be an object`);
+    txt(g.id, 40, `${at}.id`); txt(g.text, 400, `${at}.text`); time(g.t0, `${at}.t0`); time(g.t1, `${at}.t1`);
+    if (g.t0 !== undefined && g.t1 !== undefined && !(g.t1 > g.t0)) bad(`${at}: t1 must be after t0`);
+    if (!g.id && (g.t0 === undefined || g.t1 === undefined)) bad(`${at} needs an id (from section:"semantics") or t0/t1`);
+    if (g.purpose) {
+      if (g.purpose.label !== undefined && !PURPOSES.includes(g.purpose.label)) bad(`${at}.purpose.label must be one of ${PURPOSES.join('|')}`);
+      conf(g.purpose.confidence, `${at}.purpose.confidence`);
+      for (const [j, e] of list(g.purpose.evidence, 8, `${at}.purpose.evidence`).entries()) txt(e, 200, `${at}.purpose.evidence[${j}]`);
+    }
+    const m = g.meaning;
+    if (m !== undefined) {
+      if (typeof m !== 'object' || !m) bad(`${at}.meaning must be an object`);
+      txt(m.takeaway, 200, `${at}.meaning.takeaway`); txt(m.restraint, 200, `${at}.meaning.restraint`); conf(m.confidence, `${at}.meaning.confidence`);
+      for (const [j, c] of list(m.concepts, 8, `${at}.meaning.concepts`).entries()) { const cc = c as { text: unknown; importance: unknown }; txt(cc?.text, 80, `${at}.meaning.concepts[${j}].text`); if (cc?.text === undefined) bad(`${at}.meaning.concepts[${j}] needs text`); conf(cc.importance, `${at}.meaning.concepts[${j}].importance`); }
+      for (const [j, e] of list(m.emphasis, 12, `${at}.meaning.emphasis`).entries()) txt(e, 40, `${at}.meaning.emphasis[${j}]`);
+      for (const [j, e] of list(m.dependsOn, 6, `${at}.meaning.dependsOn`).entries()) txt(e, 40, `${at}.meaning.dependsOn[${j}]`);
+      if (m.audience !== undefined && !['novice', 'familiar', 'expert'].includes(m.audience)) bad(`${at}.meaning.audience must be novice|familiar|expert`);
+      txt(m.tone, 24, `${at}.meaning.tone`);
+    }
+  }
+  for (const [k, op] of list(d.opportunities, 100, 'opportunities').entries()) {
+    const o = op as Partial<Opportunity>, at = `opportunities[${k}]`;
+    if (o.kind !== undefined && !OPP_KINDS.includes(o.kind)) bad(`${at}.kind must be one of ${OPP_KINDS.join('|')}`);
+    if (o.at !== undefined && !(Array.isArray(o.at) && o.at.length === 2 && o.at[1] > o.at[0])) bad(`${at}.at must be [t0, t1]`);
+    if (o.at) { time(o.at[0], `${at}.at[0]`); time(o.at[1], `${at}.at[1]`); }
+    txt(o.purpose, 200, `${at}.purpose`); txt(o.treatment, 200, `${at}.treatment`); conf(o.confidence, `${at}.confidence`);
+    if (o.priority !== undefined && !['essential', 'recommended', 'optional'].includes(o.priority)) bad(`${at}.priority must be essential|recommended|optional`);
+    if (o.need !== undefined) { txt(o.need.describe, 200, `${at}.need.describe`); txt(o.need.query, 120, `${at}.need.query`); if (typeof o.need.genuine !== 'boolean') bad(`${at}.need.genuine must be true or false`); }
+  }
+  for (const [j, e] of list(d.products, 20, 'products').entries()) txt(e, 60, `products[${j}]`);
+  for (const [j, e] of list(d.glossary, 60, 'glossary').entries()) txt(e, 60, `glossary[${j}]`);
+  return d;
+}
+
+/**
+ * Merge an agent-supplied `frame.understanding/1` document over local understanding.
+ *
+ * Segments match by id, else by the largest time overlap (≥ half of the shorter span); fields merge individually and
+ * measured observations (visible, density) are never replaced. A model purpose or meaning below ABSTAIN_BELOW is kept
+ * as `uncertain` and not acted on. When the document revises segments, opportunities are re-derived from the merged
+ * meaning (`rederive`), so model conclusions reach the plan, acquisition and Director; meaning then refines them:
+ * restraint preserves a segment, audience knowledge raises or removes explanations, important concepts that nothing
+ * shows become explanation opportunities.
+ */
+export function mergeUnderstanding(base: Understanding, ext?: ExternalUnderstanding, rederive?: (segs: Segment[]) => Opportunity[]): Understanding {
+  const tag = (u: Understanding): Understanding => ({ ...u, segments: u.segments.map((g) => ({ ...g, purpose: { ...g.purpose, origin: g.purpose.origin ?? 'heuristic' } })), opportunities: u.opportunities.map((o) => ({ ...o, origin: o.origin ?? 'heuristic' })) });
+  if (!ext || ext.schema !== 'frame.understanding/1') return tag(base);
+  const uncertain: NonNullable<Understanding['uncertain']> = [];
+  const segments = base.segments.map((g) => ({ ...g, purpose: { ...g.purpose, origin: g.purpose.origin ?? 'heuristic' as Origin } })) as Segment[];
+  const overlap = (a: { t0: number; t1: number }, b: { t0: number; t1: number }) => Math.max(0, Math.min(a.t1, b.t1) - Math.max(a.t0, b.t0)) / Math.max(1e-3, Math.min(a.t1 - a.t0, b.t1 - b.t0));
+  for (const [k, es] of (ext.segments ?? []).entries()) {
+    let target = es.id ? segments.find((g) => g.id === es.id) : undefined;
+    if (!target && es.t0 !== undefined && es.t1 !== undefined) {
+      const span = { t0: es.t0, t1: es.t1 };
+      target = segments.map((g) => ({ g, o: overlap(g, span) })).filter((x) => x.o >= 0.5).sort((x, y) => y.o - x.o)[0]?.g;
+    }
+    if (!target) {
+      if (es.t0 === undefined || es.t1 === undefined || !es.text) continue; // cannot place it
+      target = { id: es.id ?? `m${k + 1}`, t0: es.t0, t1: es.t1, text: es.text, purpose: { label: 'statement', confidence: 0.4, evidence: ['added by frame.understanding/1'], origin: 'model' }, referents: [], visible: es.visible ?? { screenText: 0, presenter: false, motion: 0, showsScreen: false }, density: es.density ?? { wps: 0, figures: 0 } };
+      segments.push(target);
+    }
+    if (es.purpose?.label) {
+      const c = es.purpose.confidence ?? 0.8;
+      if (c < ABSTAIN_BELOW) uncertain.push({ segment: target.id, field: 'purpose', proposed: es.purpose.label, confidence: c });
+      else target.purpose = { label: es.purpose.label, confidence: c, evidence: es.purpose.evidence?.length ? es.purpose.evidence : ['frame.understanding/1'], origin: 'model' };
+    }
+    if (es.referents?.length) target.referents = [...target.referents, ...es.referents.filter((r) => !target!.referents.some((x) => x.kind === r.kind && x.text === r.text))].slice(0, 12);
+    if (es.meaning) {
+      const c = es.meaning.confidence ?? es.purpose?.confidence ?? 0.8;
+      if (c < ABSTAIN_BELOW) uncertain.push({ segment: target.id, field: 'meaning', proposed: es.meaning.takeaway ?? es.meaning.restraint ?? 'meaning', confidence: c });
+      else target.meaning = { ...target.meaning, ...es.meaning, confidence: c, origin: 'model' };
+    }
+  }
+  segments.sort((x, y) => x.t0 - y.t0);
+  const revised = (ext.segments?.length ?? 0) > 0;
+  let opportunities: Opportunity[] = (revised && rederive ? rederive(segments) : base.opportunities).map((o) => ({ ...o, origin: o.origin ?? 'heuristic' as Origin }));
+  // Meaning refines the opportunities (decisions carry the model's reason as evidence).
+  for (const g of segments) {
+    const m = g.meaning;
+    if (!m) continue;
+    const mine = (o: Opportunity) => o.segment === g.id || (o.at[0] < g.t1 && o.at[1] > g.t0);
+    if (m.restraint) {
+      opportunities = opportunities.filter((o) => !mine(o) || o.kind === 'captions' || o.kind === 'preserve');
+      if (!opportunities.some((o) => mine(o) && o.kind === 'preserve')) opportunities.push({ id: `${g.id}-keep`, segment: g.id, at: [g.t0, g.t1], kind: 'preserve', purpose: `leave this moment untouched: ${m.restraint}`, priority: 'essential', confidence: m.confidence ?? 0.8, evidence: [`model: ${m.restraint}`], treatment: 'no graphics, punch-ins or cutaways', alternatives: [], origin: 'model' });
+      continue;
+    }
+    const explains = (o: Opportunity) => mine(o) && o.kind === 'motion-graphic' && ['concept', 'explain'].includes(g.purpose.label);
+    if (m.audience === 'expert') opportunities = opportunities.filter((o) => !explains(o));
+    if (m.audience === 'novice') opportunities = opportunities.map((o) => explains(o) ? { ...o, priority: 'essential' as const, evidence: [...o.evidence, 'model: a novice audience needs this made visible'] } : o);
+    const key = (m.concepts ?? []).filter((c) => c.importance >= 0.7).sort((x, y) => y.importance - x.importance);
+    // The model's concepts replace the keyword guess in an existing explanation's research query (never a genuine need).
+    if (key.length) opportunities = opportunities.map((o) => mine(o) && o.kind === 'motion-graphic' && !o.need?.genuine && !o.need?.found
+      ? { ...o, need: { describe: `an explanatory visual for ${key.slice(0, 3).map((c) => c.text).join(', ')}${m.takeaway ? ` (${m.takeaway})` : ''}`, query: key.slice(0, 3).map((c) => c.text).join(' '), genuine: false }, evidence: [...o.evidence, `model concept: ${key[0]!.text}`] }
+      : o);
+    if (key.length && m.audience !== 'expert' && !g.visible.showsScreen && !opportunities.some((o) => mine(o) && (o.kind === 'motion-graphic' || o.kind === 'supporting-visual' || o.kind === 'preserve'))) {
+      const query = key.slice(0, 3).map((c) => c.text).join(' ');
+      opportunities.push({ id: `${g.id}-concept`, segment: g.id, at: [g.t0, g.t1], kind: 'motion-graphic', purpose: `make "${key[0]!.text}" visible${m.takeaway ? `: ${m.takeaway}` : ''}`, priority: m.audience === 'novice' ? 'essential' : 'recommended', confidence: m.confidence ?? 0.8, evidence: [`model: concept "${key[0]!.text}" importance ${key[0]!.importance}`, ...(m.takeaway ? [`takeaway: ${m.takeaway}`] : [])], need: { describe: `an explanatory visual for ${query}`, query, genuine: false }, treatment: 'animated_diagram, kinetic_list or keyword_pop that carries the takeaway', alternatives: ['caption emphasis only', 'no graphic'], origin: 'model' });
+    }
+  }
   const extOps: Opportunity[] = (ext.opportunities ?? []).map((o, idx): Opportunity => ({
-    id: o.id ?? `eo${idx + 1}`,
-    segment: o.segment ?? segments[0]?.id ?? 'g1',
-    at: o.at ?? [0, 3],
-    kind: o.kind ?? 'motion-graphic',
-    purpose: o.purpose ?? 'agent-identified opportunity',
-    ...(o.source && { source: o.source }),
-    priority: o.priority ?? 'recommended',
-    confidence: o.confidence ?? 0.85,
-    evidence: o.evidence?.length ? o.evidence : ['frame.understanding/1'],
-    ...(o.need && { need: o.need }),
-    treatment: o.treatment ?? 'directed visual treatment',
-    alternatives: o.alternatives ?? [],
-  }));
-  const opportunities = extOps.length ? [...extOps, ...base.opportunities] : base.opportunities;
-  const products = [...new Set([...(ext.products ?? []), ...base.products])];
+    id: o.id ?? `eo${idx + 1}`, segment: o.segment ?? segments.find((g) => o.at && overlap(g, { t0: o.at[0], t1: o.at[1] }) > 0)?.id ?? segments[0]?.id ?? 'g1',
+    at: o.at ?? [0, 3], kind: o.kind ?? 'motion-graphic', purpose: o.purpose ?? 'agent-identified opportunity', ...(o.source && { source: o.source }),
+    priority: o.priority ?? 'recommended', confidence: o.confidence ?? 0.85, evidence: o.evidence?.length ? o.evidence : ['frame.understanding/1'],
+    ...(o.need && { need: o.need }), ...(o.cta && { cta: o.cta }), treatment: o.treatment ?? 'directed visual treatment', alternatives: o.alternatives ?? [], origin: 'model',
+  })).filter((o) => { if (o.confidence < ABSTAIN_BELOW) { uncertain.push({ segment: o.segment, field: `opportunity ${o.kind}`, proposed: o.purpose, confidence: o.confidence }); return false; } return true; });
+  if (extOps.length) opportunities = [...extOps, ...opportunities];
   const purposes: Partial<Record<Purpose, number>> = {};
-  for (const s of segments) purposes[s.purpose.label] = (purposes[s.purpose.label] ?? 0) + 1;
+  for (const g of segments) purposes[g.purpose.label] = (purposes[g.purpose.label] ?? 0) + 1;
+  const provenance: Partial<Record<Origin, number>> = {};
+  for (const g of segments) provenance[g.purpose.origin ?? 'heuristic'] = (provenance[g.purpose.origin ?? 'heuristic'] ?? 0) + 1;
   return {
-    segments,
-    opportunities,
+    segments, opportunities,
     captions: ext.captions ?? base.captions,
-    products,
+    products: [...new Set([...(ext.products ?? []), ...base.products])],
     glossary: [...new Set([...(base.glossary ?? []), ...(ext.glossary ?? [])])],
     goal: ext.goal ?? base.goal,
     summary: { segments: segments.length, purposes, essential: opportunities.filter((o) => o.priority === 'essential').length, unresolvedAssets: opportunities.filter((o) => o.need && !o.need.found).length },
+    ...(uncertain.length && { uncertain }), provenance,
+  };
+}
+
+/**
+ * The provider-independent semantic request: everything an agent (Claude, Codex, Antigravity, …) needs to author or
+ * revise a `frame.understanding/1` document, with measured evidence kept apart from FRAME's heuristic conclusions and
+ * any model conclusions already accepted. The agent answers with `revise {understanding}`.
+ */
+export function semanticRequest(u: Understanding, opts: { id: string; goal?: string | StructuredGoal; max?: number } = { id: '?' }) {
+  const max = opts.max ?? 80;
+  return {
+    schema: 'frame.understanding/1',
+    task: 'Read the segments as an editor would. For each one where you can say more than the heuristic: the communication purpose, what the viewer should take away, the concepts it rests on (importance 0–1), what the audience already knows, which earlier segments it cannot be understood without, the words that carry the meaning, and whether it should be left untouched. Give a confidence per conclusion; below 0.55 it is recorded and not acted on. Omit what you are unsure of rather than guessing.',
+    ...(opts.goal && { goal: opts.goal }),
+    labels: PURPOSES,
+    fields: {
+      'segments[].id': 'the segment id below (or t0/t1 in source seconds for a new span)',
+      'segments[].purpose': '{label, confidence 0–1, evidence:[short reasons]}',
+      'segments[].meaning': '{takeaway, concepts:[{text, importance}], audience novice|familiar|expert, tone (short text, e.g. serious, wry, reflective), dependsOn:[segment ids], emphasis:[words], restraint:"why to leave it untouched", confidence}',
+      opportunities: '[{at:[t0,t1], kind, purpose, priority, confidence, need:{describe, query, genuine}}] for treatments the segments do not imply',
+    },
+    effects: {
+      purpose: 'drives the opportunities (demonstrate → genuine interface capture; claim/proof → stat; list; comparison; concept → diagram; cta → end card) and the opening alternatives (demonstrate → demo-first, proof → result-first, hook → cold-open)',
+      restraint: 'the segment is preserved: no graphics, punch-ins or cutaways',
+      audience: 'novice raises explanations to essential; expert removes basic explanatory graphics',
+      concepts: 'an important concept (≥ 0.7) that nothing shows becomes an explanation opportunity with a research query',
+      dependsOn: 'the segment never opens the video, is cut with what it depends on, and a structure that separates them is penalised',
+      emphasis: 'caption emphasis words, ahead of lexical and prosodic stress',
+    },
+    abstainBelow: ABSTAIN_BELOW,
+    segments: u.segments.slice(0, max).map((g) => ({
+      id: g.id, t0: g.t0, t1: g.t1, text: g.text,
+      measured: { scene: g.visible.scene ?? null, showsScreen: g.visible.showsScreen, screenText: g.visible.screenText, presenter: g.visible.presenter, motion: g.visible.motion, wordsPerSecond: g.density.wps },
+      [g.purpose.origin === 'model' ? 'model' : 'heuristic']: { purpose: g.purpose.label, confidence: g.purpose.confidence, evidence: g.purpose.evidence.slice(0, 3) },
+      ...(g.meaning && { meaning: g.meaning }),
+    })),
+    ...(u.segments.length > max && { truncated: u.segments.length - max }),
+    ...(u.uncertain?.length && { uncertain: u.uncertain }),
+    provenance: u.provenance ?? {},
+    submit: `video_plan {mode:"produce", action:"revise", id:"${opts.id}", understanding:{schema:"frame.understanding/1", segments:[{id, purpose, meaning}, …]}}`,
   };
 }

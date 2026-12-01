@@ -1,0 +1,113 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "explain",
+    "confidence": 0.6,
+    "evidence": [
+     "sets up the problem the explanation answers"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Cells must convert food into usable energy",
+    "audience": "novice",
+    "concepts": [
+     {
+      "text": "converting food into usable energy",
+      "importance": 0.6
+     }
+    ],
+    "emphasis": [
+     "food",
+     "energy"
+    ],
+    "confidence": 0.65
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "concept",
+    "confidence": 0.8,
+    "evidence": [
+     "mechanism (electron transport chain) best shown as a diagram"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Mitochondria make energy by passing electrons along a protein chain",
+    "audience": "novice",
+    "concepts": [
+     {
+      "text": "mitochondria",
+      "importance": 0.8
+     },
+     {
+      "text": "electron transport chain",
+      "importance": 0.9
+     }
+    ],
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "Mitochondria",
+     "electrons",
+     "chain"
+    ],
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g3",
+   "purpose": {
+    "label": "concept",
+    "confidence": 0.75,
+    "evidence": [
+     "analogy that benefits from a visual"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The electron flow works like water driving a mill wheel",
+    "audience": "novice",
+    "concepts": [
+     {
+      "text": "water-mill analogy for the electron transport chain",
+      "importance": 0.75
+     }
+    ],
+    "dependsOn": [
+     "g2"
+    ],
+    "emphasis": [
+     "water",
+     "mill wheel"
+    ],
+    "confidence": 0.75
+   }
+  },
+  {
+   "id": "g4",
+   "purpose": {
+    "label": "explain",
+    "confidence": 0.7,
+    "evidence": [
+     "consequence that ties the mechanism to the viewer"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Poorly working mitochondria make you feel tired",
+    "audience": "novice",
+    "dependsOn": [
+     "g2"
+    ],
+    "emphasis": [
+     "stop working",
+     "tired"
+    ],
+    "confidence": 0.7
+   }
+  }
+ ]
+}

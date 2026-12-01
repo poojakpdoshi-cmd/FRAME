@@ -1,0 +1,53 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "explain",
+    "confidence": 0.7,
+    "evidence": [
+     "defines duration",
+     "expert audience already knows this"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Duration is rate sensitivity",
+    "audience": "expert",
+    "concepts": [
+     {
+      "text": "bond duration as rate sensitivity",
+      "importance": 0.4
+     }
+    ],
+    "tone": "matter-of-fact",
+    "emphasis": [
+     "sensitive",
+     "rate changes"
+    ],
+    "confidence": 0.7
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "claim",
+    "confidence": 0.65,
+    "evidence": [
+     "argued market position, no figure"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Long-duration exposure is risky now given rate volatility",
+    "audience": "expert",
+    "tone": "assertive",
+    "emphasis": [
+     "volatile",
+     "liability",
+     "this quarter"
+    ],
+    "confidence": 0.65
+   }
+  }
+ ]
+}
