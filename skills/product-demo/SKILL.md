@@ -13,6 +13,12 @@ Use when demonstrating software, tools, workflows, or physical products (`genre:
 2. **Capture Live UI / Assets**:
    - Use `video_plan {mode:"produce", action:"capture", url, hosts, selector, title, tags:[product]}` to capture crisp `deviceScaleFactor: 2` UI screenshots with named DOM `regions` (or import recorded flows via `video_import {library:{..., genuine:true}}`).
    - Verify assets with `video_inspect {what:"library", action:"locate", find:product}`.
+2b. **Speech-choreographed demonstration (`frame.demo/1`)**: after `until:"roughcut"`, describe the flow in product terms and tie each step to its spoken phrase:
+   `video_plan {mode:"produce", action:"demo", id, hosts:["app.example.com"], demo:{url, title, focus:"zoom", redact:[".account-id"], steps:[{do:"type", target:{role:"textbox", text:"Email"}, value:"demo@example.com", expect:{selector:"#email:valid"}, say:"@type your email", callout:"Your email"}, {do:"click", target:{text:"Export report"}, expect:{text:"Report ready"}, say:"@press export", callout:"Export"}]}}`.
+   - Target by accessible name / visible text / ARIA role before CSS; every `click`/`type` needs an `expect` the page must reach. An unreachable state or missing element rejects the brief (`rejected:[...]`): fix the brief, never fake the screen.
+   - Each step is held until the next one is spoken, so the cursor, taps and callouts land on the words; the scene starts `lead` (0.8 s) early so the cursor travels in.
+   - The result is a `ui` beat in the direction (persists across revisions). After a re-cut changes the spacing of the spoken steps, the beat reports the drift: run `action:"demo"` again.
+   - Redaction applies to every recorded frame; keep secrets (account ids, emails, tokens) in `redact`. Use only pages the user authorized (`hosts`); signed-in pages need the user's own capture.
 3. **Plan & Direct (`frame.direction/2`)**:
    - Start `video_plan {mode:"produce", action:"start", asset|assets, genre:"product", goal, constraints:{product, glossary}}`.
    - Map `section:"script"` proof points to `ui` (`ui_demo`), `focus` (`media_focus` zooming cleanly onto `region`), `split`, `pip`, `compare`, and `stat` (`stat_counter`) beats.
