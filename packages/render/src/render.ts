@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import {
   type Timeline,
+  type Gfx,
   type Project,
   type Word,
   type FxMask,
@@ -286,6 +287,17 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const quality: Quality = opts.quality ?? (opts.preview ? 'draft' : 'standard');
   const hasVidstab = info.filters.has('vidstabdetect') && info.filters.has('vidstabtransform');
   const enc: EncParams = { vcodec: await pickEncoder(opts.encoder), ...ENC[quality], scale: opts.preview ? 0.5 : 1, zscale: info.filters.has('zscale') };
+  // Graphics-only alpha overlays cannot composite Visual Scenes yet: automatic graphics that were compiled to scenes
+  // are exported as their recorded legacy equivalents (reported); any other scene is refused below.
+  let alphaNote: string | undefined;
+  if (opts.alpha && tl.scenes?.length && tl.meta?.legacyGfx) {
+    const legacy = tl.meta.legacyGfx as Record<string, Omit<Gfx, 'id'>>;
+    const subs = tl.scenes.filter((sc) => legacy[sc.id]);
+    if (subs.length) {
+      tl = { ...tl, scenes: tl.scenes.filter((sc) => !legacy[sc.id]), gfx: [...tl.gfx, ...subs.map((sc) => ({ id: `${sc.id}-legacy`, ...legacy[sc.id]! }))] };
+      alphaNote = `${subs.length} automatic composition(s) exported as their flat legacy graphics (alpha overlays do not composite Visual Scenes yet)`;
+    }
+  }
   const fps = tl.settings.fps;
   const placed = layout(tl);
   const frames = totalFrames(tl);
@@ -349,7 +361,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
 
   // ---- alpha graphics-only export ----
   if (opts.alpha) {
-    if (scenes) throw new TmepError('E_INPUT', 'Visual Scenes require normal composited export');
+    if (scenes) throw new TmepError('E_INPUT', 'Visual Scenes require normal composited export', 'render normally (the composited export carries the scenes), or remove the scenes before an alpha overlay export');
     if (compiled.layers.length) {
       throw new TmepError('E_INPUT', 'alpha-only export of effects on graphics is not supported yet', 'render normally, or remove fx from graphics before --alpha');
     }
@@ -373,7 +385,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     });
     const v = await probe(out);
     progress(1, 'done');
-    return { out, dur: r2(dur, 3), w: W, h: H, fps, units: 0, unitsCached: 0, audioCached: false, cacheHit: false, ms: Date.now() - t0, verified: { dur: v.dur, w: v.w ?? 0, h: v.h ?? 0, audio: v.audio } };
+    return { out, dur: r2(dur, 3), w: W, h: H, fps, units: 0, unitsCached: 0, audioCached: false, cacheHit: false, ms: Date.now() - t0, verified: { dur: v.dur, w: v.w ?? 0, h: v.h ?? 0, audio: v.audio }, ...(alphaNote && { notes: [alphaNote] }) };
   }
 
   // ---- units ----

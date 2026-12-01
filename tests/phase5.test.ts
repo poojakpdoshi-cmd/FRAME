@@ -68,7 +68,9 @@ test('library + structured plan end to end', { timeout: 180_000 }, async () => {
     assert.ok(built.assetRequests.some((r: any) => r.kind === 'screen-recording'));
     const dry = await api.editPlan(ctx, { action: 'compile', asset: 'v1', task: 'informative', dryRun: true }) as any;
     assert.ok(dry.dryRun);
-    assert.ok(dry.ops.some((o: any) => o.op === 'gfx' && o.preset === 'stat'), JSON.stringify(dry.ops));
+    // #107/#132: the spoken figure compiles to a stat_counter composition, its time mapped onto the edit.
+    assert.ok(dry.ops.some((o: any) => o.op === 'scene' && typeof o.spec.at === 'number' && o.spec.layers.some((l: any) => l.id === 'sval')), JSON.stringify(dry.ops));
+    assert.ok(!dry.ops.some((o: any) => o.op === 'gfx' && o.preset === 'stat'), 'no legacy automatic stat');
     // Override: drop every library asset → deterministic compile with no imports; graphic time is mapped.
     const assetIds = built.items.filter((i: any) => i.kind === 'asset').map((i: any) => i.id);
     await api.editPlan(ctx, { action: 'override', asset: 'v1', task: 'informative', overrides: Object.fromEntries(assetIds.map((id: string) => [id, 'drop'])) });
@@ -80,10 +82,12 @@ test('library + structured plan end to end', { timeout: 180_000 }, async () => {
     assert.ok(applied.rev >= 1, JSON.stringify(applied));
     // Revision safety: the head moved, so compiling the same plan again is refused unless rebased.
     await assert.rejects(api.editPlan(ctx, { action: 'compile', asset: 'v1', task: 'informative' }), /moved from rev/);
-    // Incremental refresh. The compile created the timeline (its format is now known), so a first refresh
-    // recomputes format-dependent items; then a library-only change recomputes only library items.
+    // Incremental refresh. The compile created the timeline at the ratio the plan was composed for (its scene
+    // compositions are laid out for it), so nothing format-dependent changes; then a library-only change recomputes
+    // only library items.
+    assert.equal((await (await api.openProject(dir, false)).timeline()).settings.ratio, built.ratio ?? '16:9');
     const f0 = await api.editPlan(ctx, { action: 'refresh', asset: 'v1', task: 'informative' }) as any;
-    assert.deepEqual(f0.changed, ['format']);
+    assert.deepEqual(f0.changed, []);
     await api.library(ctx, { action: 'licence', id: 'L2', meta: { licence: { id: 'CC-BY-4.0', attribution: 'test' } } });
     const fr = await api.editPlan(ctx, { action: 'refresh', asset: 'v1', task: 'informative' }) as any;
     assert.deepEqual(fr.changed, ['library']);

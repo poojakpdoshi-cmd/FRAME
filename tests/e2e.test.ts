@@ -60,7 +60,8 @@ test('end-to-end reel: plan, render, verify, edit, cache', { timeout: 600_000 },
   const plan = await api.plan(ctx, { template: 'reel', target: 20, title: 'AI video in 20s' });
   assert.ok((plan.dur as number) > 10 && (plan.dur as number) <= 21, `dur ${plan.dur}`);
   const gfx = plan.gfx as Record<string, number>;
-  for (const k of ['icons', 'stat', 'title', 'cta']) assert.ok(gfx[k], `storytelling produced ${k}: ${JSON.stringify(gfx)}`);
+  // #107/#132: the spoken list, figure, title and CTA are scene compositions (rendered below with the reel).
+  for (const k of ['kinetic_list', 'stat_counter', 'kinetic_title', 'end_card']) assert.ok(gfx[k], `storytelling produced ${k}: ${JSON.stringify(gfx)}`);
 
   // caption sync: every kept word is on screen in an event active at the word's midpoint
   const p = await Project.open(ctx.project);
@@ -128,6 +129,8 @@ test('end-to-end reel: plan, render, verify, edit, cache', { timeout: 600_000 },
   // graphics-only alpha overlay: captions present in alpha channel
   const ov = await api.render(ctx, { alpha: true, wait: 600 });
   assert.equal(ov.state, 'done', JSON.stringify(ov));
+  // The automatic compositions are exported as their legacy equivalents on alpha (reported), keeping the workflow.
+  assert.ok(((ov as { notes?: string[] }).notes ?? []).some((n) => /legacy graphics/.test(n)), JSON.stringify(ov));
   const ovFile = path.join(ctx.project, String(ov.out));
   const alphaLit = await brightPixels(ovFile, (midWord.s + midWord.e) / 2, 0.62, 0.78, true);
   assert.ok(alphaLit > 800, `alpha caption pixels: ${alphaLit}`);
