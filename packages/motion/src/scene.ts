@@ -1,3 +1,4 @@
+import { applyChoreography } from './choreography.ts';
 import { createRequire } from 'node:module';
 import {
   duration, ease, formatIssues, KEY_PROPS, layout, resolveAnchor, sampleKeys, TmepError, validateKeys, visualSceneSchema,
@@ -223,9 +224,11 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         }
         continue;
       }
-      const spec = parsed.value;
-      if (spec.ratio && spec.ratio !== ratio) bad(`${entry.id}: scene aspect ratio does not match timeline`);
-      const [start, end] = sceneRange(tl, words, spec, (time) => { sceneStart = time; });
+      const spec0 = parsed.value;
+      if (spec0.ratio && spec0.ratio !== ratio) bad(`${entry.id}: scene aspect ratio does not match timeline`);
+      const [start, end] = sceneRange(tl, words, spec0, (time) => { sceneStart = time; });
+      // Choreography (#98) compiles to keys before anything reads them; "@anchors" resolve against the scene start.
+      const spec = applyChoreography(spec0, (v) => (typeof v === 'number' ? v : Math.round((resolveAnchor(tl, words, v).t - start) * 1000) / 1000), (msg) => bad(`${entry.id}: ${msg}`));
       const first = Math.round(start * fps), frames = Math.round((end - start) * fps);
       const styles = byId(spec.styles ?? [], 'style');
       const groups = byId(spec.groups ?? [], 'group');

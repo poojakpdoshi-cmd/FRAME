@@ -1257,6 +1257,7 @@ export function help(
             tokens: ['$panel', '$panelEnd', '$accent', '$accent2', '$text', '$muted', '$head', '$body'],
             example: { op: 'scene', spec: { v: 1, at: '@key phrase', duration: 2.8, ratio: '9:16', styles: [{ id: 'hd', color: '$text', font: '$head', size: 68 }], layers: [{ id: 'bg', kind: 'rrect', x: 0.5, y: 0.28, w: 0.86, h: 0.14, fill: '$panel', overlap: true }, { id: 'tx', kind: 'text', text: 'Ship *Clean* Edits', style: 'hd', accentColor: '$accent', x: 0.5, y: 0.28, w: 0.8, h: 0.11, overlap: true, anim: { by: 'spoken', d: 0.3, from: { o: 0, y: 0.3 } } }] } },
             note: 'pass schema:true for full JSON Schema; use kind:"compose" in direction for automatic layout without coordinates; behind:true draws the scene behind the on-screen person (matte model)',
+            choreography: 'choreography:[{lead, follow:[ids], action enter|exit|emphasis, from below|above|left|right|scale|fade, at, land (contact on "@word"), d, energy gentle|standard|snappy, ease (bezier/spring), distance, anticipate, overshoot, overlap, drag, camera none|nudge|push}] — coordinated keys for un-keyed layers/groups: lead then followers, follow-through, overshoot and settle; exits reverse the order',
             doc: 'docs/VISUAL_SCENE.md',
           };
     case 'workflow':

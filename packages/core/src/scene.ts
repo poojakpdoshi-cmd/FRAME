@@ -137,6 +137,24 @@ const content = {
     keys: arr(layerKey, { min: 1, max: 12 }).optional(),
   }), { max: 24 }).optional(),
   camera: arr(cameraKey, { min: 1, max: 12 }).optional(),
+  /** Motion choreography (#98): a lead and followers move as one phrase (hierarchy, anticipation, overshoot, settle,
+   * follow-through), optionally landing on a spoken word; compiled to keys (motion/choreography.ts). */
+  choreography: arr(obj({
+    lead: id, follow: arr(id, { max: 12 }).optional(),
+    action: oneOf(['enter', 'exit', 'emphasis'] as const).default('enter'),
+    from: oneOf(['below', 'above', 'left', 'right', 'scale', 'fade'] as const).default('below'),
+    at: localTiming.default(0), land: bool().default(false),
+    d: num({ min: 0.1, max: 3 }).default(0.5),
+    energy: oneOf(['gentle', 'standard', 'snappy'] as const).default('standard'),
+    /** Main-motion easing override (named, bezier or spring); the settle keeps the energy's easing. */
+    ease: easing,
+    distance: num({ min: 0, max: 0.5 }).default(0.08),
+    anticipate: num({ min: 0, max: 0.3 }).default(0),
+    overshoot: num({ min: 0, max: 0.3 }).default(0.08),
+    overlap: num({ min: 0, max: 1 }).default(0.6),
+    drag: num({ min: 0, max: 1 }).default(0.3),
+    camera: oneOf(['none', 'nudge', 'push'] as const).default('none'),
+  }), { max: 8 }).optional(),
   cameraTarget: oneOf(['scene', 'all'] as const).default('scene'),
   /** Camera-shutter motion blur for Canvas layers: sub-frame samples averaged per frame. */
   mblur: obj({ samples: num({ int: true, min: 2, max: 8 }).default(4), shutter: num({ min: 0.05, max: 1 }).default(0.5) }).optional(),
