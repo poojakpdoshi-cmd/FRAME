@@ -108,6 +108,8 @@ const layer = {
 };
 
 const shapeProps = {
+  /** Material: blur (and optionally tint) the composited pixels BEHIND this shape — true backdrop blur (#130). */
+  backdrop: obj({ blur: num({ min: 1, max: 60 }).default(18), saturate: num({ min: 0, max: 2 }).default(1.1), brighten: num({ min: -0.5, max: 0.5 }).default(0) }).optional(),
   fill: color.optional(),
   strokeColor: color.optional(),
   strokeWidth: num({ min: 0, max: 64 }).default(0),

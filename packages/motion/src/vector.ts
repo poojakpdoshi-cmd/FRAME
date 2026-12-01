@@ -154,6 +154,8 @@ export interface VectorRun {
   layers: VectorLayer[];
   mblur?: { samples: number; shutter: number };
   focus?: { depth: number; blur: number };
+  /** Material: the renderer blurs the composite beneath this run, masked by the run's alpha × gain (#130). */
+  backdrop?: { blur: number; saturate: number; brighten: number; gain: number };
 }
 
 const require = createRequire(import.meta.url);

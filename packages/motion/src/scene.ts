@@ -343,6 +343,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           // The camera clock is scene-local, including time before this layer starts.
           const cameraFx: Effect[] | undefined = camera.length ? [{ type: 'kf', keys: camera.map((key) => ({ ...key, t: key.t - from / fps })) }] : undefined;
           const usesCanvas = layer.render === 'canvas'
+            || Boolean('backdrop' in layer && layer.backdrop)
             || Boolean(layer.motionPath || layer.reveal || layer.depth)
             // Motion blur is a Canvas feature: moving shapes and text use the Canvas path when it is on.
             || Boolean(spec.mblur && layer.keys?.length && layer.kind !== 'image' && layer.kind !== 'video')
@@ -506,18 +507,30 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         }
       });
       // One raster overlay per run of consecutive path layers keeps draw order and z between other layers.
-      let run: { id: string; z: number; members: VectorLayer[] } | undefined;
+      let run: { id: string; z: number; members: VectorLayer[]; backdrop?: VectorRun['backdrop'] } | undefined;
       const flush = () => {
         if (!run) return;
         const lo = Math.min(...run.members.map((m) => m.from)), hi = Math.max(...run.members.map((m) => m.to));
         out.vectors.push({ id: run.id, at: (first + lo) / fps, d: (hi - lo) / fps, frames: hi - lo, z: run.z, w, h, fps,
           camera, sceneFrame: lo, layers: run.members.map((m) => ({ ...m, from: m.from - lo, to: m.to - lo })),
-          ...(spec.mblur && { mblur: spec.mblur }), ...(spec.focus && { focus: spec.focus }), ...(spec.behind && { behind: true }) });
+          ...(spec.mblur && { mblur: spec.mblur }), ...(spec.focus && { focus: spec.focus }), ...(spec.behind && { behind: true }), ...(run.backdrop && { backdrop: run.backdrop }) });
         run = undefined;
       };
+      // Peak alpha of a fill (hex #RRGGBBAA or gradient stops), so a translucent glass still masks its blur at full strength.
+      const alphaOf = (c?: string) => (c && c.length === 9 ? parseInt(c.slice(7, 9), 16) / 255 : 1);
       for (let i = 0; i < spec.layers.length; i++) {
         const p = paths.get(i);
         if (!p) { flush(); continue; }
+        const src = spec.layers[i]!;
+        const bd = 'backdrop' in src ? src.backdrop : undefined;
+        if (bd) {
+          // A material layer is its own run: the renderer blurs what is beneath it, masked by its own alpha.
+          flush();
+          const g = 'gradient' in src && src.gradient ? Math.max(...src.gradient.stops.map((st) => alphaOf(st.color))) : alphaOf('fill' in src ? src.fill : undefined);
+          run = { id: p.id, z: p.z, members: [p.layer], backdrop: { blur: bd.blur, saturate: bd.saturate, brighten: bd.brighten, gain: Math.round(Math.min(64, 1 / Math.max(1 / 255, g * src.opacity)) * 1000) / 1000 } };
+          flush();
+          continue;
+        }
         run ??= { id: p.id, z: p.z, members: [] };
         run.members.push(p.layer);
       }

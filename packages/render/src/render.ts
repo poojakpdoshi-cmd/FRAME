@@ -332,7 +332,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   // rasterized below only when an uncached unit needs them.
   const vectors = (scenes?.vectors ?? []).map((run) => {
     const key = hashOf({ v: VECTOR_VERSION, W, H, run: rasterIdentity(run) });
-    return { run, key, overlay: { file: '', at: run.at, d: run.d, fx: [], z: run.z, seq: project.cachePath('vectors', key), ...(run.behind && { behind: true }) } };
+    return { run, key, overlay: { file: '', at: run.at, d: run.d, fx: [], z: run.z, seq: project.cachePath('vectors', key), ...(run.behind && { behind: true }), ...(run.backdrop && { backdrop: run.backdrop }) } };
   });
   const gfxOverlays: GfxOverlay[] = [...overlays, ...vectors.map((v) => v.overlay)];
   // Behind-subject layers need a subject matte for every clip they overlap (optional model; transparent fallback).
@@ -450,7 +450,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
             .map((g) => ({ at: r2(g.at - u.startFrame / fps, 4), d: g.d, ass: sha256(g.ass), fx: g.fx, z: g.z ?? 10, ...(g.camera && { camera: g.camera }) })),
           ...vectors
             .filter(({ run }) => overlaps(run, u))
-            .map(({ run, key }) => ({ at: r2(run.at - u.startFrame / fps, 4), d: run.d, vec: key, z: run.z, ...(run.behind && mattes.size && { behind: true }) })),
+            .map(({ run, key }) => ({ at: r2(run.at - u.startFrame / fps, 4), d: run.d, vec: key, z: run.z, ...(run.behind && mattes.size && { behind: true }), ...(run.backdrop && { backdrop: run.backdrop }) })),
         ],
       } : {}),
       fonts: fontKey,

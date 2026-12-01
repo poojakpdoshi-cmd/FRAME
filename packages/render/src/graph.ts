@@ -54,6 +54,8 @@ export interface GfxOverlay {
   seq?: string;
   /** Drawn behind the on-screen subject: the original subject pixels (matte) are composited back on top. */
   behind?: boolean;
+  /** Material (#130): blur the composite beneath this overlay, masked by its alpha × gain, before drawing it. */
+  backdrop?: { blur: number; saturate: number; brighten: number; gain: number };
 }
 
 const n3 = (x: number) => String(Math.round(x * 1000) / 1000);
@@ -405,7 +407,16 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       const lsF = sF - unit.startFrame;
       inputs.push('-framerate', String(fps), '-start_number', String(sF - first), '-i', path.join(layer.seq.replace(/%/g, '%%'), '%05d.png'));
       g.push(`[${k}:v]setpts=PTS-STARTPTS,format=yuva420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${n},setpts=PTS-STARTPTS+${lsF}[gfx${gi}]`);
-      g.push(`[${cur}][gfx${gi}]overlay=eof_action=pass:enable='between(t,${n3((lsF - .5) / fps)},${n3((lsF + n - .5) / fps)})'[gc${gi}]`);
+      const on = `enable='between(t,${n3((lsF - .5) / fps)},${n3((lsF + n - .5) / fps)})'`;
+      if (layer.backdrop) {
+        // True backdrop blur: blur what is composited so far, keep it only where this layer has coverage (its own
+        // animated alpha, gain-corrected for translucent fills), lay it down, then draw the layer over it.
+        const b = layer.backdrop, sigma = n3(b.blur * (W / 1080));
+        g.push(`[gfx${gi}]split[gfa${gi}][gfm${gi}]`, `[gfm${gi}]alphaextract,lut=y='min(255,val*${n3(b.gain)})'[msk${gi}]`);
+        g.push(`[${cur}]split[bb${gi}][bs${gi}]`, `[bs${gi}]gblur=sigma=${sigma}:steps=2,eq=saturation=${n3(b.saturate)}:brightness=${n3(b.brighten)},format=yuva420p[bl${gi}]`);
+        g.push(`[bl${gi}][msk${gi}]alphamerge[bm${gi}]`, `[bb${gi}][bm${gi}]overlay=eof_action=pass:${on}[bo${gi}]`);
+        g.push(`[bo${gi}][gfa${gi}]overlay=eof_action=pass:${on}[gc${gi}]`);
+      } else g.push(`[${cur}][gfx${gi}]overlay=eof_action=pass:${on}[gc${gi}]`);
       cur = `gc${gi}`;
       k++;
       return;
