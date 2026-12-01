@@ -15,7 +15,7 @@
  */
 import {
   type Clip, type Effect, type FxMask, type Key, type KeyProp, type Ease, type MaskKey,
-  sampleKeys, ease,
+  sampleKeys, ease, springHorizon,
 } from '../../core/src/index.ts';
 import { canvasModule } from '../../motion/src/vector.ts';
 import { TmepError } from '../../core/src/errors.ts';
@@ -31,6 +31,53 @@ const n = (x: number) => {
 
 /** FFmpeg expression for an easing curve applied to progress expression `p` (already clipped to [0,1]). */
 export function easeExpr(e: Ease, p: string): string {
+  if (typeof e === 'object') {
+    if ('bezier' in e) {
+      // Sample 12 segments along the solved bezier curve for compact, exact FFmpeg evaluation.
+      const N = 12;
+      const vals = Array.from({ length: N + 1 }, (_, i) => ease(e, i / N));
+      let fw = n(vals[N]!);
+      for (let i = N - 1; i >= 0; i--) {
+        const x0 = i / N;
+        const slope = (vals[i + 1]! - vals[i]!) * N;
+        const seg = `(${n(vals[i]!)}+${n(slope)}*(${p}-${n(x0)}))`;
+        fw = `if(lte(${p},${n((i + 1) / N)}),${seg},${fw})`;
+      }
+      return `if(lte(${p},0),0,if(gte(${p},1),1,${fw}))`;
+    }
+    const k = e.spring.stiffness ?? 220;
+    const c = e.spring.damping ?? 18;
+    const m = e.spring.mass ?? 1;
+    const w0 = Math.sqrt(k / m);
+    const zeta = c / (2 * Math.sqrt(k * m));
+    const T = springHorizon(k, c, m);
+    const endVal = (() => {
+      if (zeta < 0.999) {
+        const s = Math.sqrt(1 - zeta * zeta);
+        return Math.exp(-zeta * w0 * T) * (Math.cos(w0 * s * T) + (zeta / s) * Math.sin(w0 * s * T));
+      }
+      if (zeta <= 1.001) return Math.exp(-w0 * T) * (1 + w0 * T);
+      const s = Math.sqrt(zeta * zeta - 1);
+      return Math.exp(-zeta * w0 * T) * (Math.cosh(w0 * s * T) + (zeta / s) * Math.sinh(w0 * s * T));
+    })();
+    const denom = Math.abs(1 - endVal) > 1e-4 ? 1 - endVal : 1;
+    const tExpr = `(${p}*${n(T)})`;
+    let dispExpr: string;
+    if (zeta < 0.999) {
+      const s = Math.sqrt(1 - zeta * zeta);
+      const wd = w0 * s;
+      dispExpr = `exp(-${n(zeta * w0)}*${tExpr})*(cos(${n(wd)}*${tExpr})+${n(zeta / s)}*sin(${n(wd)}*${tExpr}))`;
+    } else if (zeta <= 1.001) {
+      dispExpr = `exp(-${n(w0)}*${tExpr})*(1+${n(w0)}*${tExpr})`;
+    } else {
+      const s = Math.sqrt(zeta * zeta - 1);
+      const g = w0 * s;
+      const coshE = `((exp(${n(g)}*${tExpr})+exp(-${n(g)}*${tExpr}))/2)`;
+      const sinhE = `((exp(${n(g)}*${tExpr})-exp(-${n(g)}*${tExpr}))/2)`;
+      dispExpr = `exp(-${n(zeta * w0)}*${tExpr})*(${coshE}+${n(zeta / s)}*${sinhE})`;
+    }
+    return `if(lte(${p},0),0,if(gte(${p},1),1,(1-${dispExpr})/${n(denom)}))`;
+  }
   switch (e) {
     case 'linear':
       return p;
@@ -409,8 +456,40 @@ export function maskExpr(m: FxMask, MW: number, MH: number, timeOffset = 0): str
   return m.invert ? `(1-${a})` : a;
 }
 
+/** Compute active motion-interval enable expression from `kf` transforms so static holds avoid blur. */
+export function motionActiveEnable(fx: Effect[], timeOffset = 0): string | undefined {
+  const kfs = transforms(fx);
+  if (!kfs.length) return undefined;
+  const intervals: [number, number][] = [];
+  for (const kf of kfs) {
+    for (let i = 1; i < kf.keys.length; i++) {
+      const a = kf.keys[i - 1]!, b = kf.keys[i]!;
+      if (b.e === 'hold') continue;
+      const moved = (['s', 'x', 'y', 'r'] as const).some((prop) => {
+        const va = sampleKeys(kf.keys, prop, a.t);
+        const vb = sampleKeys(kf.keys, prop, b.t);
+        return Math.abs(vb - va) > (prop === 'r' ? 0.25 : 0.004);
+      });
+      if (moved) {
+        const s = Math.max(0, a.t - timeOffset);
+        const e = Math.max(0, b.t - timeOffset);
+        if (e > s + 1e-4) intervals.push([s, e]);
+      }
+    }
+  }
+  if (!intervals.length) return '0';
+  intervals.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [[...intervals[0]!] as [number, number]];
+  for (const [s, e] of intervals.slice(1)) {
+    const last = merged[merged.length - 1]!;
+    if (s <= last[1] + 0.05) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged.map(([s, e]) => `between(t,${n(s)},${n(e)})`).join('+');
+}
+
 /** Compile Stage 3.2 linear/compositing filters (blur, glow, shadow, chromakey, mblur, persp). */
-function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string, id: string, isOverlay: boolean): string[] {
+function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string, id: string, isOverlay: boolean, timeOffset = 0): string[] {
   const out: string[] = [];
   let k = 0;
   for (const f of fx) {
@@ -431,8 +510,10 @@ function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string
     } else if (f.type === 'chromakey') {
       out.push(`format=yuva420p,chromakey=color=${f.color.replace('#', '0x')}:similarity=${n(f.similarity)}:blend=${n(f.blend)}${f.despill ? ',despill=green' : ''}`);
     } else if (f.type === 'mblur') {
+      const gateExpr = f.gate === false ? undefined : motionActiveEnable(fx, timeOffset);
+      if (gateExpr === '0') continue;
       const weights = Array.from({ length: f.frames }, (_, i) => n(Math.pow(f.decay ?? 0.6, f.frames - 1 - i))).join(' ');
-      out.push(`tmix=frames=${f.frames}:weights='${weights}'`);
+      out.push(`tmix=frames=${f.frames}:weights='${weights}'${gateExpr ? `:enable='${gateExpr}'` : ''}`);
     } else if (f.type === 'persp') {
       out.push(
         `perspective=x0='${n(f.x0 * W)}':y0='${n(f.y0 * H)}':x1='${n(f.x1 * W)}':y1='${n(f.y1 * H)}':x2='${n(f.x2 * W)}':y2='${n(f.y2 * H)}':x3='${n(f.x3 * W)}':y3='${n(f.y3 * H)}':interpolation=cubic`,
@@ -504,7 +585,7 @@ export function compileOverlayFx(
   if (!fx?.length) return undefined;
   const D = n((frames + fps) / fps);
   const tf = transformFilter(fx, W, H, fps, 'black', timeOffset, true);
-  const pro = compileProFx(fx, W, H, fps, D, id, true);
+  const pro = compileProFx(fx, W, H, fps, D, id, true, timeOffset);
   const head = [tf, ...pro].filter(Boolean).join(',');
   const opacity = combine(
     transforms(fx).map((k) => keyExpr(k.keys, 'o', timeOffset ? `(T+${n(timeOffset)})` : 'T')),

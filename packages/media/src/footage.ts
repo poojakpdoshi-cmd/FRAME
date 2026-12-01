@@ -452,7 +452,7 @@ async function detectFaces(bin: string, file: string, times: number[], tmp: stri
   };
 }
 
-async function readText(bin: string, file: string, times: number[], tmp: string, a_w = 16, a_h = 9): Promise<{ cap: Capability; text?: FootageAnalysis['observed']['text'] }> {
+export async function readText(bin: string, file: string, times: number[], tmp: string, a_w = 16, a_h = 9): Promise<{ cap: Capability; text?: FootageAnalysis['observed']['text'] }> {
   const tess = process.env.FRAME_TESSERACT ?? process.env.TMEP_TESSERACT ?? 'tesseract';
   let ok = false;
   try { ok = (await run(tess, ['--version'], { timeoutMs: 15000 })).code === 0; } catch { /* not on PATH */ }
@@ -478,6 +478,17 @@ async function readText(bin: string, file: string, times: number[], tmp: string,
     }
   }
   return { cap: { status: 'ok', tool: 'tesseract' }, text };
+}
+
+/** Run local Tesseract OCR over specific timestamps of an image or video when installed. */
+export async function extractFrameText(bin: string, file: string, times: number[], w = 16, h = 9): Promise<NonNullable<FootageAnalysis['observed']['text']>> {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-ocr-'));
+  try {
+    const r = await readText(bin, file, times, tmp, w, h);
+    return r.text ?? [];
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 // ---------- entry point ----------

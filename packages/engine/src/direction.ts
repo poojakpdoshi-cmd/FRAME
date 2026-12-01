@@ -11,9 +11,55 @@
  */
 import { TmepError, layout, resolveAnchor, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { visualSceneSchema } from '../../core/src/scene.ts';
-import { autoCorrectScenes } from '../../motion/src/scene.ts';
+import { autoCorrectScenes, pinKeysForTrack } from '../../motion/src/scene.ts';
+import type { Track } from '../../media/src/semantic.ts';
+
+function mergePinKeys(existing: Record<string, unknown>[] | undefined, pin: ReturnType<typeof pinKeysForTrack>, speed = 1): Record<string, unknown>[] {
+  const scaledPin = speed !== 1 && speed > 0 ? pin.map((k) => ({ ...k, t: Math.round((k.t / speed) * 1000) / 1000 })) : pin;
+  const out = (existing ?? []).map((k) => ({ ...k }));
+  for (const pk of scaledPin) {
+    const hit = out.find((k) => typeof k.t === 'number' && Math.abs(k.t - pk.t) <= 0.005);
+    if (hit) Object.assign(hit, pk, { t: hit.t });
+    else out.push({ ...pk });
+  }
+  return out.sort((a, b) => Number(a.t ?? 0) - Number(b.t ?? 0));
+}
+
+function findTrack(tracks: Track[] | undefined, query: string): Track | undefined {
+  if (!tracks?.length) return undefined;
+  const ql = query.toLowerCase();
+  return tracks.find((t) => t.id === query) ?? tracks.find((t) => t.label.toLowerCase() === ql);
+}
+
+function applyPinToScene(
+  spec: Record<string, unknown>,
+  pin: { track: string; offset?: { x?: number; y?: number } } | undefined,
+  tracks: Track[] | undefined,
+  srcT0: number,
+  dur: number,
+  speed = 1,
+  defaultAnchor?: { x: number; y: number },
+): { spec: Record<string, unknown>; pinned?: string } {
+  if (!pin?.track) return { spec };
+  const tr = findTrack(tracks, pin.track);
+  if (!tr?.boxes?.length) return { spec };
+  const layers = (spec.layers as Record<string, unknown>[] | undefined) ?? [];
+  const fg = layers.filter((l) => !l.bleed);
+  if (!fg.length) return { spec };
+  const ax = defaultAnchor?.x ?? (typeof fg[0]!.x === 'number' ? fg[0]!.x : 0.5);
+  const ay = defaultAnchor?.y ?? (typeof fg[0]!.y === 'number' ? fg[0]!.y : 0.5);
+  const pKeys = pinKeysForTrack(tr.boxes, srcT0, Math.max(0.2, dur) * speed, ax, ay, pin.offset ?? {});
+  if (!pKeys.length) return { spec };
+  return {
+    spec: {
+      ...spec,
+      layers: layers.map((l) => (l.bleed ? l : { ...l, keys: mergePinKeys(l.keys as Record<string, unknown>[] | undefined, pKeys, speed) })),
+    },
+    pinned: `pinned to track ${tr.id} (${pKeys.length} keys)`,
+  };
+}
 import type { FootageAnalysis } from '../../media/src/footage.ts';
-import type { LibraryEntry } from '../../media/src/library.ts';
+import { search as librarySearch, type LibraryEntry } from '../../media/src/library.ts';
 import { compilePreset, STYLE_PROFILES } from '../../story/src/presets.ts';
 import { understand as storyUnderstand } from '../../story/src/creative.ts';
 import { backdropLuma, subjectBoxes, presenterBox, shotFraming, type Design } from '../../story/src/treatments.ts';
@@ -24,11 +70,13 @@ export const DIRECTION_SCHEMA = 'frame.direction/2';
 export const BEAT_KINDS = [
   'title', 'keyword', 'hook', 'quote', 'lower_third', 'chapter', 'stat', 'compare', 'end_card', 'compose',
   'card', 'split', 'pip', 'chart', 'steps', 'ui', 'callout', 'broll',
-  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'focus', 'list',
+  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'pause', 'focus', 'list',
 ] as const;
 export type BeatKind = (typeof BEAT_KINDS)[number];
 export interface BeatStyle {
   profile?: string; accent?: string; accent2?: string; panel?: string; headFamily?: string; bodyFamily?: string;
+  energy?: 'calm' | 'balanced' | 'energetic';
+  textMotion?: Beat['textMotion'];
 }
 export interface Beat {
   id?: string;
@@ -53,10 +101,12 @@ export interface Beat {
   /** In-point in media (for split, pip, broll, focus, ui) and source crop region. */
   in?: number;
   region?: { x: number; y: number; w: number; h: number };
+  regions?: { x?: number; y?: number; w?: number; h?: number; marker?: string; label?: string; t?: number }[];
+  assets?: string[];
   marker?: string;
   spotlight?: boolean;
-  /** compose: declarative multi-block composition without manual pixel coordinates. */
-  layout?: 'auto' | 'row' | 'column' | 'grid' | 'stack' | 'split' | 'columns' | 'band-top' | 'band-lower' | 'overlay';
+  /** compose / steps: declarative multi-block or diagram layout without manual pixel coordinates. */
+  layout?: 'auto' | 'row' | 'column' | 'grid' | 'stack' | 'split' | 'columns' | 'band-top' | 'band-lower' | 'overlay' | 'timeline' | 'cycle';
   blocks?: Record<string, unknown>[];
   /** Visual asset need (if media is missing, surfaced cleanly as an open requirement). */
   need?: string;
@@ -66,18 +116,25 @@ export interface Beat {
   nodes?: string[]; edges?: [number, number][]; nodeTimes?: number[];
   clicks?: { x?: number; y?: number; marker?: string; t: number; label?: string }[];
   target?: { x?: number; y?: number; marker?: string };
+  /** Pin callout or custom scene foreground layers to an observed FootageAnalysis track (tracks[].id or label). */
+  pin?: { track: string; offset?: { x?: number; y?: number } };
   type?: string; to?: number; vol?: number; fit?: 'cover' | 'contain' | 'blur'; corner?: 'tl' | 'tr' | 'bl' | 'br';
+  /** Transition styling (for kind:"transition") & B-roll motion (for kind:"broll"). */
+  ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string;
+  enter?: 'fade' | 'slide-up' | 'slide-left' | 'scale' | 'wipe';
+  exit?: 'fade' | 'slide-down' | 'slide-right' | 'scale' | 'wipe';
   /** Shot scale / framing or custom raw scene / speed / colour params (frame.direction/2). */
   shot?: 'wide' | 'medium' | 'close'; focus?: { x: number; y: number }; base?: number;
   spec?: Record<string, unknown>;
   look?: string; exposure?: number; saturation?: number; contrast?: number; temperature?: number;
-  rate?: number; ramp?: number; duck?: number; loop?: boolean;
+  rate?: number; ramp?: number; duck?: number; loop?: boolean; bpm?: number; swellAt?: number[]; resolveEnd?: boolean; roomTone?: number;
   /** list: rows, each anchored to when it is spoken (default: staggered from the beat); optional colour swatch. */
   items?: { text: string; at?: string | number | { sentence: string }; swatch?: string[] }[]; mark?: 'x' | 'check' | 'num' | 'dot'; strike?: boolean;
 }
 export interface DirectionSection {
   id: string; title?: string; startSentence?: string; endSentence?: string; t0?: number; t1?: number;
   profile?: string; accent?: string; accent2?: string; panel?: string;
+  energy?: 'calm' | 'balanced' | 'energetic';
   variant?: Beat['variant']; rule?: Beat['rule']; textMotion?: Beat['textMotion']; shot?: Beat['shot'];
 }
 export interface Direction {
@@ -90,7 +147,7 @@ export interface Direction {
   sections?: DirectionSection[];
   beats: Beat[];
 }
-export interface BeatResult { id: string; kind: BeatKind; ok: boolean; at?: [number, number]; why?: string; ops?: number; /** What FRAME changed to make the beat work (e.g. a card promoted to a readable full-frame focus). */ note?: string }
+export interface BeatResult { id: string; kind: BeatKind; ok: boolean; at?: [number, number]; why?: string; ops?: number; need?: { describe: string; query: string; genuine: boolean }; /** What FRAME changed to make the beat work (e.g. a card promoted to a readable full-frame focus). */ note?: string }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const DEFAULT_D: Partial<Record<BeatKind, number>> = { title: 2.4, keyword: 1.5, hook: 2.4, quote: 3.8, chapter: 2.6, stat: 2.8, compare: 4.5, end_card: 3.5, compose: 4, lower_third: 3.5, card: 4, split: 4.5, pip: 4.5, chart: 4, steps: 5, ui: 5, callout: 3, broll: 3, punch: 0.6, shot: 2.5, scene: 4, music: 0, grade: 0, freeze: 2, speed: 3, sfx: 0, preserve: 3, focus: 4 };
@@ -113,7 +170,7 @@ export function validateDirection(raw: unknown): Direction {
   const ids = new Set<string>();
   d.beats.forEach((b, i) => {
     if (!b || !(BEAT_KINDS as readonly string[]).includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: kind must be one of ${BEAT_KINDS.join('|')}`);
-    if (b.at === undefined && !['music', 'grade'].includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: at is required ("@phrase", {sentence}, w:N or seconds)`);
+    if (b.at === undefined && !['music', 'grade', 'pause'].includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: at is required ("@phrase", {sentence}, w:N or seconds)`);
     for (const k of ['title', 'subtitle', 'label', 'why'] as const) if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > 200)) throw new TmepError('E_INPUT', `beat ${i}: ${k} must be text ≤ 200 characters`);
     if (b.d !== undefined && !(b.d >= 0 && b.d <= 60)) throw new TmepError('E_INPUT', `beat ${i}: d must be 0–60 s`);
     if (b.items !== undefined && (!Array.isArray(b.items) || !b.items.length || b.items.length > 6 || b.items.some((x) => !x || typeof x.text !== 'string' || !x.text.length || x.text.length > 60))) throw new TmepError('E_INPUT', `beat ${i}: items must be 1–6 rows of text ≤ 60 characters`);
@@ -236,6 +293,8 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
     return sectionSpans.find((s) => t0 >= s.t0 - 0.05 && t0 < s.t1);
   };
   const ops: Record<string, unknown>[] = [], results: BeatResult[] = [], spans: [number, number][] = [], transitionClips: string[] = [];
+  const visualSpans: { id: string; t0: number; t1: number; place?: Beat['place'] }[] = [];
+  const appendNote = (r: BeatResult, msg: string) => { r.note = r.note ? `${r.note}; ${msg}` : msg; };
   const clipAt = (t: number) => placed.find((q) => t >= q.start && t < q.start + q.dur);
   for (const b of d.beats) {
     const res: BeatResult = { id: b.id!, kind: b.kind, ok: false };
@@ -260,8 +319,16 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       const secStyle = findSection(b, t0);
       const bStyle = b.style ?? {};
       const actProfile = bStyle.profile ?? secStyle?.profile ?? c.design?.profile ?? 'editorial';
-      const actAccent = bStyle.accent ?? secStyle?.accent ?? c.design?.accent;
+      const secAutoCycle = secStyle ? secStyle.idx : 0;
+      const autoTextMotions: ('mask-rise' | 'highlight-sweep' | 'pop-emph')[] = ['mask-rise', 'highlight-sweep', 'pop-emph'];
+      const actTextMotion = b.textMotion ?? bStyle.textMotion ?? secStyle?.textMotion
+        ?? (secStyle && secAutoCycle % 2 === 1 && !secStyle.profile ? autoTextMotions[secAutoCycle % autoTextMotions.length] : undefined);
+      const actVariant = b.variant ?? secStyle?.variant ?? (secStyle && secAutoCycle % 2 === 1 && !secStyle.profile ? 'band' : undefined);
+      const actAccent = bStyle.accent ?? secStyle?.accent
+        ?? (secStyle && secAutoCycle % 2 === 1 ? c.design?.accent2 : undefined)
+        ?? c.design?.accent;
       const actPanel = bStyle.panel ?? secStyle?.panel;
+      const actEnergy = bStyle.energy ?? secStyle?.energy;
       const compile = (intent: Record<string, unknown>) => {
         const resC = compilePreset({
           profile: actProfile,
@@ -269,20 +336,21 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           ...(actPanel && { panel: actPanel }),
           ...(bStyle.headFamily && { headFamily: bStyle.headFamily }),
           ...(bStyle.bodyFamily && { bodyFamily: bStyle.bodyFamily }),
+          ...(actEnergy && { energy: actEnergy }),
           platform: c.ratio === '9:16' ? 'reels' : c.ratio === '16:9' ? 'youtube' : 'default',
           avoid, quiet,
           ...(b.place && { place: b.place }),
-          ...((b.variant ?? secStyle?.variant) && { variant: b.variant ?? secStyle?.variant }),
+          ...(actVariant && { variant: actVariant }),
           ...((b.rule ?? secStyle?.rule) && { rule: b.rule ?? secStyle?.rule }),
           ...(b.sizeTier && { sizeTier: b.sizeTier }),
-          ...((b.textMotion ?? secStyle?.textMotion) && { textMotion: b.textMotion ?? secStyle?.textMotion }),
+          ...(actTextMotion && { textMotion: actTextMotion }),
           ...(b.icon && { icon: b.icon }),
           ...(b.spotlight !== undefined && { spotlight: b.spotlight }),
           ...(backdrop !== undefined && { backdrop }),
           at: t0, duration: Math.max(0.8, d0),
           ...intent,
         } as never, { ratio: c.ratio as never, captionPos: c.captionPos === 'middle' ? 'lower' : c.captionPos });
-        if (resC.corrections.length && !res.note) res.note = resC.corrections.map((x) => `${x.code}: ${x.msg}`).join('; ');
+        if (resC.corrections.length) appendNote(res, resC.corrections.map((x) => `${x.code}: ${x.msg}`).join('; '));
         return resC;
       };
       const preset = (intent: Record<string, unknown>) => compile(intent).ops;
@@ -292,22 +360,43 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         return e.regions?.find((r) => r.text.toLowerCase().includes(ql) || ql.includes(r.text.toLowerCase()))?.box
           ?? e.markers?.find((m) => m.label.toLowerCase().includes(ql) || ql.includes(m.label.toLowerCase()))?.box;
       };
-      const resolveAsset = async (assetRef?: string, marker?: string, reg?: Beat['region'], explicitIn?: number, genuineReq?: boolean) => {
-        if (!assetRef) throw new TmepError('E_INPUT', `${b.kind} needs asset`);
-        const libId = assetRef.replace(/^library:/, '');
-        const e = c.library.find((x) => x.id === libId);
-        if (e) {
+      const resolveAsset = async (assetRef?: string, marker?: string, reg?: Beat['region'], explicitIn?: number, genuineReq?: boolean, needText?: string) => {
+        const libEntryToMedia = async (e: LibraryEntry) => {
           if (genuineReq !== false && e.provenance !== 'screen-capture' && !e.genuine && e.provenance !== 'user') throw new TmepError('E_INPUT', `asset ${e.id} is ${e.provenance}, not a genuine capture; set genuine:false only for illustrative material`);
           const id = await c.importLibrary(e.id);
           const resolvedReg = reg ?? findRegionBox(e, marker);
           const mkr = marker && e.markers?.find((m) => m.label.toLowerCase().includes(marker.toLowerCase()));
           return { id, entry: e, aspect: e.w && e.h ? e.w / e.h : 16 / 9, video: e.kind === 'video', ...(resolvedReg && { region: resolvedReg }), ...(explicitIn !== undefined ? { markerIn: explicitIn } : mkr ? { markerIn: mkr.t } : {}) };
+        };
+        if (!assetRef) {
+          if (needText) {
+            const reqGenuine = genuineReq !== false;
+            const hits = librarySearch(c.library, needText, { max: 5 });
+            const matchHit = hits.find((h) => {
+              if (h.score < 0.35 || !h.usable) return false;
+              const cand = c.library.find((x) => x.id === h.id);
+              if (!cand) return false;
+              if (reqGenuine && cand.provenance !== 'screen-capture' && !cand.genuine && cand.provenance !== 'user') return false;
+              return true;
+            });
+            if (matchHit) {
+              const e = c.library.find((x) => x.id === matchHit.id)!;
+              appendNote(res, `need "${needText}" auto-resolved to library:${e.id}`);
+              return libEntryToMedia(e);
+            }
+            res.need = { describe: needText, query: needText, genuine: reqGenuine };
+            throw new TmepError('E_NOT_FOUND', `asset needed: ${needText}`);
+          }
+          throw new TmepError('E_INPUT', `${b.kind} needs asset`);
         }
+        const libId = assetRef.replace(/^library:/, '');
+        const e = c.library.find((x) => x.id === libId);
+        if (e) return libEntryToMedia(e);
         const a = c.assets.get(assetRef);
         if (!a) throw new TmepError('E_NOT_FOUND', `asset ${assetRef} is neither a library entry nor a project asset`);
         return { id: assetRef, entry: undefined, aspect: a.w && a.h ? a.w / a.h : 16 / 9, video: a.kind === 'video', ...(reg && { region: reg }), ...(explicitIn !== undefined && { markerIn: explicitIn }) };
       };
-      const media = () => resolveAsset(b.asset, b.marker, b.region, b.in, b.genuine);
+      const media = () => resolveAsset(b.asset, b.marker, b.region, b.in, b.genuine, b.need);
       const presenter = () => (q ? { asset2: q.clip.src, in2: r2(q.clip.in + (t0 - q.start) * q.clip.speed) } : {});
       let out: Record<string, unknown>[] = [];
       switch (b.kind) {
@@ -321,9 +410,9 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'end_card': out = preset({ kind: 'end_card', title: b.title ?? b.label, ...(b.subtitle && { subtitle: b.subtitle }) }); break;
         case 'compose': {
           const resolvedBlocks = await Promise.all((b.blocks ?? []).map(async (blk) => {
-            if (blk.kind !== 'media' || typeof blk.asset !== 'string') return blk;
-            const { marker: _m, genuine: _g, ...restBlk } = blk as Record<string, unknown>;
-            const m = await resolveAsset(blk.asset, typeof blk.marker === 'string' ? blk.marker : undefined, blk.region as Beat['region'], typeof blk.in1 === 'number' ? blk.in1 : undefined, blk.genuine as boolean | undefined);
+            if (blk.kind !== 'media' || (typeof blk.asset !== 'string' && typeof blk.need !== 'string')) return blk;
+            const { marker: _m, genuine: _g, need: _n, ...restBlk } = blk as Record<string, unknown>;
+            const m = await resolveAsset(typeof blk.asset === 'string' ? blk.asset : undefined, typeof blk.marker === 'string' ? blk.marker : undefined, blk.region as Beat['region'], typeof blk.in1 === 'number' ? blk.in1 : undefined, blk.genuine as boolean | undefined, typeof blk.need === 'string' ? blk.need : undefined);
             return { ...restBlk, asset: m.id, mediaVideo: m.video, aspect: m.aspect, ...(m.region && { region: m.region }), ...(m.markerIn !== undefined && { in1: m.markerIn }) };
           }));
           const rawL = b.layout;
@@ -333,14 +422,30 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         }
         case 'lower_third': out = preset({ kind: 'lower_third', title: b.title, ...(b.subtitle && { subtitle: b.subtitle }) }); break;
         case 'card': case 'split': case 'pip': case 'focus': {
+          if (b.kind === 'focus' && b.assets && b.assets.length >= 2) {
+            const resolvedIds: string[] = [];
+            for (const aRef of b.assets) resolvedIds.push((await resolveAsset(aRef, undefined, undefined, undefined, b.genuine)).id);
+            out = preset({ kind: 'media_focus', assets: resolvedIds, ...(b.title && { title: b.title }) });
+            break;
+          }
           const m = await media();
+          if (b.kind === 'focus' && b.regions && b.regions.length >= 2) {
+            const regs = b.regions.map((rg) => {
+              const fb = (typeof rg.x === 'number' && typeof rg.y === 'number' && typeof rg.w === 'number' && typeof rg.h === 'number')
+                ? { x: rg.x, y: rg.y, w: rg.w, h: rg.h }
+                : (findRegionBox(m.entry, rg.marker ?? rg.label) ?? { x: 0.5, y: 0.5, w: 0.45, h: 0.35 });
+              return { ...fb, ...(rg.t !== undefined && { t: rg.t }), ...(rg.label && { label: rg.label }) };
+            });
+            out = preset({ kind: 'media_focus', asset: m.id, aspect: m.aspect, mediaVideo: m.video, ...(m.markerIn !== undefined && { in1: m.markerIn }), regions: regs, ...(b.title && { title: b.title }) });
+            break;
+          }
           const base = { asset: m.id, aspect: m.aspect, mediaVideo: m.video, ...(m.markerIn !== undefined && { in1: m.markerIn }), ...(m.region && { region: m.region }), ...(b.title && { title: b.title }) };
           if (b.kind === 'card') {
             // A card shares the frame with the presenter; when that leaves the screen too small to read on a phone
             // (under 70 % of a portrait frame's width, 45 % of a landscape one), show it as a full-frame focus instead.
             const r = compile({ kind: 'media_card', ...base });
             const mw = (r.spec.layers.find((l) => l.id === 'media') as { w?: number } | undefined)?.w ?? 1;
-            if (mw < (c.ratio === '9:16' || c.ratio === '4:5' ? 0.7 : 0.45)) { out = preset({ kind: 'media_focus', ...base }); res.note = `card would show the screen at ${Math.round(mw * 100)}% of the frame width (unreadable): full-frame focus instead`; }
+            if (mw < (c.ratio === '9:16' || c.ratio === '4:5' ? 0.7 : 0.45)) { out = preset({ kind: 'media_focus', ...base }); appendNote(res, `card would show the screen at ${Math.round(mw * 100)}% of the frame width (unreadable): full-frame focus instead`); }
             else out = r.ops;
             break;
           }
@@ -364,15 +469,22 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             profile: bStyle.profile ?? c.design?.profile ?? 'editorial', ...((bStyle.accent ?? c.design?.accent) && { accent: bStyle.accent ?? c.design?.accent }), platform: c.ratio === '9:16' ? 'reels' : 'default', avoid, quiet, ...(backdrop !== undefined && { backdrop }), at: r2(start), duration: r2(end - start), kind: 'kinetic_list',
             items: rows.map((x) => ({ ...x, t: r2(Math.max(0, x.t - start)) })), mark: b.mark ?? (b.strike ? 'x' : 'dot'), strike: !!b.strike, ...(b.title && { title: b.title })
           } as never, { ratio: c.ratio as never, captionPos: c.captionPos === 'middle' ? 'lower' : c.captionPos });
-          if (r.corrections.length && !res.note) res.note = r.corrections.map((x) => `${x.code}: ${x.msg}`).join('; ');
+          if (r.corrections.length) appendNote(res, r.corrections.map((x) => `${x.code}: ${x.msg}`).join('; '));
           out = r.ops;
           break;
         }
         case 'chart': out = preset({ kind: 'dynamic_chart', title: b.title, chart: b.chart }); break;
-        case 'steps': out = preset({ kind: 'animated_diagram', nodes: b.nodes, ...(b.edges && { edges: b.edges }), ...(b.nodeTimes && { nodeTimes: b.nodeTimes }), layout: (b.layout && ['auto', 'row', 'column', 'grid'].includes(b.layout) ? b.layout : c.ratio === '9:16' ? 'column' : 'row') }); break;
+        case 'steps': out = preset({ kind: 'animated_diagram', nodes: b.nodes, ...(b.edges && { edges: b.edges }), ...(b.nodeTimes && { nodeTimes: b.nodeTimes }), layout: (b.layout && ['auto', 'row', 'column', 'grid', 'timeline', 'cycle'].includes(b.layout) ? b.layout : c.ratio === '9:16' ? 'column' : 'row') }); break;
         case 'ui': {
           const m = await media();
-          const resolvedClicks = (b.clicks ?? []).map((cl) => {
+          const rawClicks: { x?: number; y?: number; marker?: string; label?: string; t: number }[] = b.clicks?.length
+            ? b.clicks
+            : b.regions?.length
+              ? b.regions.map((rg, idx) => ({ ...(rg.x !== undefined && { x: rg.x }), ...(rg.y !== undefined && { y: rg.y }), ...(rg.marker && { marker: rg.marker }), ...(rg.label && { label: rg.label }), t: rg.t ?? r2(0.4 + idx * Math.max(0.5, (d0 - 0.8) / Math.max(1, b.regions!.length))) }))
+              : m.entry?.regions?.length
+                ? m.entry.regions.slice(0, 4).map((rg, idx, arr) => ({ x: rg.box.x, y: rg.box.y, label: rg.text.slice(0, 32), t: r2(0.4 + idx * Math.max(0.5, (d0 - 0.8) / Math.max(1, arr.length))) }))
+                : [{ x: 0.5, y: 0.5, t: r2(Math.min(0.6, d0 * 0.4)) }];
+          const resolvedClicks = rawClicks.map((cl) => {
             if (typeof cl.x === 'number' && typeof cl.y === 'number') return { x: cl.x, y: cl.y, t: cl.t, ...(cl.label && { label: cl.label }) };
             const rb = findRegionBox(m.entry, cl.marker ?? cl.label);
             if (!rb) throw new TmepError('E_NOT_FOUND', `ui click region "${cl.marker ?? cl.label ?? ''}" not found on asset ${m.id}`);
@@ -388,11 +500,26 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             const rb = findRegionBox(m.entry, tgt.marker);
             if (rb) tgt = { x: rb.x, y: rb.y };
           }
+          if ((!tgt || tgt.x === undefined || tgt.y === undefined) && b.pin?.track && an?.observed.tracks?.length) {
+            const tr = findTrack(an.observed.tracks, b.pin.track);
+            const b0 = tr?.boxes?.[0];
+            if (b0) tgt = { x: b0[1] + b0[3] / 2, y: b0[2] + b0[4] / 2 };
+          }
           if (!tgt || tgt.x === undefined || tgt.y === undefined) throw new TmepError('E_INPUT', 'callout needs target {x,y} or asset + target.marker');
           out = preset({ kind: 'callout', target: { x: tgt.x, y: tgt.y }, label: b.label ?? b.title });
+          if (b.pin?.track) {
+            const spd = q?.clip.speed ?? 1;
+            const srcT0 = q ? q.clip.in + (t0 - q.start) * spd : t0;
+            out = out.map((o) => {
+              if (o.op !== 'scene' || !o.spec) return o;
+              const pRes = applyPinToScene(o.spec as Record<string, unknown>, b.pin, an?.observed.tracks, srcT0, d0, spd, { x: tgt!.x!, y: tgt!.y! });
+              if (pRes.pinned) appendNote(res, pRes.pinned);
+              return { ...o, spec: pRes.spec };
+            });
+          }
           break;
         }
-        case 'broll': { const m = await media(); out = [{ op: 'broll', src: m.id, at: t0, d: Math.max(0.2, d0), ...(m.markerIn !== undefined && { in: m.markerIn }), fit: b.fit ?? 'blur' }]; break; }
+        case 'broll': { const m = await media(); out = [{ op: 'broll', src: m.id, at: t0, d: Math.max(0.2, d0), ...(m.markerIn !== undefined && { in: m.markerIn }), fit: b.fit ?? 'blur', ...(b.enter && { enter: b.enter }), ...(b.exit && { exit: b.exit }) }]; break; }
         case 'punch': if (c.zooms === false) throw new TmepError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
           out = [{ op: 'punch', at: t0, to: b.to ?? 1.12, d: b.d ?? 0.6 }]; break;
         case 'shot': {
@@ -400,10 +527,12 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
           const srcMeta = c.assets.get(q.clip.src);
           const pres = b.focus ? { x: b.focus.x, y: b.focus.y, w: 0.25, h: 0.25 } : (an ? presenterBox(an, c.ratio) : undefined);
-          const sf = shotFraming(pres, b.shot ?? 'medium', srcMeta?.w);
+          const faces = (an?.observed.faces ?? []).flatMap((f) => f.boxes).filter((bx) => (bx.conf ?? 0.5) >= 0.4);
+          const eyeline = !b.focus && faces.length ? Math.round((faces.reduce((s, bx) => s + (bx.y + bx.h * 0.35), 0) / faces.length) * 1000) / 1000 : undefined;
+          const sf = shotFraming(pres, b.shot ?? 'medium', srcMeta?.w, eyeline);
           const baseScale = b.base ?? sf.base;
           const focusPt = b.focus ?? sf.focus;
-          if (sf.clamped && b.base === undefined && !res.note) res.note = 'upscale-capped at 1.25x for low-res source sharpness';
+          if (sf.clamped && b.base === undefined) appendNote(res, 'upscale-capped at 1.25x for low-res source sharpness');
           out = [{ op: 'frame', clip: q.clip.id, base: baseScale, ...(focusPt && { focus: { x: focusPt.x, y: focusPt.y } }) }];
           break;
         }
@@ -423,20 +552,37 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           const parsed = visualSceneSchema.parse(tokenResolved);
           if (!parsed.ok) throw new TmepError('E_INPUT', `scene spec invalid: ${parsed.issues[0]?.path} ${parsed.issues[0]?.msg}`);
           let finalSpec = parsed.value;
+          if (b.pin?.track) {
+            const spd = q?.clip.speed ?? 1;
+            const srcT0 = q ? q.clip.in + (t0 - q.start) * spd : t0;
+            const pRes = applyPinToScene(finalSpec as unknown as Record<string, unknown>, b.pin, an?.observed.tracks, srcT0, d0, spd);
+            if (pRes.pinned) {
+              const reparsed = visualSceneSchema.parse(pRes.spec);
+              if (reparsed.ok) {
+                finalSpec = reparsed.value;
+                appendNote(res, pRes.pinned);
+              }
+            }
+          }
           const sceneAssets = new Map([...c.assets.entries()].map(([k, v]) => [k, { kind: v.kind, dur: v.dur ?? 60, ...(v.path && { path: v.path }) }]));
           const autoFixed = autoCorrectScenes({ ...c.tl, scenes: [{ id: b.id!, spec: finalSpec }] }, c.words, sceneAssets);
           if (autoFixed.corrections.length) {
             finalSpec = autoFixed.tl.scenes?.[0]?.spec ?? finalSpec;
-            res.note = autoFixed.corrections.map((x) => `${x.code}: ${x.msg}`).join('; ');
+            appendNote(res, autoFixed.corrections.map((x) => `${x.code}: ${x.msg}`).join('; '));
           }
           out = [{ op: 'scene', spec: finalSpec }];
           break;
         }
         case 'music': {
           if (!b.asset) throw new TmepError('E_INPUT', 'music beat needs asset');
-          const a = c.assets.get(b.asset);
-          if (!a) throw new TmepError('E_NOT_FOUND', `music asset ${b.asset} not found in project`);
-          out = [{ op: 'music', src: b.asset, ...(b.vol !== undefined && { vol: b.vol }), ...(b.in !== undefined && { in: b.in }), ...(b.duck !== undefined && { duck: b.duck }), ...(b.loop !== undefined && { loop: b.loop }) }];
+          const libId = b.asset.replace(/^library:/, '');
+          const libMatch = c.library.find((x) => x.id === libId);
+          let srcId = b.asset;
+          let libBpm = libMatch?.audio?.bpm;
+          if (libMatch) srcId = await c.importLibrary(libMatch.id);
+          else if (!c.assets.get(b.asset)) throw new TmepError('E_NOT_FOUND', `music asset ${b.asset} not found in project or library`);
+          const duckFlag = typeof b.duck === 'boolean' ? b.duck : typeof b.duck === 'number' ? b.duck !== 0 : undefined;
+          out = [{ op: 'music', src: srcId, ...(b.vol !== undefined && { vol: b.vol }), ...(duckFlag !== undefined && { duck: duckFlag }), ...((b.bpm ?? libBpm) !== undefined && { bpm: b.bpm ?? libBpm }), ...(b.swellAt?.length && { swellAt: b.swellAt }), ...(b.resolveEnd !== undefined && { resolveEnd: b.resolveEnd }) }];
           break;
         }
         case 'grade': {
@@ -457,13 +603,23 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'transition': {
           const next = placed.slice(1).reduce<(typeof placed)[number] | undefined>((best, x) => (Math.abs(x.start - t0) < 0.8 && (!best || Math.abs(x.start - t0) < Math.abs(best.start - t0)) ? x : best), undefined);
           if (!next) throw new TmepError('E_ANCHOR', `no cut within 0.8 s of ${t0} s`);
-          out = [{ op: 'transition', clip: next.clip.id, type: b.type ?? 'fade', ...(b.d && { d: b.d }) }];
+          out = [{ op: 'transition', clip: next.clip.id, type: b.type ?? 'fade', ...(b.d && { d: b.d }), ...(b.ease && { ease: b.ease }), ...(b.feather !== undefined && { feather: b.feather }), ...(b.bumperColor && { bumperColor: b.bumperColor }) }];
           transitionClips.push(next.clip.id);
           break;
         }
         case 'preserve': out = []; break;
+        case 'pause': out = [{ op: 'audio', roomTone: b.roomTone ?? b.vol ?? -56 }]; break;
       }
       ops.push(...out);
+      const isGraphic = !['sfx', 'transition', 'punch', 'shot', 'music', 'grade', 'speed', 'freeze', 'preserve', 'pause', 'broll'].includes(b.kind);
+      if (isGraphic) {
+        const hit = visualSpans.find((v) => t0 < v.t1 - 0.05 && t1 > v.t0 + 0.05 && (!b.place || !v.place || b.place === v.place));
+        if (hit) appendNote(res, `beat-overlap: overlaps ${hit.id} (${r2(hit.t0)}–${r2(hit.t1)}s)`);
+        visualSpans.push({ id: b.id!, t0, t1, place: b.place });
+        const wc = [b.title, b.subtitle, ...(b.items?.map((it) => it.text) ?? [])].filter(Boolean).join(' ').split(/\s+/).filter(Boolean).length;
+        const wps = wc / Math.max(0.5, d0 - 0.4);
+        if (wc >= 6 && wps > 3.5) appendNote(res, `reading-rate: ${r2(wps)} words/s (>3.5 wps)`);
+      }
       if (!['sfx', 'transition', 'punch', 'shot', 'music', 'grade'].includes(b.kind)) spans.push([t0, t1]);
       Object.assign(res, { ok: true, at: [r2(t0), r2(t1)], ops: out.length });
     } catch (e) { res.why = (e as Error).message.slice(0, 200); }

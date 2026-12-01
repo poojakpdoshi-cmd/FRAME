@@ -13,7 +13,9 @@ Apply whenever orchestrating multi-layer compositions (`compose`, `scene`, `spli
   1. *Entrance (`0.35–0.7 s`)*: Structural plate or background establishes space first (`t = 0`), primary headline enters `+1 beat` (`~120–180 ms`), supporting label/rule trails `+2 beats`.
   2. *Settle / Dwell*: Hold static legibility during comprehension (`>= 1.2 s` per short phrase). Secondary ambient motion (slow `1.0 → 1.045` push) may breathe behind reading without shifting text baseline.
   3. *Clean Exit (`0.3–0.45 s`)*: Clear before the next beat arrives (`excess-motion` and overlap checks).
-- **Use stagger intentionally**: `groups[].stagger` supports `{ each, from: "start" | "end" | "center" | "random", ease }` — radiate metrics `from: "center"`, cascade lists `from: "start"`, and drive cards with group-level `keys` so child elements travel cleanly together.
+- **Energy calibration & stagger**: Pair section `energy: "calm" | "balanced" | "energetic"` with `groups[].stagger` (`{ each, from: "start" | "end" | "center" | "random", ease }`) — calm documentaries use slow `smooth` / cubic `bezier` entrances with subtle drift, whereas energetic hooks use crisp `spring` / `snap` punches.
+- **Parametric curves & parallax**: Author bespoke trajectories via `bezier: [x1, y1, x2, y2]` or `spring: { stiffness, damping, mass }`, set `cameraTarget: "all"` when background and scene layers should breathe together in 2.5D parallax, and enable velocity-gated `mblur` for fast sweeps without blurring resting frames.
+- **Subject-pinned tracking**: Pass `pin: { track: "t1", offset: { x, y } }` on `callout` or `scene` beats (`pinKeysForTrack`) so cards follow moving speakers or product props instead of floating detached.
 - **Focal handoff**: Never animate more than 2 independent motion axes simultaneously (`excess-motion` triggers at >= 4 layers moving/spinning fast at once). Let one element finish settling before the eye must jump to the next callout or click.
 
 ## Common Failure Patterns

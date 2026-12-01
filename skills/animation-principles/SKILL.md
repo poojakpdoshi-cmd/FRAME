@@ -9,14 +9,14 @@ description: Apply anticipation, overshoot and settle, follow-through, easing cu
 Apply when authoring custom `VisualScene` keyframes, `textAnim`, UI cursors, vector path reveals, and camera pushes so digital graphics feel tactile and optically grounded rather than robotic CSS slides.
 
 ## Professional Craft Rules
-- **Choose easing by physical gesture (`video_help { topic: "motion" }`)**:
-  - *Arrivals*: `expo` or `out` (fast decisive entry that cushions smoothly to a stop — never `linear` for UI/card slides).
+- **Choose easing & parametric motion by physical gesture (`video_help { topic: "motion" }`)**:
+  - *Arrivals*: `expo` or `out`, or custom cubic `bezier: [x1, y1, x2, y2]` / physical `spring: { stiffness, damping, mass }`. Never use raw `linear` for UI/card slides.
   - *Exits*: `in` (gentle release accelerating cleanly off-frame).
   - *State switches & camera pans*: `expoio` or `smooth` (S-curve ease-in-out).
-  - *Playful / high-impact emphasis*: `back` or `snap` with subtle overshoot (`overshoot: 0.12–0.2`).
+  - *Playful / high-impact emphasis*: `back` or `snap` with subtle overshoot (`overshoot: 0.12–0.2`) and follow-through settle.
 - **Anticipation & follow-through**: Use `textAnim` `anticipate` (`0.05–0.15`) and `overshoot` (`0.1–0.22`) for bold callouts, keywords, and numeric stats (`stat_counter`); restrain overshoot (`<= 0.05` or `smooth`) for calm documentary/editorial lower thirds.
 - **Lag secondary details (`follow-through`)**: Delay accent bars, badges, or arrow strokes by `0.08–0.18 s` (`draw` keyframes or staggered reveal) after the primary container lands so secondary mass responds naturally.
-- **Depth & shutter motion blur**: Enable `mblur` on high-velocity Canvas vector sweeps (`motionPath`, fast card slides) and assign `depth > 0` (`1–4`) on background ambient layers so `camera` pushes produce subtle 2.5D separation.
+- **Depth & velocity-gated shutter motion blur**: Enable `mblur` on high-velocity Canvas vector sweeps (`motionPath`, fast card slides—automatically bypassed on stationary frames for crisp text), assign `depth > 0` (`1–4`) on background ambient layers, and set `cameraTarget: "all"` when camera pushes should move all scene layers together in 2.5D parallax.
 
 ## Common Failure Patterns
 - Using `linear` easing on graphic slides (feels amateur/mechanical) or excessive `elastic`/`back` bounce on serious/documentary pieces.

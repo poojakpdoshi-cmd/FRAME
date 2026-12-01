@@ -52,6 +52,8 @@ export interface QaReport {
     lra?: number;
     yMin?: number;
     yMax?: number;
+    clipHighShare?: number;
+    clipLowShare?: number;
     blackSegments?: number;
     silentSegments?: number;
     fpsMismatch?: boolean;
@@ -240,7 +242,25 @@ export async function runInspector(tl: Timeline, words: TlWord[], opts: InspectO
     const yMaxs = [...vText.matchAll(/lavfi\.signalstats\.YMAX=([\d.]+)/g)].map((m) => Number(m[1]));
     if (yMins.length) metrics.yMin = Math.min(...yMins);
     if (yMaxs.length) metrics.yMax = Math.max(...yMaxs);
-    if (metrics.yMin !== undefined && metrics.yMin < 4 && metrics.yMax !== undefined && metrics.yMax > 253) {
+    const rawY = await runBinary(bin, ['-v', 'error', '-t', '120', '-i', opts.renderedPath, '-an', '-vf', 'fps=2,scale=160:90:flags=area,format=gray', '-f', 'rawvideo', '-'], { maxBytes: 160 * 90 * 240 + 64 }).catch(() => undefined);
+    let clipHighShare = 0, clipLowShare = 0;
+    if (rawY && rawY.length >= 160 * 90) {
+      let hi = 0, lo = 0;
+      for (let i = 0; i < rawY.length; i++) {
+        const px = rawY[i]!;
+        if (px > 246) hi++;
+        else if (px < 10) lo++;
+      }
+      clipHighShare = Math.round((hi / rawY.length) * 1000) / 1000;
+      clipLowShare = Math.round((lo / rawY.length) * 1000) / 1000;
+      metrics.clipHighShare = clipHighShare;
+      metrics.clipLowShare = clipLowShare;
+    }
+    if (clipHighShare > 0.08) {
+      findings.push({ code: 'colour-clipping', severity: 'advisory', msg: `${(clipHighShare * 100).toFixed(1)}% highlights clipped (>246 luma; threshold 8%)`, detail: { clipHighShare, clipLowShare } });
+    } else if (clipLowShare > 0.12) {
+      findings.push({ code: 'colour-clipping', severity: 'advisory', msg: `${(clipLowShare * 100).toFixed(1)}% shadows crushed (<10 luma)`, detail: { clipHighShare, clipLowShare } });
+    } else if (metrics.yMin !== undefined && metrics.yMin < 4 && metrics.yMax !== undefined && metrics.yMax > 253) {
       findings.push({ code: 'colour-clipping', severity: 'advisory', msg: `full-range luma extremes detected (YMIN=${metrics.yMin}, YMAX=${metrics.yMax})` });
     }
   }

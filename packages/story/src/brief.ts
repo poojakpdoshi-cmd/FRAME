@@ -8,9 +8,11 @@
  * Phase 5: when the semantic layer ran, briefs add scene types, subjects, tracks, text over time and
  * event candidates; every domain keeps the same rule — candidates are never presented as recognized.
  */
-import type { Word } from '../../core/src/index.ts';
+import { defaultCaptions, RATIOS, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { captionLayout } from '../../motion/src/captions.ts';
 import { sentences, keywords, scoreSentence } from '../../speech/src/analyze.ts';
+import { productNames, understand } from './understanding.ts';
 import { detectList, detectStat, detectStep, detectCta, splitSentences } from './rules.ts';
 
 export const BRIEF_TASKS = ['informative', 'sports', 'cinematic', 'product', 'podcast', 'educational', 'generic'] as const;
@@ -37,10 +39,23 @@ export function editingBrief(a: FootageAnalysis, task: BriefTask = 'generic', wo
   const tracksBrief = (pred: (t: NonNullable<typeof o.tracks>[number]) => boolean) => (o.tracks ?? []).filter((t) => t.n >= 3 && pred(t)).sort((x, y) => y.n * y.area - x.n * x.area).slice(0, max).map((t) => ({ id: t.id, label: t.label, at: span(t.t0, t.t1), speed: t.speed }));
   const events = (inf.events ?? []).slice().sort((x, y) => y.score - x.score).slice(0, max).sort((x, y) => x.t - y.t).map((e) => ({ id: e.id, at: span(e.t0, e.t1), score: e.score, signals: Object.keys(e.signals), why: e.evidence.slice(0, 3).join('; ') }));
   const shotsOf = (type: string) => (inf.sceneTypes ?? []).filter((x) => x.label === type).map((x) => o.shots.find((s) => s.id === x.shot)!).filter(Boolean).map((s) => ({ id: s.id, at: span(s.t0, s.t1) }));
+  const portrait = a.asset.h >= a.asset.w;
+  const ratioKey = portrait ? '9:16' : '16:9';
+  const [BW, BH] = RATIOS[ratioKey];
+  const capPos = (inf.presenter && inf.presenter.y > 0.55 ? 'upper' : 'lower') as 'upper' | 'lower';
+  const capBox = captionLayout({ ...defaultCaptions(), pos: capPos }, BW, BH);
+  const captionBand = { pos: capPos, x: r1(capBox.x / BW), y: r1(capBox.y / BH), w: 1, h: r1((capBox.size * 3.0) / BH) };
+  const glossary = words.length ? [...new Set([...productNames(words), ...keywords(words, 8).map((k) => k.k)])].slice(0, 12) : [];
+  const uBrief = words.length ? understand(words, a, []) : undefined;
+  const sectionSpans = inf.scenes.slice(0, max * 2).map((s, idx) => ({ id: s.id || `sec${idx + 1}`, at: span(s.t0, s.t1), shots: s.shots.length }));
   const base: Record<string, unknown> = {
     brief: 'frame.brief/1',
     task,
     media: { dur: a.asset.dur, size: `${a.asset.w}x${a.asset.h}`, fps: a.asset.fps, audio: a.asset.audio, ...(a.asset.truncated && { analyzedSeconds: a.asset.analyzedSeconds }) },
+    captionBand,
+    ...(sectionSpans.length && { sections: sectionSpans }),
+    ...(glossary.length && { glossary }),
+    ...(uBrief && { understanding: { segments: uBrief.summary.segments, purposes: uBrief.summary.purposes, opportunities: uBrief.opportunities.slice(0, max).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose })) } }),
     observed: {
       shots: o.shots.length,
       pacing: inf.pacing,

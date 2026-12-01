@@ -521,15 +521,28 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
       flush();
       if (spec.cameraTarget === 'all' && camera.length) {
         const placedTl = layout(tl);
+        const r3 = (x: number) => Math.round(x * 1000) / 1000;
+        const neutral = (t: number, e?: Key['e']): Key => ({ t: r3(t), s: 1, x: 0, y: 0, r: 0, ...(e && { e }) });
         for (const q of placedTl) {
           if (q.start >= end || q.start + q.dur <= start) continue;
-          const mappedKeys = camera.map((k) => ({ ...k, t: Math.round((start + k.t - q.start) * 1000) / 1000 }))
-            .filter((k) => k.t >= -0.05 && k.t <= q.dur + 0.05)
-            .map((k) => ({ ...k, t: Math.max(0, k.t) }));
-          if (mappedKeys.length) {
-            out.clipFx ??= [];
-            out.clipFx.push({ clip: q.clip.id, fx: { type: 'kf', keys: mappedKeys } });
+          const mappedKeys = camera.map((k) => ({ ...k, t: r3(start + k.t - q.start) }))
+            .filter((k) => k.t >= 0 && k.t <= q.dur + 0.001);
+          if (!mappedKeys.length) continue;
+          const relStart = start - q.start;
+          const relEnd = end - q.start;
+          if (relStart > 0.02 && mappedKeys[0]!.t > 0.002) {
+            if (mappedKeys[0]!.t > 0.01) mappedKeys.unshift(neutral(mappedKeys[0]!.t - 0.005, 'hold'));
+            mappedKeys.unshift(neutral(0));
+          } else if (relStart > 0.02 && mappedKeys[0]!.t <= 0.002) {
+            mappedKeys.shift();
           }
+          if (relEnd < q.dur - 0.02) {
+            const lastT = mappedKeys[mappedKeys.length - 1]!.t;
+            const settleAt = Math.min(q.dur, Math.max(lastT + 0.005, relEnd));
+            mappedKeys.push(neutral(settleAt, 'out'));
+          }
+          out.clipFx ??= [];
+          out.clipFx.push({ clip: q.clip.id, fx: { type: 'kf', keys: validateKeys(mappedKeys) } });
         }
       }
       validateFrames(layers, camera, frames, fps, w, h, safeBox, captionBand, pages, first, report);
@@ -539,6 +552,30 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
     }
   }
   return out;
+}
+
+/** Derive smoothed relative scene keyframes pinning an overlay to a moving tracked subject (#104). */
+export function pinKeysForTrack(
+  trackBoxes: [number, number, number, number, number][],
+  startT: number,
+  dur: number,
+  anchorX = 0.5,
+  anchorY = 0.5,
+  offset: { x?: number; y?: number } = {},
+): Key[] {
+  const ox = offset.x ?? 0, oy = offset.y ?? 0;
+  const inside = trackBoxes.filter(([t]) => t >= startT - 0.5 && t <= startT + dur + 0.5);
+  const src = inside.length ? inside : trackBoxes.slice(0, 1);
+  if (!src.length) return [];
+  const raw = src.map(([t, x, y, w, h], idx) => {
+    const lt = idx === 0 ? 0 : Math.min(Math.max(0.02, Math.round((t - startT) * 1000) / 1000), dur - 0.01);
+    const tx = Math.max(-0.45, Math.min(0.45, Math.round((x + w / 2 + ox - anchorX) * 1000) / 1000));
+    const ty = Math.max(-0.45, Math.min(0.45, Math.round((y + h / 2 + oy - anchorY) * 1000) / 1000));
+    return { t: lt, x: tx, y: ty, ...(idx > 0 && { e: 'io' as const }) };
+  });
+  const dedup: Key[] = [];
+  for (const k of raw) if (!dedup.length || k.t > dedup[dedup.length - 1]!.t + 0.01) dedup.push(k);
+  return dedup;
 }
 
 /** Deterministically auto-correct safe layout defects (safe-area, caption overlap, text overflow) without silently altering intent. */

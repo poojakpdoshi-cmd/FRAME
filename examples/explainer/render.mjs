@@ -2,8 +2,8 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {planExplainer} from '../../packages/motion/src/explainer-plan.ts';
-import {createExplainer} from '../../packages/motion/src/explainer-canvas.mjs';
+import {planExplainer} from './explainer-plan.ts';
+import {createExplainer} from './explainer-canvas.mjs';
 import {probe,ffmpegInfo,ffmpeg} from '../../packages/media/src/ffmpeg.ts';
 import {transcribeWhisperCpp,transcribeFasterWhisper} from '../../packages/speech/src/engines.ts';
 

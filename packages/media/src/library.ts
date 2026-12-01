@@ -13,7 +13,7 @@ import { ffmpegInfo, probe } from './ffmpeg.ts';
 import { runBinary } from './exec.ts';
 
 export const LIBRARY_SCHEMA = 'frame.assets/1';
-export const ASSET_KINDS = ['image', 'video', 'svg', 'screen-recording', 'chart', 'diagram', 'composition', 'stock'] as const;
+export const ASSET_KINDS = ['image', 'video', 'audio', 'svg', 'screen-recording', 'chart', 'diagram', 'composition', 'stock'] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
 
 export interface Licence {
@@ -35,9 +35,12 @@ export interface Licence {
 export interface LibraryRegion { text: string; role: string; box: { x: number; y: number; w: number; h: number } }
 export interface LibraryMarker { t: number; label: string; box?: { x: number; y: number; w: number; h: number } }
 export interface LibrarySegment { t0: number; t1: number; text: string }
+export interface LibraryAudioMeta { bpm?: number; mood: 'calm' | 'upbeat' | 'dramatic' | 'tech' | 'neutral'; energy: 'low' | 'medium' | 'high'; lufs?: number }
 export interface LibraryEntry {
   id: string; file: string; kind: AssetKind; title?: string; description?: string; tags: string[];
   w?: number; h?: number; dur?: number; bytes: number; sha256: string;
+  /** Audio/music metadata when the asset is an audio track or music bed. */
+  audio?: LibraryAudioMeta;
   /** 64-bit difference hash (16 hex chars) of a representative frame; absent for SVG. */
   dhash?: string;
   /** Text visible in the asset (SVG <title>/<text>, or OCR when requested). */
@@ -63,7 +66,21 @@ export interface LibraryEntry {
   added: string;
 }
 export interface Library { schema: typeof LIBRARY_SCHEMA; entries: LibraryEntry[] }
-export type EntryMeta = Partial<Pick<LibraryEntry, 'kind' | 'title' | 'description' | 'tags' | 'provenance' | 'genuine' | 'acquisition' | 'regions' | 'markers' | 'segments'>> & { licence?: Partial<Licence> };
+export type EntryMeta = Partial<Pick<LibraryEntry, 'kind' | 'title' | 'description' | 'tags' | 'provenance' | 'genuine' | 'acquisition' | 'regions' | 'markers' | 'segments' | 'audio'>> & { licence?: Partial<Licence> };
+
+/** Classify music mood & energy deterministically from tags, filename, BPM and dynamics. */
+export function classifyAudioMood(meta: { title?: string; tags?: string[]; file?: string; bpm?: number }): LibraryAudioMeta {
+  const txt = `${meta.title ?? ''} ${(meta.tags ?? []).join(' ')} ${meta.file ?? ''}`.toLowerCase();
+  const bpm = meta.bpm;
+  const mood: LibraryAudioMeta['mood'] = /\b(chill|ambient|calm|soft|lofi|piano|acoustic)\b/.test(txt) ? 'calm'
+    : /\b(upbeat|hype|fast|pop|fun|dance|energetic|groove)\b/.test(txt) ? 'upbeat'
+    : /\b(epic|cinematic|dramatic|tension|orch)\b/.test(txt) ? 'dramatic'
+    : /\b(tech|synth|corp|modern|product|minimal)\b/.test(txt) ? 'tech'
+    : bpm && bpm >= 122 ? 'upbeat' : bpm && bpm <= 88 ? 'calm' : 'neutral';
+  const energy: LibraryAudioMeta['energy'] = (bpm && bpm >= 120) || mood === 'upbeat' || mood === 'dramatic' ? 'high'
+    : (bpm && bpm <= 88) || mood === 'calm' ? 'low' : 'medium';
+  return { ...(bpm !== undefined && { bpm }), mood, energy };
+}
 
 const STOP = new Set('a an and are as at be but by for from has have in is it its of on or that the this to was were will with you your we our i me my they them their there here what when where which who how not no yes do does did can could should would just so if then than into out up down over about also very more most some any all each'.split(' '));
 /** Light suffix stripping so "launched", "launches" and "launch" meet. */
@@ -156,6 +173,10 @@ export async function describeAsset(file: string, meta: EntryMeta, id: string): 
     return { ...base, kind: meta.kind ?? 'svg', ...(s.w && { w: s.w }), ...(s.h && { h: s.h }), ...(s.text && { text: s.text.slice(0, 400) }) };
   }
   const pr = await probe(file);
+  if (pr.kind === 'audio' && meta.kind === 'audio') {
+    const aMeta = meta.audio ?? classifyAudioMood({ title: meta.title, tags: meta.tags, file: path.basename(file) });
+    return { ...base, kind: 'audio', dur: pr.dur, audio: aMeta };
+  }
   if (pr.kind !== 'video' && pr.kind !== 'image') throw new TmepError('E_MEDIA', `${path.basename(file)}: the asset library holds visual media (got ${pr.kind})`);
   const dhash = await dhashOf(file, pr.kind === 'video' ? Math.min(1, pr.dur / 2) : undefined);
   return { ...base, kind: meta.kind ?? (pr.kind === 'video' ? 'video' : 'image'), w: pr.w, h: pr.h, ...(pr.kind === 'video' && { dur: pr.dur }), ...(dhash && { dhash }) };
@@ -265,8 +286,15 @@ const DEMO = /(?=.*\b(screen|dashboard|interface|ui|app|settings|menu|button)\b)
 const NUMERIC = /\d|percent|per cent|million|billion|thousand|growth|increase|decrease|rate|share/i;
 const PROCESS = /\b(first|second|third|then|next|finally|step|steps|stage|process|pipeline|flow|cycle)\b/i;
 
-export interface Recommendation { at: [number, number]; text: string; asset: string; kind: AssetKind; score: number; matched: string[] }
+export interface Recommendation { at: [number, number]; text: string; asset: string; kind: AssetKind; score: number; matched: string[]; in?: number; region?: { x: number; y: number; w: number; h: number } }
 export interface AssetRequest { at: [number, number]; text: string; need: string; kind: AssetKind; reason: string; mustBeGenuine: boolean; aspect?: string; seconds: number }
+
+/** Estimate rendered UI text glyph pixel height for legibility checks (cropping into regionH magnifies). */
+export function estimateGlyphHeightPx(shownW: number, shownH: number, charCount = 120, regionH?: number): number {
+  const mag = regionH ? 1 / Math.max(0.12, Math.min(1, regionH)) : 1;
+  const estLines = Math.max(28, Math.min(72, Math.ceil(Math.max(120, charCount) / 14)));
+  return Math.round(((shownH * mag) / estLines) * 10) / 10;
+}
 
 /**
  * Timestamped recommendations for transcript segments. A segment gets the best usable asset scoring
@@ -289,7 +317,19 @@ export function recommend(entries: LibraryEntry[], segments: { t0: number; t1: n
       if (used.has(h.id) && hits.some((o) => o.id !== h.id && o.score >= min && o.usable)) continue; // prefer variety
       chosen = h; break;
     }
-    if (chosen) { const e = entries.find((x) => x.id === chosen!.id)!; used.add(e.id); recs.push({ at, text: sg.text.slice(0, 120), asset: e.id, kind: e.kind, score: chosen.score, matched: chosen.matched }); continue; }
+    if (chosen) {
+      const e = entries.find((x) => x.id === chosen!.id)!;
+      used.add(e.id);
+      const loc = (e.segments?.length || e.markers?.length || e.regions?.length) ? locateInLibrary([e], sg.text, { max: 3 }) : [];
+      const bestTime = loc.find((l) => l.t !== undefined);
+      const bestReg = loc.find((l) => l.box);
+      recs.push({
+        at, text: sg.text.slice(0, 120), asset: e.id, kind: e.kind, score: chosen.score, matched: chosen.matched,
+        ...(bestTime?.t !== undefined && { in: Math.round(bestTime.t * 100) / 100 }),
+        ...(bestReg?.box && { region: bestReg.box }),
+      });
+      continue;
+    }
     const kind: AssetKind | undefined = isDemo ? 'screen-recording' : NUMERIC.test(sg.text) ? 'chart' : PROCESS.test(sg.text) ? 'diagram' : tokens(sg.text).length >= 3 ? 'image' : undefined;
     if (!kind) continue;
     const key = [...new Set(tokens(sg.text))].slice(0, 6).join(' ');

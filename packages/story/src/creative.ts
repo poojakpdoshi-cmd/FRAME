@@ -31,7 +31,7 @@ export interface CreativeInput {
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '');
 const HOOK_WORDS = /\b(why|how|secret|mistake|mistakes|never|always|stop|best|worst|nobody|everyone|truth|wrong|actually|instead|don't|biggest|only|first|imagine|what if)\b/i;
-const CTA = /\b(follow|subscribe|comment|link in|share|save this|try it|let me know|check out|dm me)\b/i;
+const CTA = /\b(follow|subscribe|comment|link in|share|save this|try it|download|sign up|get started|let me know|check out|dm me)\b/i;
 // Short-form openers: name the viewer's situation ("If your …", "When you …") and promise a payoff ("you must see this").
 const CONDITIONAL = /^\s*(if|when|whenever) (you|your)\b/i;
 const URGENCY = /\b(you (must|need to|have to|should|gotta) (\w+ )?(see|watch|know|try|hear)|must[- ]see|watch (this|till the end|until the end)|don't scroll|stop scrolling)\b/i;
@@ -110,12 +110,19 @@ export function candidates(inp: CreativeInput, u = understand(inp.words, inp.mom
   };
   const reorderOk = c.order !== 'source' && !['cinematic', 'sports'].includes(inp.genre);
   const hookK = [...usable].sort((a, b) => u.beats[b]!.hook - u.beats[a]!.hook)[0];
-  const out: { id: Candidate['id']; order: number[]; notes: string[] }[] = [{ id: 'chronological', order: fit(usable), notes: ['source order; retakes, fillers and long pauses removed'] }];
+  const earlyCtas = reorderOk && usable.length >= 3 ? usable.slice(0, Math.floor(usable.length * 0.75)).filter((k) => u.beats[k]!.role === 'cta' && !mustKeep(k)) : [];
+  const moveCtaToEnd = (seq: number[]) => earlyCtas.length ? [...seq.filter((k) => !earlyCtas.includes(k)), ...earlyCtas] : seq;
+  const baseOrder = fit(usable);
+  const out: { id: Candidate['id']; order: number[]; notes: string[] }[] = [{
+    id: 'chronological',
+    order: moveCtaToEnd(baseOrder),
+    notes: [earlyCtas.length ? 'source order with early CTA moved to closing beat; retakes, fillers and long pauses removed' : 'source order; retakes, fillers and long pauses removed'],
+  }];
   if (reorderOk && hookK !== undefined && hookK !== usable[0] && u.beats[hookK]!.hook >= 0.4 && !u.beats[hookK]!.dangling) {
     // The hook moves with the lines that depend on it (an answer starting "Because…", "So…"), at most two.
     const unit = [hookK];
     for (let k = hookK + 1; k < u.beats.length && unit.length < 3 && u.beats[k]!.dangling; k++) if (usable.includes(k)) unit.push(k);
-    out.push({ id: 'hook-first', order: fit([...unit, ...usable.filter((k) => !unit.includes(k))]), notes: [`opens on "${u.beats[hookK]!.text.slice(0, 60)}" (${u.beats[hookK]!.evidence.join(', ')})${unit.length > 1 ? ` with its ${unit.length - 1} dependent line(s)` : ''}, then source order`] });
+    out.push({ id: 'hook-first', order: fit(moveCtaToEnd([...unit, ...usable.filter((k) => !unit.includes(k))])), notes: [`opens on "${u.beats[hookK]!.text.slice(0, 60)}" (${u.beats[hookK]!.evidence.join(', ')})${unit.length > 1 ? ` with its ${unit.length - 1} dependent line(s)` : ''}${earlyCtas.length ? '; moved early CTA to closing beat' : ''}, then source order`] });
   }
   if (Number.isFinite(target)) {
     const best = [...usable].sort((a, b) => u.beats[b]!.value - u.beats[a]!.value);

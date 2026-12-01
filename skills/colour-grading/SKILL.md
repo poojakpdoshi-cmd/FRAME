@@ -12,9 +12,9 @@ Use to fix washed-out highlights or muddy shadows, unify colour temperature and 
 - **Full `color` Op Controls**:
   - `exposure` (`-3..3`), `contrast` (`0.2..3`), `temp` (`2000..15000K`), `tint` (`-1..1`), `saturation` (`0..3`), `vibrance` (`-1..1`), `highlights` (`-1..1`), `shadows` (`-1..1`), tonal `curves` (shoulder/gamma channel curves), `.cube` `lut`, `vignette` (`0..1`), `inputColorSpace` (`auto|bt709|bt601|bt2020|hlg|pq`), `clear`.
 - **Automatic Shot Matching & Diagnostics**:
-  - `computeShotMatch()` matches brightness, contrast, tint, and highlight headroom across adjacent clips using 5-sample luminance/chrominance statistics.
+  - `computeShotMatch()` matches brightness, contrast, tint, and highlight headroom across adjacent clips using 5-sample luminance/chrominance statistics; `finish` automatically applies safe highlight rolloff on overexposed shots, lifts dark shots, and matches secondary camera sources to the opening reference clip.
   - `footageFindings` detects `overexposed-source` and attaches safe highlight-rolloff `fixOps`.
-  - `avFindings` flags noticeable luma/chroma shifts across cuts (`colour-mismatch`).
+  - Inspector measures decoded highlight (`>8%` above 246) and shadow (`>12%` below 10) pixel clipping alongside `avFindings` cross-cut `colour-mismatch`.
 - **Look Policy**: in `video_plan {mode:"produce"}`, technical correction (exposure recovery, shot matching) runs cleanly while stylistic grades respect `constraints.allowLook` / explicit `grade` beats.
 
 ## Common Mistakes & Prohibitions

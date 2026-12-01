@@ -59,11 +59,11 @@ import { compileStoryboard, storyboardSchema, STORYBOARD_FPS } from '../../story
 export { planScript } from '../../story/src/script.ts';
 import { EASES } from '../../core/src/effects.ts';
 import { GENRES } from '../../story/src/director.ts';
-import { PRESET_KINDS, STYLE_PROFILES } from '../../story/src/presets.ts';
+import { compilePreset, PRESET_KINDS, STYLE_PROFILES } from '../../story/src/presets.ts';
 import { TEMPLATES } from '../../story/src/templates.ts';
 import { gridPresenter } from '../../story/src/treatments.ts';
 import { BEAT_KINDS, DIRECTION_SCHEMA } from './direction.ts';
-import { FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
+import { discoverFontFamilies, FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
@@ -72,9 +72,10 @@ import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '
 import { runInspector } from '../../render/src/inspector.ts';
 import { footageFindings, sourceToOutput } from '../../render/src/footage-qa.ts';
 import { editorialFindings, type EditorialOptions } from '../../render/src/editorial-qa.ts';
-import { analyzeFootage, FOOTAGE_VERSION, type FootageAnalysis } from '../../media/src/footage.ts';
+import { analyzeFootage, extractFrameText, FOOTAGE_VERSION, type FootageAnalysis } from '../../media/src/footage.ts';
 import { modelStatus, installModels } from '../../media/src/models.ts';
-import { LIBRARY_SCHEMA, ASSET_KINDS, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, locateInLibrary, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
+import { LIBRARY_SCHEMA, ASSET_KINDS, classifyAudioMood, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, locateInLibrary, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
+import { beatGrid } from '../../media/src/sync.ts';
 import { embedFile } from '../../media/src/semantic.ts';
 import { editingBrief, BRIEF_TASKS, type BriefTask } from '../../story/src/brief.ts';
 import { buildPlan, refreshPlan, applyOverrides, compilePlan, type EditPlan, type Override } from '../../story/src/plan.ts';
@@ -603,7 +604,60 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         }
       }
     }
-    const { tl, notes, created } = applyOps(base, inp.ops!, c);
+    const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
+      const out: unknown[] = [];
+      const placedBase = layout(base);
+      const baseWords = timelineWords(base, c.transcripts, placedBase);
+      const metaMap = new Map((await p.assets()).map((x) => [x.id, x]));
+      const prof = 'editorial';
+      const batchClipSrc = (() => {
+        for (const r of rawList) {
+          if (r && typeof r === 'object' && ('src' in r) && typeof (r as { src?: unknown }).src === 'string' && ((r as { op?: string }).op === 'add' || (r as { op?: string }).op === 'keep')) {
+            return (r as { src: string }).src;
+          }
+        }
+        return placedBase[0]?.clip.src;
+      })();
+      for (const raw of rawList) {
+        if (raw && typeof raw === 'object') {
+          const o = raw as Record<string, unknown>;
+          const wantStory = o.useStory === true || typeof o.title === 'string' || typeof o.corner === 'string' || typeof o.asset2 === 'string' || typeof o.presenterSrc === 'string';
+          if (wantStory && (o.op === 'pip' || o.op === 'splitscreen')) {
+            const atVal = typeof o.at === 'number' ? o.at : placedBase.length ? resolveAnchor(base, baseWords, String(o.at ?? 0)).t : Number(o.at ?? 0) || 0;
+            const dVal = Number(o.d ?? 4);
+            const srcs = Array.isArray(o.srcs) ? (o.srcs as string[]) : undefined;
+            const primary = (o.op === 'splitscreen' ? srcs?.[0] : (o.src as string | undefined)) ?? batchClipSrc;
+            const q = placedBase.find((x) => atVal >= x.start && atVal < x.start + x.dur) ?? placedBase[0];
+            const secondary = (o.asset2 as string | undefined) ?? (o.presenterSrc as string | undefined) ?? (o.op === 'splitscreen' ? srcs?.[1] : q?.clip.src) ?? batchClipSrc;
+            const a1 = primary ? metaMap.get(primary) : undefined;
+            const a2 = secondary ? metaMap.get(secondary) : undefined;
+            if (a1 && a2) {
+              const compiled = compilePreset({
+                kind: o.op === 'pip' ? 'media_pip' : 'media_split',
+                profile: (o.profile as string | undefined) ?? prof,
+                at: atVal,
+                duration: dVal,
+                asset: primary!,
+                aspect: a1.w && a1.h ? a1.w / a1.h : 16 / 9,
+                mediaVideo: a1.kind === 'video',
+                ...(o.in !== undefined && { in1: Number(o.in) }),
+                asset2: secondary!,
+                aspect2: a2.w && a2.h ? a2.w / a2.h : 1,
+                in2: q ? q.clip.in + Math.max(0, atVal - q.start) * q.clip.speed : 0,
+                ...(typeof o.title === 'string' && { title: o.title }),
+                ...(typeof o.corner === 'string' && { corner: o.corner as 'tl' | 'tr' | 'bl' | 'br' }),
+              }, { ratio: base.settings.ratio, captionPos: base.captions.pos });
+              out.push(...compiled.ops);
+              continue;
+            }
+          }
+        }
+        out.push(raw);
+      }
+      return out;
+    };
+    const expandedOps = await expandOps(inp.ops!);
+    const { tl, notes, created } = applyOps(base, expandedOps, c);
     if (tl.scenes?.length) {
       // Resolve scene cues against the final batch, including clips added by compact string ops.
       const transcripts = await transcriptsFor(p, tl.clips.map((clip) => clip.src));
@@ -672,15 +726,32 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
         if (!(await exists(file))) throw new TmepError('E_NOT_FOUND', `file not found: ${raw}`);
         const next = `L${lib.entries.reduce((m, e) => Math.max(m, Number(e.id.slice(1)) || 0), 0) + 1}`;
         const e = await describeAsset(file, inp.meta ?? {}, next);
-        if (e.kind !== 'svg') {
+        if (e.kind === 'audio') {
+          const { ffmpeg } = await ffmpegInfo();
+          if (!e.audio?.bpm) {
+            const bg = await beatGrid(ffmpeg, file, Math.min(180, e.dur ?? 180)).catch(() => undefined);
+            e.audio = classifyAudioMood({ title: e.title, tags: e.tags, file: path.basename(file), ...(bg?.confidence && bg.confidence >= 0.3 ? { bpm: bg.bpm } : e.audio?.bpm ? { bpm: e.audio.bpm } : {}) });
+          }
+        } else if (e.kind !== 'svg') {
+          const { ffmpeg } = await ffmpegInfo();
           // Semantic features for similarity search and model tags (skipped when the models are absent).
-          const f = await embedFile((await ffmpegInfo()).ffmpeg, file, e.dur ? Math.min(1, e.dur / 2) : 0, e.w && e.h ? { w: e.w, h: e.h } : undefined).catch(() => undefined);
+          const f = await embedFile(ffmpeg, file, e.dur ? Math.min(1, e.dur / 2) : 0, e.w && e.h ? { w: e.w, h: e.h } : undefined).catch(() => undefined);
           if (f) { e.emb = f.emb; const tags = f.labels.filter(([, p]) => p >= 0.15).map(([n]) => n); if (tags.length) e.modelTags = tags; }
+          // Temporal video/image OCR index when Tesseract is installed locally (#30).
+          if ((e.kind === 'video' || e.kind === 'screen-recording') && (e.dur ?? 0) >= 2 && !e.segments?.length) {
+            const step = Math.max(2, (e.dur ?? 8) / 4);
+            const times = Array.from({ length: Math.min(4, Math.floor((e.dur ?? 8) / step)) }, (_, k) => Math.round((k * step + step * 0.5) * 100) / 100);
+            const ocrSegs = await extractFrameText(ffmpeg, file, times, e.w, e.h).catch(() => []);
+            if (ocrSegs.length) e.segments = ocrSegs.map((s) => ({ t0: s.t, t1: Math.min(e.dur ?? s.t + step, s.t + step), text: s.text }));
+          } else if (e.kind === 'image' && !e.text) {
+            const ocrImg = await extractFrameText(ffmpeg, file, [0], e.w, e.h).catch(() => []);
+            if (ocrImg[0]?.text) e.text = ocrImg[0].text;
+          }
         }
         const same = lib.entries.find((x) => x.sha256 === e.sha256 && x.file === e.file);
         if (same) { added.push({ id: same.id, existed: true }); continue; }
         lib.entries.push(e);
-        added.push({ id: e.id, kind: e.kind, licence: e.licence.id, status: e.licence.status, ...(e.dhash && { dhash: e.dhash }), ...(e.emb && { embedded: true }), ...(e.modelTags && { modelTags: e.modelTags }) });
+        added.push({ id: e.id, kind: e.kind, licence: e.licence.id, status: e.licence.status, ...(e.dhash && { dhash: e.dhash }), ...(e.emb && { embedded: true }), ...(e.modelTags && { modelTags: e.modelTags }), ...(e.audio && { audio: e.audio }) });
       }
       await writeJson(libFile(p), lib, false);
       const dups = libraryDuplicates(lib.entries).filter((d) => added.some((a) => a.id === d.a || a.id === d.b));
@@ -689,7 +760,7 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
   }
   const lib = await readLib(p);
   const max = Math.min(50, Math.max(1, inp.max ?? 10));
-  if (action === 'list') return { entries: lib.entries.slice(0, 200).map((e) => ({ id: e.id, kind: e.kind, file: path.basename(e.file), ...(e.title && { title: e.title }), tags: e.tags, ...(e.modelTags && { modelTags: e.modelTags }), licence: e.licence.id, status: e.licence.status ?? (e.licence.verified ? 'declared' : 'unknown'), ...(e.genuine !== undefined && { genuine: e.genuine }) })) };
+  if (action === 'list') return { entries: lib.entries.slice(0, 200).map((e) => ({ id: e.id, kind: e.kind, file: path.basename(e.file), ...(e.title && { title: e.title }), tags: e.tags, ...(e.modelTags && { modelTags: e.modelTags }), ...(e.audio && { audio: e.audio }), licence: e.licence.id, status: e.licence.status ?? (e.licence.verified ? 'declared' : 'unknown'), ...(e.genuine !== undefined && { genuine: e.genuine }) })) };
   if (action === 'dups') return { duplicates: libraryDuplicates(lib.entries) };
   if (action === 'audit') {
     const by = (st: string) => lib.entries.filter((e) => (e.licence.status ?? (e.licence.verified ? 'declared' : 'unknown')) === st);
@@ -1222,6 +1293,7 @@ export function help(
         : {
             profiles: Object.fromEntries(Object.entries(STYLE_PROFILES).map(([k, v]) => [k, `${v.head}/${v.body} accent:${v.palette.accent} ${v.textMotion}`])),
             fontRoles: FONT_ROLES,
+            installedFonts: discoverFontFamilies(),
             ratios: Object.keys(RATIOS),
             note: 'pass schema:true for full palettes & font stacks',
           };
@@ -1238,7 +1310,7 @@ export function help(
         actions: ['start', 'resume', 'status', 'revise', 'report', 'approve', 'fulfill', 'capture', 'critique'],
         stages: ['ingest', 'intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'preview', 'inspect', 'correct', 'final'],
         genres: GENRES,
-        sections: ['ask', 'decisions', 'quality', 'critique', 'routes', 'timeline', 'opportunities', 'requirements', 'temporal', 'chapters', 'selection', 'sources', 'longform', 'script', 'direction', 'stage:<name>'],
+        sections: ['ask', 'decisions', 'quality', 'critique', 'routes', 'timeline', 'opportunities', 'visual-plan', 'requirements', 'temporal', 'chapters', 'selection', 'sources', 'longform', 'script', 'direction', 'stage:<name>'],
       };
     case 'templates':
       return { templates: Object.fromEntries(Object.values(TEMPLATES).map((t) => [t.name, t.desc])) };
@@ -1294,6 +1366,7 @@ export async function doctor(inp: { models?: boolean; install?: string[]; confir
     out.ffmpeg = { error: (e as Error).message };
   }
   out.speech = await engineStatus();
+  out.fonts = discoverFontFamilies();
   if (inp.models) out.semantic = await models();
   return out;
 }

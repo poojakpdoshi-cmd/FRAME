@@ -19,7 +19,7 @@ import { run } from '../../media/src/exec.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { MODELS, modelStatus, installModels } from '../../media/src/models.ts';
 import { findPython, findWhisperCpp, resolveGgmlModel } from '../../speech/src/engines.ts';
-import { fontIndex, resolveFont } from '../../motion/src/fonts.ts';
+import { discoverFontFamilies, fontIndex, OFL_FONT_PACK, resolveFont } from '../../motion/src/fonts.ts';
 
 export const frameHome = (): string => process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame');
 
@@ -131,9 +131,26 @@ export async function detect(): Promise<ComponentState[]> {
   // Acceleration (informational): hardware encoders present in this FFmpeg build.
   const hw = ff ? ['h264_nvenc', 'h264_qsv', 'h264_videotoolbox'].filter((e) => ff!.encoders.has(e)) : [];
   out.push({ id: 'gpu-encoders', group: 'acceleration', required: false, capability: 'optional hardware encoding (opt-in: encoder option)', installed: hw.length > 0, detail: hw.length ? `${hw.join(', ')} compiled into this FFmpeg build (a matching GPU and driver are not verified; CPU libx264 stays the default)` : 'none in this FFmpeg build (CPU libx264 is used)' });
-  // Fonts: libass needs a real font file for captions and graphics.
+    // Fonts: libass needs a real font file for captions and graphics.
   let font = ''; try { font = resolveFont('bold').file ?? ''; } catch { /* none */ }
+  const roleMap = discoverFontFamilies();
+  const missingRoles = roleMap.filter((r) => !r.installed).map((r) => r.role);
   out.push({ id: 'fonts', group: 'fonts', required: true, capability: 'captions and graphics text', installed: !!font && fontIndex().length > 0, detail: font ? `${fontIndex().length} fonts indexed; bold → ${path.basename(font)}` : 'no usable font found', ...(!font && { manual: isWin ? ['fonts ship with Windows; check C:\\Windows\\Fonts'] : ['sudo apt install fonts-dejavu-core   (or any TrueType font)'] }) });
+  const oflHints = OFL_FONT_PACK.filter((f) => missingRoles.includes(f.role)).map((f) => `Install ${f.family} (${f.licence}, ${f.source}) into ${path.join(frameHome(), 'fonts')}`);
+  out.push({
+    id: 'ofl-fonts',
+    group: 'fonts',
+    required: false,
+    capability: 'specialized editorial display/serif/mono typography roles',
+    installed: missingRoles.length === 0,
+    detail: missingRoles.length === 0
+      ? `all ${roleMap.length} typographic roles installed (${roleMap.map((r) => `${r.role}:${r.family}`).join(', ')})`
+      : `${roleMap.length - missingRoles.length}/${roleMap.length} roles installed; missing ${missingRoles.join(', ')}`,
+    ...(missingRoles.length && {
+      manual: oflHints.length ? oflHints : [`Install font files for missing role(s) (${missingRoles.join(', ')}) into ${path.join(frameHome(), 'fonts')}`],
+    }),
+    licence: 'OFL-1.1',
+  });
   return out;
 }
 

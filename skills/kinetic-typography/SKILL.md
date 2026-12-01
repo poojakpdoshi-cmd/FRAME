@@ -16,7 +16,7 @@ Use for cold-open hooks, isolated high-impact thesis phrases (`keyword`), spoken
   - `highlight-sweep` (background wipe/sweep): clean explanatory callouts in calm or minimal edits.
 - **Sync key words directly to speech (`by: "spoken"`)**: Inside custom `VisualScene`s, set `anim.by: "spoken"` so each word lands at its exact `TlWord.s` onset (~1–3 frames anticipation), or anchor individual `list` rows (`items: [{ text, at: "@phrase" }]`).
 - **Hold-time formula**: Ensure settled dwell satisfies `d >= words / 3 + 0.6` s (short punches minimum `1.3 s`, multi-line statements `2.5–4.5 s`) so viewers finish reading without eye strain (`text-too-fast`).
-- **Highlight only what earns weight**: Use `*accented*` inline spans for the 1–2 pivotal words rather than animating every word identically.
+- **Highlight only what earns weight**: Use `*accented*` inline spans for the 1–2 pivotal words rather than animating every word identically. In burned captions, configure `constraints.captions` (`{ burn, style, pos, emphasis, emphasisWords, color, accent, font, size, upper }`)—when omitted, FRAME extracts glossary/numeric key terms plus acoustic PCM prosody stress peaks automatically so key terms stand out cleanly (`unemphasised-key-term`).
 
 ## Common Failure Patterns
 - Running kinetic titles past the speaker's phrase boundary or faster than 3.5 words/s.

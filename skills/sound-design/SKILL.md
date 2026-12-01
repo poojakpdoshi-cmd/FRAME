@@ -9,7 +9,7 @@ description: Stage dialogue chains (HPF/EQ/de-ess/denoise/two-pass mastering), d
 Apply across every talking-head, product demo, commercial, documentary, or highlight piece so dialogue sits clean, tactile SFX accentuate key reveals without stepping on vowels, and final loudness hits broadcast/social targets cleanly. Skip decorative whooshes/pops in solemn documentaries or raw observational films.
 
 ## Professional Craft Rules
-- **Dialogue clarity before decoration**: Stage spoken tracks cleanly (`hp: 80` rumble removal, `eq: "dialogue"`, `deess: 0.2`, gentle `comp: "medium"` or `"light"`, `denoise` calibrated to measured silence floor) and master two-pass loudness (`reels`/`shorts` `-14 LUFS`, `podcast`/`youtube` `-16 LUFS`, true peak `<= -1.5 dBTP`).
+- **Dialogue clarity, room tone & prosody**: Stage spoken tracks cleanly (`hp: 80` rumble removal, `eq: "dialogue"`, `deess: 0.2`, gentle `comp: "medium"` or `"light"`, `denoise` calibrated to measured silence floor) and master two-pass loudness (`reels`/`shorts` `-14 LUFS`, `podcast`/`youtube` `-16 LUFS`, true peak `<= -1.5 dBTP`). Multi-cut edits without music automatically lay subtle pink-noise `roomTone: -56` so silent edits never drop to dead digital zero, while acoustic word prosody stress peaks feed emphasized caption highlights.
 - **SFX volumes are strictly decibels (`-24..-14 dB`), NEVER linear fractions**:
   - Under continuous fast speech: `-24 dB` (subtle texture) or skip altogether if dense (`> 2.2 words/s`).
   - At clean graphic/UI clicks or moderate pauses: `-20..-18 dB`.
@@ -25,7 +25,7 @@ Apply across every talking-head, product demo, commercial, documentary, or highl
 ## Executable FRAME Operations
 - Dialogue chain + two-pass loudness mastering in `video_edit`:
   `[ { "op": "audio", "hp": 80, "eq": "dialogue", "deess": 0.2, "comp": "medium", "target": "reels", "twoPass": true, "limiter": -1 } ]`.
-- Available synthesized SFX vocabulary (`pop`, `click`, `bell`, `whoosh`, `swoosh`, `riser`): check exact descriptions via `video_help { topic: "sfx" }`.
+- Available synthesized SFX vocabulary (`pop`, `click`, `bell`, `whoosh`, `swoosh`, `riser`, `ui-click`, `impact`, `chime`, `tick`, `ambience`): check exact descriptions via `video_help { topic: "sfx" }`.
 - Motivated UI/chapter cue in `frame.direction/2`:
   `{ "at": "@stat", "kind": "sfx", "type": "click", "vol": -20 }`.
 

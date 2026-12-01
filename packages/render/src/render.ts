@@ -280,7 +280,8 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     if (!info.filters.has(f)) throw new TmepError('E_FFMPEG_MISSING', `ffmpeg lacks filter "${f}"`, 'use a full FFmpeg build with libass (gyan.dev full / BtbN GPL)');
   }
   const quality: Quality = opts.quality ?? (opts.preview ? 'draft' : 'standard');
-  const enc: EncParams = { vcodec: await pickEncoder(opts.encoder), ...ENC[quality], scale: opts.preview ? 0.5 : 1, zscale: (await ffmpegInfo()).filters.has('zscale') };
+  const hasVidstab = info.filters.has('vidstabdetect') && info.filters.has('vidstabtransform');
+  const enc: EncParams = { vcodec: await pickEncoder(opts.encoder), ...ENC[quality], scale: opts.preview ? 0.5 : 1, zscale: info.filters.has('zscale') };
   const fps = tl.settings.fps;
   const placed = layout(tl);
   const frames = totalFrames(tl);
@@ -367,11 +368,19 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       // Compiled scene geometry already lies on the frame grid. Compare integer
       // boundaries so adjacent storyboard scenes cannot count as overlapping.
       const end = unit.startFrame + unit.frames;
-      if (intervals.filter(({ at, d }) => {
+      const inUnit = intervals.filter(({ at, d }) => {
         const first = Math.round(at * fps);
         return first < end && first + Math.round(d * fps) > unit.startFrame;
-      }).length > 16) {
-        throw new TmepError('E_INPUT', 'a video render unit supports at most 16 Visual Scene layers', 'reduce layers or place scenes in separate video units');
+      });
+      const events = inUnit.flatMap(({ at, d }) => {
+        const s = Math.max(unit.startFrame, Math.round(at * fps));
+        const e = Math.min(end, Math.round(at * fps) + Math.round(d * fps));
+        return e > s ? [{ t: s, dt: 1 }, { t: e, dt: -1 }] : [];
+      }).sort((a, b) => a.t - b.t || a.dt - b.dt);
+      let active = 0, peak = 0;
+      for (const ev of events) { active += ev.dt; if (active > peak) peak = active; }
+      if (peak > 16 || inUnit.length > 48) {
+        throw new TmepError('E_INPUT', 'a video render unit supports at most 16 concurrent (48 total) Visual Scene layers', 'reduce concurrent layers or split scenes across separate video units');
       }
     }
   }
@@ -425,6 +434,9 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     sfxList.push({ file: await sfxFile(sfxDir, s.kind), t, vol: s.vol });
   }
   const audioRange = span ? { s: span[0], e: span[1] } : undefined;
+  const duckEnvelope = tl.music?.duck && words.length
+    ? words.map((w) => ({ t0: w.s, t1: w.e }))
+    : undefined;
   const audioHash = hashOf({
     v: RENDERER_VERSION,
     a: AUDIO_VERSION,
@@ -435,6 +447,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     clips: clipAudio(placed, media, fps).map((c) => c.hash),
     master: tl.master ?? null,
     music: tl.music ? { ...tl.music, h: media[tl.music.src]?.hash } : null,
+    duckEnvelope: duckEnvelope ?? null,
     sfx: sfxList.map((s) => [path.basename(s.file), r2(s.t, 3), s.vol]),
     lufs: tl.loudness,
     range: audioRange ?? null,
@@ -498,7 +511,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       const tmp = tmpFor(audioFile, '.m4a');
       temps.add(tmp);
       // stems in bounded processes, then one final pass: no command grows with the timeline
-      audioStats = await renderAudio({ tl, placed, media, sfx: sfxList, frames, ...(audioRange ? { range: audioRange } : {}), out: tmp, stemDir: project.cachePath('audio', 'stems'), work, signal: ctrl.signal, temps });
+      audioStats = await renderAudio({ tl, placed, media, sfx: sfxList, frames, ...(duckEnvelope && { duckEnvelope }), ...(audioRange ? { range: audioRange } : {}), out: tmp, stemDir: project.cachePath('audio', 'stems'), work, signal: ctrl.signal, temps });
       await publish(tmp, audioFile, validAudio);
       temps.delete(tmp);
     })().catch(fail);
@@ -551,6 +564,40 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       }
     }
 
+    const vidstabMap = new Map<string, string>();
+    if (hasVidstab) {
+      for (const i of todo) {
+        for (const p of units[i]!.clips) {
+          const c = p.clip;
+          const m = media[c.src];
+          if (!c.stabilize || !m || m.kind !== 'video' || (c.freeze ?? 0) > 0 || vidstabMap.has(c.id)) continue;
+          const key = hashOf({ v: 1, h: m.hash, in: c.in, out: c.out, sh: c.stabilize.shakiness ?? 5, ac: c.stabilize.accuracy ?? 10 });
+          const cachedTrf = project.cachePath('vidstab', `${key}.trf`);
+          const relName = `vs-${c.id}.trf`;
+          if (!(await exists(cachedTrf))) {
+            await fsp.mkdir(path.dirname(cachedTrf), { recursive: true });
+            const sh = Math.min(10, Math.max(1, Math.round(c.stabilize.shakiness ?? 5)));
+            const ac = Math.min(15, Math.max(1, Math.round(c.stabilize.accuracy ?? 10)));
+            const dur = Math.max(0.1, c.out - c.in);
+            const tmpTrfName = `tmp-${key}.trf`;
+            await ffmpeg({
+              args: ['-ss', String(c.in), '-t', String(dur), '-i', m.path, '-an', '-vf', `vidstabdetect=shakiness=${sh}:accuracy=${ac}:result=${tmpTrfName}`, '-f', 'null', '-'],
+              cwd: path.dirname(cachedTrf),
+              signal: ctrl.signal,
+            });
+            if (await exists(path.join(path.dirname(cachedTrf), tmpTrfName))) {
+              await fsp.rename(path.join(path.dirname(cachedTrf), tmpTrfName), cachedTrf);
+            }
+          }
+          if (await exists(cachedTrf)) {
+            await fsp.copyFile(cachedTrf, path.join(work, relName));
+            vidstabMap.set(c.id, relName);
+          }
+        }
+      }
+    }
+    const encUnit: EncParams = vidstabMap.size ? { ...enc, vidstab: vidstabMap } : enc;
+
     await pool(
       todo,
       par,
@@ -558,7 +605,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
         const u = units[i]!;
         const tmp = tmpFor(unitFiles[i]!, '.mp4');
         temps.add(tmp);
-        const { args } = unitArgs(tl, u, media, enc, placed, tmp, compiled.events ? 'gfx.ass' : undefined, hasFonts ? 'fonts' : undefined, gfxOverlays, maskFiles);
+        const { args } = unitArgs(tl, u, media, encUnit, placed, tmp, compiled.events ? 'gfx.ass' : undefined, hasFonts ? 'fonts' : undefined, gfxOverlays, maskFiles);
         await ffmpeg({
           args: await maybeScript(args, work),
           cwd: work,

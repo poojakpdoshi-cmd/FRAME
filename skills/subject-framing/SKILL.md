@@ -11,7 +11,7 @@ Use for every talking-head, interview, multi-cam podcast, or reframed landscape-
 ## Professional Craft Rules
 - **Eyeline on the upper third (`y ~ 0.30–0.36`)**: Avoid leaving `> 35%` dead empty wall above the presenter's head unless that top band is deliberately used for an architectural title (`place: "top"` / `band-top`) or purposeful minimalist photography.
 - **Target 5–12% headroom above hair**: In tight close-ups, keep the crown clear of top platform UI (`reels` top 8% margin) while trimming wasted chest/ceiling voids via `frame` `focus` (`cy` shift).
-- **Use measured presenter geometry**: Inspect `video_inspect { what: "footage", semantic: true }` first so `headBox`, `eyeLine`, and `quietRegions` guide every `frame` and graphic `avoid` rect; treat low-confidence face detectors cautiously (`presenter-check-skipped`).
+- **Use measured presenter geometry & smooth stabilization**: Inspect `video_inspect { what: "footage", semantic: true }` first so `headBox`, `eyeLine`, and `quietRegions` guide continuous eyeline-anchored `reframeKeys`, section-aware `shot` scale progression (`wide`/`medium`/`close`), and graphic `avoid` rects; treat low-confidence face detectors cautiously (`presenter-check-skipped`). On handheld clips, apply two-pass `vidstab` stabilization (with `deshake` fallback), obey the `1.25x` upscale sharpness cap (with gentle `unsharp` sharpening), and honor `composition-covers-subject` `fixOps` shifts.
 - **Two-speaker clarity**: On podcasts/interviews, alternate wide two-shots and tracked single crops (`activeSpeakers` / `split`) on turn switches with dwell hysteresis so cuts never whiplash between syllables.
 
 ## Common Failure Patterns

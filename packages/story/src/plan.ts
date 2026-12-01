@@ -42,7 +42,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
+export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -139,6 +139,27 @@ export function buildPlan(i: PlanInputs): EditPlan {
         add({ kind: 'jump-cut', at: [r2(prev), r2(t)], ops: [{ op: 'frame', at: `tl:${t}`, base: tight ? shotAlt.base : 1, ...(tight && { focus: shotAlt.focus }) }], reason: 'a pause was removed inside one shot; alternate held framing hides the jump', evidence: [`shot ${shot.id}${type ? ` (${type})` : ''} spans the removed pause ${r2(prev)}–${r2(t)} s`], confidence: 0.5, deps: ['footage', 'transcript'] });
       }
     }
+    // Consume Strategy.framing.sectionPlan so multi-section edits vary shot scale with eyeline headroom (#138, #170).
+    if (i.zooms !== false && i.framing?.sectionPlan?.length && pres) {
+      let lastPlanT = -Infinity;
+      for (const sp of i.framing.sectionPlan) {
+        if (sp.shot === 'wide' || sp.scale <= 1) continue;
+        const tlT = mapToTimeline(ret.ranges, sp.at[0]);
+        if (tlT === undefined || sp.at[0] - lastPlanT < 4) continue;
+        if (items.some((x) => x.kind === 'jump-cut' && x.at && Math.abs(x.at[1] - sp.at[0]) < 1.5)) continue;
+        const sf = shotFraming(pres, sp.shot, srcW, i.framing.eyeline);
+        lastPlanT = sp.at[0];
+        add({
+          kind: 'reframe',
+          at: [r2(sp.at[0]), r2(sp.at[1])],
+          ops: [{ op: 'frame', at: `tl:${sp.at[0]}`, base: sf.base, focus: sf.focus }],
+          reason: `section framing (${sp.shot} ${sf.base}×${sf.clamped ? ', resolution-capped' : ''}) with upper-third eyeline headroom`,
+          evidence: [`section ${sp.section}`],
+          confidence: 0.6,
+          deps: ['footage', 'format'],
+        });
+      }
+    }
   }
 
   // Captions: in the band that covers the fewest heads (Phase 6; Phase 5 avoided body boxes and could
@@ -189,7 +210,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
     // treatment chosen among candidates (floating card vs full frame; comparison chart; steps diagram).
     const inEdit = i.opportunities.filter((x) => mapToTimeline(ret.ranges, x.at[0]) !== undefined);
     const design = i.design ?? designSystem(a, inEdit, { genre: i.task });
-    const ts = chooseTreatments(inEdit, a, design, { ratio: i.ratio, captionPos: captionBand(a), library: i.library, words: i.words, source: i.asset, ranges: ret.ranges });
+    const ts = chooseTreatments(inEdit, a, design, { ratio: i.ratio, captionPos: captionBand(a), library: i.library, words: i.words, source: i.asset, ranges: ret.ranges, ...(i.segments && { segments: i.segments }) });
     // If the meaningful treatment was declined for density/time, retain the restrained baseline.
     // A legacy stat must not bypass that decision (or flatten a comparison into a malformed label).
     for (const t of ts.filter((t) => t.kind === 'none')) {
@@ -211,7 +232,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
     const segs: { t0: number; t1: number; text: string }[] = [];
     for (const w of i.words) { const l = segs.at(-1); if (l && w.s - l.t1 < 0.6 && l.t1 - l.t0 < 8 && !/[.!?]$/.test(l.text)) { l.t1 = w.e; l.text += ` ${w.w}`; } else segs.push({ t0: w.s, t1: w.e, text: w.w }); }
     const rec = recommend(i.library, segs.filter((s) => mapToTimeline(ret.ranges, s.t0) !== undefined), { aspect: i.ratio });
-    for (const r of rec.recommendations) add({ kind: 'asset', at: r.at, ops: [{ op: 'broll', src: `library:${r.asset}`, at: `tl:${r.at[0]}`, d: r2(Math.min(4, Math.max(1.5, r.at[1] - r.at[0]))) }], reason: `library ${r.kind} ${r.asset} matches what is said`, evidence: [`matched: ${r.matched.join(', ')}`, `"${r.text}"`], confidence: r2(Math.min(0.9, r.score)), deps: ['library', 'transcript'] });
+    for (const r of rec.recommendations) add({ kind: 'asset', at: r.at, ops: [{ op: 'broll', src: `library:${r.asset}`, at: `tl:${r.at[0]}`, d: r2(Math.min(4, Math.max(1.5, r.at[1] - r.at[0]))), ...(r.in !== undefined && { in: r.in }) }], reason: `library ${r.kind} ${r.asset} matches what is said`, evidence: [`matched: ${r.matched.join(', ')}`, `"${r.text}"`], confidence: r2(Math.min(0.9, r.score)), deps: ['library', 'transcript'] });
     requests = rec.requests;
   }
   const notes = [

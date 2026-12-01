@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
-import {createLaunchReel} from '../../packages/motion/src/launch-reel.mjs';
+import {createLaunchReel} from './launch-reel.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const out=path.resolve(process.argv[2]??'../tmep-launch-reel');await fs.mkdir(out,{recursive:true});
 const story=JSON.parse(await fs.readFile(path.join(here,'storyboard.json'),'utf8'));const reel=createLaunchReel(story);

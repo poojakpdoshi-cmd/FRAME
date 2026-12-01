@@ -34,7 +34,7 @@ export interface Design {
   maxPerTenSeconds: number;
 }
 export interface Treatment {
-  opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'media-pip' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'none';
+  opportunity: string; at: [number, number]; kind: 'media-card' | 'media-split' | 'media-pip' | 'full-frame' | 'comparison-chart' | 'steps-diagram' | 'end-card' | 'none';
   score: number; reasons: string[]; ops: Record<string, unknown>[]; alternatives: { kind: string; score: number; why: string }[];
 }
 
@@ -155,14 +155,27 @@ export type ShotSize = keyof typeof SHOT_SCALE;
  * subject keeps professional headroom (~12 % of the frame) and the subject stays horizontally centred on itself.
  * Upscaling a low-resolution source costs sharpness: callers should prefer medium/close on sources ≥ 720 px wide.
  */
-export function shotFraming(subject: Box | undefined, size: ShotSize, srcW?: number): { base: number; focus: { x: number; y: number }; clamped?: boolean } {
+export function shotFraming(subject: Box | undefined, size: ShotSize, srcW?: number, eyeline?: number): { base: number; focus: { x: number; y: number }; clamped?: boolean } {
   const rawZ = SHOT_SCALE[size];
   const clamped = Boolean(srcW && srcW < 720 && rawZ > 1.25);
   const z = clamped ? 1.25 : rawZ;
-  if (!subject || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 }, ...(clamped && { clamped: true }) };
-  const top = subject.y - subject.h / 2, headroom = 0.12;
+  if (!subject && eyeline === undefined || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 }, ...(clamped && { clamped: true }) };
   const clamp = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
-  return { base: z, focus: { x: clamp(subject.x), y: clamp((top * z - headroom) / (z - 1)) }, ...(clamped && { clamped: true }) };
+  const fx = subject ? clamp(subject.x) : 0.5;
+  const fy = eyeline !== undefined
+    ? clamp((eyeline * z - 0.33) / (z - 1))
+    : clamp(((subject!.y - subject!.h / 2) * z - 0.12) / (z - 1));
+  return { base: z, focus: { x: fx, y: fy }, ...(clamped && { clamped: true }) };
+}
+
+/** Choose shot scale for a narrative section from role, alternation index, reference distribution, and source width. */
+export function sectionShotScale(roleOrPurpose: string | undefined, idx: number, refDist?: { wide: number; medium: number; close: number }, srcW?: number): 'wide' | 'medium' | 'close' {
+  const canClose = !srcW || srcW >= 720;
+  if (roleOrPurpose === 'hook' || roleOrPurpose === 'proof' || roleOrPurpose === 'cta') return canClose ? 'close' : 'medium';
+  if (refDist && refDist.close > refDist.wide + 0.2 && canClose) return idx % 2 === 0 ? 'close' : 'medium';
+  if (refDist && refDist.wide > refDist.close + 0.2) return idx % 2 === 0 ? 'wide' : 'medium';
+  const ladder: ('wide' | 'medium' | 'close')[] = canClose ? ['medium', 'close', 'wide'] : ['wide', 'medium'];
+  return ladder[idx % ladder.length]!;
 }
 
 /** Measured mean luma of the footage at source time t (its shot), or of the whole asset: the backdrop of overlaid type. */
@@ -190,13 +203,20 @@ export function steps(ws: { w: string; s: number }[]): { label: string; t: numbe
   return out.length >= 3 ? out : undefined;
 }
 
-export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design: Design, ctx: { ratio: string; captionPos: 'lower' | 'upper' | 'middle'; library: LibraryEntry[]; words: { w: string; s: number; e: number }[]; source?: string; ranges?: [number, number][] }): Treatment[] {
+export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design: Design, ctx: { ratio: string; captionPos: 'lower' | 'upper' | 'middle'; library: LibraryEntry[]; words: { w: string; s: number; e: number }[]; source?: string; ranges?: [number, number][]; segments?: { id: string; density?: { wps: number; figures: number } }[] }): Treatment[] {
   const out: Treatment[] = [];
   const avoid = subjectBoxes(a, ctx.ratio);
   const backdrop = backdropLuma(a);
   const used: [number, number][] = [];
-  // Density: at most `maxPerTenSeconds` compositions in any 10 s, with at least 1.5 s of clean footage between two.
-  const budgetOk = (at: [number, number]) => !used.some(([x, y]) => at[0] < y + 1.5 && at[1] + 1.5 > x) && used.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
+  // Density (#61): adapt minimum breathing cooldown from spoken words/s (fast dense speech gets wider gap).
+  const gapFor = (segId: string) => {
+    const wps = ctx.segments?.find((s) => s.id === segId)?.density?.wps ?? 2.6;
+    return wps > 3.2 ? 2.4 : wps < 2.2 ? 1.1 : 1.5;
+  };
+  const budgetOk = (at: [number, number], segId = '') => {
+    const gap = gapFor(segId);
+    return !used.some(([x, y]) => at[0] < y + gap && at[1] + gap > x) && used.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
+  };
   // Presets validate asset ids; library references are compiled under a placeholder id and restored afterwards.
   const relib = (ops: Record<string, unknown>[], id: string) => JSON.parse(JSON.stringify(ops).replaceAll(`"LIBREF_${id}"`, JSON.stringify(`library:${id}`))) as Record<string, unknown>[];
   const preset = (intent: Record<string, unknown>) => compilePreset({ profile: design.profile, ...(design.accent && { accent: design.accent }), platform: ctx.ratio === '9:16' ? 'reels' : 'default', avoid, ...(backdrop !== undefined && { backdrop }), ...intent }, { ratio: ctx.ratio as never, captionPos: ctx.captionPos === 'middle' ? 'lower' : ctx.captionPos });
@@ -214,7 +234,15 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
     const dur = r2(Math.min(5, room, Math.max(2, o.at[1] - o.at[0] + 0.4)));
     if (dur < 1.5 && o.kind !== 'preserve' && o.kind !== 'emphasis') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: [`only ${r2(Math.max(0, room))} s of the edit remain after this point`], ops: [], alternatives: [] }); continue; }
     if (o.kind === 'preserve' || o.kind === 'emphasis') continue; // nothing is added (preserve) or it stays a creative revision
-    if (!budgetOk(o.at) && o.priority !== 'essential') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: ['density budget: another composition within 10 s'], ops: [], alternatives: [] }); continue; }
+    if (!budgetOk(o.at, o.segment) && o.priority !== 'essential') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: ['density budget: another composition within 10 s or speech cadence gap'], ops: [], alternatives: [] }); continue; }
+    if (o.kind === 'cta' && o.cta) {
+      try {
+        const r = preset({ kind: 'end_card', at: o.at[0], duration: Math.min(4, Math.max(2, o.at[1] - o.at[0] + 0.5)), title: o.cta.title, ...(o.cta.subtitle && { subtitle: o.cta.subtitle }) });
+        out.push({ opportunity: o.id, at: o.at, kind: 'end-card', score: 0.62, reasons: [`closing CTA extracted from spoken words ("${o.cta.title}")`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'captions', score: 0.4, why: 'captions only without CTA card' }] });
+        used.push(o.at);
+      } catch { /* skips if unsafe */ }
+      continue;
+    }
     if (o.kind === 'supporting-visual' && o.need?.found) {
       const e = ctx.library.find((x) => x.id === o.need!.found!.asset);
       const aspect = e?.w && e?.h ? e.w / e.h : 16 / 9;
