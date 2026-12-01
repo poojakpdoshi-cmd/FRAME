@@ -960,7 +960,10 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     const tH = (fit.lines * fit.size * 1.26 + 16) / H;
     const subFit = inp.subtitle ? fitText(inp.subtitle, P.body, tw * W, px(P.scale.sub) * 2.2, px(P.scale.sub), 18, 1) : undefined;
     const sH = subFit ? (subFit.lineH + 8) / H : 0;
-    const numH = numStr ? px(P.scale.label) * 1.6 / H : 0;
+    // Size the number row from the MEASURED line box of the font actually resolved (JetBrains Mono's is 1.32 em, wider
+    // than the 1.28 em a fixed factor assumed), so the row never clips whichever mono face the machine provides.
+    const numSize = Math.round(px(P.scale.label) * 1.25);
+    const numH = numStr ? Math.max(px(P.scale.label) * 1.6, fitText(`PART ${numStr}`, 'mono', 0.28 * W, numSize * 3, numSize, numSize, 1).lineH) / H : 0;
     const padY = (0.036 * W) / H;
     const total = numH + tH + sH + padY * 2;
     const b = place(w, total, { x: area.x, y: portrait ? 0.28 : 0.36 }, 'chapter card');
@@ -975,7 +978,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     }
     let y = b.y - total / 2 + padY;
     if (numStr) {
-      style('cnum', 'mono', Math.round(px(P.scale.label) * 1.25), pal.accent);
+      style('cnum', 'mono', numSize, pal.accent);
       layers.push({ id: 'cnum', kind: 'text', text: `PART ${numStr}`, style: 'cnum', align: 'left', x: b.x - w * 0.42 + 0.14, y: y + numH / 2, w: 0.28, h: numH, overlap: true, render: 'canvas', anim: textAnim(beat(1), 'line') });
       y += numH;
     }
