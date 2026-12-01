@@ -18,14 +18,30 @@ type W = { w: string; s: number; e: number; p?: number };
 export type Role = 'hook' | 'setup' | 'point' | 'example' | 'payoff' | 'cta';
 export interface Beat { i: number; s: number; e: number; text: string; role: Role; value: number; hook: number; evidence: string[]; retakeOf?: number; dangling?: boolean }
 export interface Understanding { beats: Beat[]; topic: string[]; retakes: number[]; fillers: { s: number; e: number; w: string }[]; stutters: { s: number; e: number; w: string }[] }
+/**
+ * Structures. The first three are chosen automatically by score; the visual hook alternatives (result-first,
+ * demo-first, cold-open) are ranked and reported but applied only when a director or the user selects them
+ * (direction.structure / constraints.structure): there is no evidence here that one opening outperforms another.
+ */
+export const STRUCTURES = ['chronological', 'hook-first', 'highlights', 'result-first', 'demo-first', 'cold-open'] as const;
+export type StructureId = (typeof STRUCTURES)[number];
+export const SELECT_ONLY: readonly StructureId[] = ['result-first', 'demo-first', 'cold-open'];
+/** Structures whose ranges are in playback (not source) order. */
+export const REORDERED: readonly StructureId[] = ['hook-first', 'result-first', 'demo-first', 'cold-open'];
+/** A semantic decision about a source span, submitted by a director or derived from segment understanding. */
+export interface SemanticMark { kind: 'result' | 'demo' | 'hook'; at: [number, number]; why?: string }
 export interface Candidate {
-  id: 'chronological' | 'hook-first' | 'highlights'; ranges: [number, number][]; beats: number[]; seconds: number; dropped: number;
+  id: StructureId; ranges: [number, number][]; beats: number[]; seconds: number; dropped: number;
   scores: { requirements: number; information: number; continuity: number; hook: number; assets: number; cost: number }; total: number; notes: string[];
 }
 export interface CreativeInput {
   words: W[]; dur: number; genre: string;
-  constraints?: { target?: number; min?: number; keep?: [number, number][]; avoid?: [number, number][]; order?: 'source' | 'any'; structure?: 'chronological' | 'hook-first' | 'highlights' };
+  constraints?: { target?: number; min?: number; keep?: [number, number][]; avoid?: [number, number][]; order?: 'source' | 'any'; structure?: StructureId };
   moments?: { t: number; confidence: number }[]; assetTerms?: string[]; pause?: number; pad?: number;
+  /** Semantic decisions (what is the result, where the demonstration is, the strongest moment) — model-independent. */
+  marks?: SemanticMark[];
+  /** Narrative dependencies (model understanding): the lines in `at` cannot be understood without those in `on`. */
+  dependencies?: { at: [number, number]; on: [number, number] }[];
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -102,10 +118,23 @@ export function candidates(inp: CreativeInput, u = understand(inp.words, inp.mom
   const mustKeep = (k: number) => (c.keep ?? []).some(([a, z]) => u.beats[k]!.s < z && u.beats[k]!.e > a);
   const target = c.target ?? Infinity;
   // Fit to the target by dropping the least valuable sentences (never must-keep ones), preserving order.
-  const fit = (order: number[]) => {
+  // Beat k needs beats j (from the model's narrative dependencies).
+  const needs = new Map<number, number[]>();
+  const hits = (span: [number, number]) => u.beats.filter((b) => b.s < span[1] && b.e > span[0]).map((b) => b.i);
+  for (const dpd of inp.dependencies ?? []) for (const k of hits(dpd.at)) needs.set(k, [...new Set([...(needs.get(k) ?? []), ...hits(dpd.on).filter((j) => j !== k)])]);
+  const needsEarlier = (k: number) => (needs.get(k) ?? []).some((j) => j < k);
+  const opener = (k: number) => !u.beats[k]!.dangling && !needsEarlier(k);
+  const fit = (order: number[], budget = target) => {
     let keep = [...order];
     const sec = () => len(rangesFor(inp.words, u, keep, pause, pad, inp.dur));
-    for (const k of [...order].sort((a, b) => u.beats[a]!.value - u.beats[b]!.value)) { if (sec() <= target) break; if (!mustKeep(k) && keep.length > 1 && k !== keep[0]) keep = keep.filter((x) => x !== k); }
+    for (const k of [...order].sort((a, b) => u.beats[a]!.value - u.beats[b]!.value)) {
+      if (sec() <= budget) break;
+      if (mustKeep(k) || keep.length <= 1 || k === keep[0] || !keep.includes(k)) continue;
+      // Cutting a line also cuts the lines that cannot be understood without it (unless one of them must stay).
+      const dependents = keep.filter((x) => (needs.get(x) ?? []).includes(k));
+      if (dependents.some(mustKeep)) continue;
+      keep = keep.filter((x) => x !== k && !dependents.includes(x));
+    }
     return keep;
   };
   const reorderOk = c.order !== 'source' && !['cinematic', 'sports'].includes(inp.genre);
@@ -113,42 +142,72 @@ export function candidates(inp: CreativeInput, u = understand(inp.words, inp.mom
   const earlyCtas = reorderOk && usable.length >= 3 ? usable.slice(0, Math.floor(usable.length * 0.75)).filter((k) => u.beats[k]!.role === 'cta' && !mustKeep(k)) : [];
   const moveCtaToEnd = (seq: number[]) => earlyCtas.length ? [...seq.filter((k) => !earlyCtas.includes(k)), ...earlyCtas] : seq;
   const baseOrder = fit(usable);
-  const out: { id: Candidate['id']; order: number[]; notes: string[] }[] = [{
+  const out: { id: Candidate['id']; order: number[]; notes: string[]; teaser?: [number, number][]; teaserBeat?: number }[] = [{
     id: 'chronological',
     order: moveCtaToEnd(baseOrder),
     notes: [earlyCtas.length ? 'source order with early CTA moved to closing beat; retakes, fillers and long pauses removed' : 'source order; retakes, fillers and long pauses removed'],
   }];
-  if (reorderOk && hookK !== undefined && hookK !== usable[0] && u.beats[hookK]!.hook >= 0.4 && !u.beats[hookK]!.dangling) {
+  if (reorderOk && hookK !== undefined && hookK !== usable[0] && u.beats[hookK]!.hook >= 0.4 && opener(hookK)) {
     // The hook moves with the lines that depend on it (an answer starting "Because…", "So…"), at most two.
     const unit = [hookK];
     for (let k = hookK + 1; k < u.beats.length && unit.length < 3 && u.beats[k]!.dangling; k++) if (usable.includes(k)) unit.push(k);
     out.push({ id: 'hook-first', order: fit(moveCtaToEnd([...unit, ...usable.filter((k) => !unit.includes(k))])), notes: [`opens on "${u.beats[hookK]!.text.slice(0, 60)}" (${u.beats[hookK]!.evidence.join(', ')})${unit.length > 1 ? ` with its ${unit.length - 1} dependent line(s)` : ''}${earlyCtas.length ? '; moved early CTA to closing beat' : ''}, then source order`] });
   }
+  // Visual hook alternatives (#52). A mark (director decision or segment purpose) wins over the text heuristics.
+  const marked = (kind: SemanticMark['kind']) => {
+    const ms = (inp.marks ?? []).filter((m) => m.kind === kind);
+    return usable.filter((k) => ms.some((m) => u.beats[k]!.s < m.at[1] && u.beats[k]!.e > m.at[0]));
+  };
+  const moveFirst = (k: number) => fit(moveCtaToEnd([k, ...usable.filter((x) => x !== k)]));
+  if (reorderOk && usable.length >= 3) {
+    const resMarked = marked('result');
+    const res = resMarked.at(-1) ?? [...usable].filter((k) => k !== usable[0] && u.beats[k]!.role === 'payoff' && opener(k)).sort((a, b) => u.beats[b]!.value - u.beats[a]!.value)[0];
+    if (res !== undefined && res !== usable[0]) out.push({ id: 'result-first', order: moveFirst(res), notes: [`opens on the result "${u.beats[res]!.text.slice(0, 60)}" (${resMarked.length ? 'marked as the result' : 'payoff wording'}), then source order`] });
+    const demo = marked('demo')[0];
+    if (demo !== undefined && demo !== usable[0]) out.push({ id: 'demo-first', order: moveFirst(demo), notes: [`opens on the demonstration "${u.beats[demo]!.text.slice(0, 60)}" (marked), then source order`] });
+    // Cold open: a ≤ 3.5 s teaser of the strongest later moment, then the piece from the top (the moment plays again).
+    const tk = marked('hook').find((k) => k !== usable[0]) ?? resMarked.find((k) => k !== usable[0])
+      ?? [...usable.slice(2)].filter((k) => u.beats[k]!.hook >= 0.4 && opener(k)).sort((a, b) => u.beats[b]!.hook - u.beats[a]!.hook)[0];
+    if (tk !== undefined) {
+      const b = u.beats[tk]!;
+      const ws = inp.words.filter((w) => w.s >= b.s - 1e-6 && w.e <= b.e + 1e-6);
+      const stopAt = ws.filter((w) => w.e <= ws[0]!.s + 3.5);
+      // End the teaser on a phrase boundary when one exists inside the window (a comma or the sentence end).
+      const phraseEnd = [...stopAt].reverse().find((w) => /[,;:.!?]$/.test(w.w)) ?? stopAt.at(-1);
+      if (ws.length && phraseEnd && phraseEnd.e - ws[0]!.s >= 1.2) {
+        const teaser: [number, number][] = [[r2(Math.max(0, ws[0]!.s - pad)), r2(Math.min(inp.dur, phraseEnd.e + pad))]];
+        const body = fit(moveCtaToEnd(usable), target - len(teaser));
+        if (body.includes(tk)) out.push({ id: 'cold-open', order: body, teaser, teaserBeat: tk, notes: [`cold open: ${r2(len(teaser))} s teaser of "${ws.slice(0, ws.indexOf(phraseEnd) + 1).map((w) => w.w).join(' ').slice(0, 60)}", then from the top (the moment plays again in place)`] });
+      }
+    }
+  }
   if (Number.isFinite(target)) {
     const best = [...usable].sort((a, b) => u.beats[b]!.value - u.beats[a]!.value);
     const pick: number[] = [];
     for (const k of best) { const t = [...pick, k].sort((a, b) => a - b); if (len(rangesFor(inp.words, u, t, pause, pad, inp.dur)) <= target * 0.9 || mustKeep(k)) pick.push(k); }
-    const order = pick.sort((a, b) => a - b);
+    const order = pick.sort((a, b) => a - b).filter((k, _, all) => (needs.get(k) ?? []).every((j) => all.includes(j)));
     if (order.length && order.join() !== out[0]!.order.join()) out.push({ id: 'highlights', order, notes: ['the most informative sentences within 90 % of the target, source order'] });
   }
   const terms = new Set((inp.assetTerms ?? []).map(norm));
   const allValue = usable.reduce((s, k) => s + u.beats[k]!.value, 0) || 1;
-  return out.map(({ id, order, notes }) => {
-    const ranges = rangesFor(inp.words, u, order, pause, pad, inp.dur), seconds = r2(len(ranges));
+  return out.map(({ id, order, notes, teaser, teaserBeat }) => {
+    const ranges = [...(teaser ?? []), ...rangesFor(inp.words, u, order, pause, pad, inp.dur)], seconds = r2(len(ranges));
     const lenOk = (c.min === undefined || seconds >= c.min - 0.5) && seconds <= target + 0.5;
     const keepOk = (c.keep ?? []).every(([a, z]) => order.some((k) => u.beats[k]!.s < z && u.beats[k]!.e > a));
     const requirements = (lenOk ? 0.6 : c.min !== undefined && seconds < c.min ? 0.6 * Math.max(0, seconds / c.min) : 0.2) + (keepOk ? 0.4 : 0);
     const information = order.reduce((s, k) => s + u.beats[k]!.value, 0) / allValue;
     const dangling = order.filter((k, j) => u.beats[k]!.dangling && (j === 0 || order[j - 1] !== k - 1)).length;
+    const broken = order.filter((k, j) => (needs.get(k) ?? []).some((n) => !order.includes(n) || order.indexOf(n) > j)).length;
     const jumps = order.filter((k, j) => j > 0 && k < order[j - 1]!).length;
-    const continuity = Math.max(0, 1 - 0.25 * dangling - 0.15 * jumps);
-    const hook = u.beats[order[0]!]?.hook ?? 0;
+    const continuity = Math.max(0, 1 - 0.25 * (dangling + broken) - 0.15 * jumps);
+    const hook = u.beats[teaserBeat ?? order[0]!]?.hook ?? 0;
     const said = (k: number) => inp.words.filter((w) => w.s >= u.beats[k]!.s && w.e <= u.beats[k]!.e).map((w) => norm(w.w));
     const assets = terms.size ? order.filter((k) => said(k).some((x) => terms.has(x))).length / Math.max(1, order.length) : 0.5;
     const cost = Math.max(0, 1 - seconds / 180);
     const w = inp.genre === 'cinematic' ? { requirements: 0.35, information: 0.2, continuity: 0.35, hook: 0, assets: 0, cost: 0.1 } : { requirements: 0.3, information: 0.25, continuity: 0.2, hook: 0.15, assets: 0.05, cost: 0.05 };
     const scores = { requirements: r2(requirements), information: r2(information), continuity: r2(continuity), hook: r2(hook), assets: r2(assets), cost: r2(cost) };
     const total = r2(Object.entries(scores).reduce((s, [k, v]) => s + v * w[k as keyof typeof w], 0));
+    if (broken) notes.push(`${broken} line(s) play without the context they depend on (cut or moved after them)`);
     if (dangling) notes.push(`${dangling} sentence(s) start with a reference to something cut ("this", "so", …)`);
     if (!lenOk) notes.push(`${seconds} s is outside the requested ${c.min ?? 0}–${Number.isFinite(target) ? target : '∞'} s`);
     return { id, ranges, beats: order, seconds, dropped: usable.length - order.length, scores, total, notes };
@@ -165,13 +224,18 @@ export function storyDecision(inp: CreativeInput): StoryDecision | undefined {
   const cs = candidates(inp, u);
   // A structure the user approved wins when it is available for this footage.
   const approved = inp.constraints?.structure ? cs.find((c) => c.id === inp.constraints!.structure) : undefined;
-  const chosen = approved ?? cs[0]!;
+  const auto = cs.filter((c) => !SELECT_ONLY.includes(c.id));
+  const chosen = approved ?? auto[0] ?? cs[0]!;
   if (approved && approved !== cs[0]) approved.notes.push('approved by the user (profile)');
   const roles = { hook: 0, setup: 0, point: 0, example: 0, payoff: 0, cta: 0 } as Record<Role, number>;
   chosen.beats.forEach((k, j) => { const r = j === 0 && chosen.id === 'hook-first' ? 'hook' : j === 1 && chosen.id === 'hook-first' ? 'setup' : u.beats[k]!.role; roles[r]++; });
+  const h0 = chosen.id === 'cold-open' ? (cs.find((c) => c === chosen) && u.beats.find((b) => chosen.ranges[0] && b.s <= chosen.ranges[0][0] + 0.2 && b.e >= chosen.ranges[0][1] - 0.2)) : undefined;
   const unresolved: string[] = [];
-  if (!approved && cs[1] && cs[0]!.total - cs[1].total < 0.05) unresolved.push(`structure: "${cs[0]!.id}" (${cs[0]!.total}) and "${cs[1].id}" (${cs[1].total}) are within 0.05 — a matter of taste; chose ${cs[0]!.id}`);
-  const h = u.beats[chosen.beats[0]!];
+  if (!approved && auto[1] && auto[0]!.total - auto[1].total < 0.05) unresolved.push(`structure: "${auto[0]!.id}" (${auto[0]!.total}) and "${auto[1].id}" (${auto[1].total}) are within 0.05 — a matter of taste; chose ${auto[0]!.id}`);
+  if (inp.constraints?.structure && !approved) unresolved.push(`structure "${inp.constraints.structure}" is not available for this footage (${inp.constraints.structure === 'demo-first' ? 'no span is marked as a demonstration' : 'no suitable opening'}); chose ${chosen.id}`);
+  const alts = cs.filter((c) => SELECT_ONLY.includes(c.id) && c !== chosen);
+  if (alts.length && !approved) unresolved.push(`opening alternatives available (select with direction.structure): ${alts.map((c) => `${c.id} — ${c.notes[0]}`).join('; ')}`);
+  const h = h0 ?? u.beats[chosen.beats[0]!];
   if (h && h.hook < 0.4) unresolved.push(`hook: no strong opening line found (best ${h.hook}); consider a title card or a reordered opening`);
   return { chosen, ranking: cs.map((c) => ({ id: c.id, total: c.total, seconds: c.seconds })), roles, unresolved, understanding: { topic: u.topic, retakes: u.retakes.length, fillers: u.fillers.length, stutters: u.stutters.length, ...(h && { hook: { text: h.text.slice(0, 80), score: h.hook, evidence: h.evidence } }) } };
 }

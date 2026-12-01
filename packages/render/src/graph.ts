@@ -30,6 +30,8 @@ export interface EncParams {
   zscale?: boolean;
   /** Optional relative .trf filenames in `work` for two-pass vidstab stabilization per clip id. */
   vidstab?: Map<string, string>;
+  /** Subject mattes (grey video in source time, starting at the clip's in-point) per clip id: behind-subject layers. */
+  mattes?: Map<string, string>;
 }
 
 export interface Unit {
@@ -50,6 +52,10 @@ export interface GfxOverlay {
   camera?: Effect[];
   /** Directory of a pre-rasterized transparent PNG sequence (00000.png…) starting at `at`, used instead of `file`. */
   seq?: string;
+  /** Drawn behind the on-screen subject: the original subject pixels (matte) are composited back on top. */
+  behind?: boolean;
+  /** Material (#130): blur the composite beneath this overlay, masked by its alpha × gain, before drawing it. */
+  backdrop?: { blur: number; saturate: number; brighten: number; gain: number };
 }
 
 const n3 = (x: number) => String(Math.round(x * 1000) / 1000);
@@ -174,6 +180,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
   const fps = tl.settings.fps;
   const { W, H } = outSize(tl, enc.scale);
   const inputs: string[] = [];
+  const useMattes = !!enc.mattes?.size && gfxOverlays.some((o) => o.behind) && unit.clips.some((p) => enc.mattes!.has(p.clip.id));
   const g: string[] = [];
   let k = 0;
   const U0 = unit.startFrame / fps;
@@ -227,6 +234,24 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const body = chain.join(',');
     g.push(`[${k}:v]${body}[v${j}]`);
     k++;
+    // Subject matte for behind-subject layers: the clip's own timing and geometry (reverse, speed, fit, crop, zoom,
+    // keyframed camera/transform fx) are applied to the matte so it lines up with the presenter pixel for pixel.
+    if (useMattes) {
+      const mp = enc.mattes!.get(c.id);
+      if (mp && !isFreeze && m.kind === 'video') {
+        inputs.push('-t', n3(srcDur + 0.5), '-i', mp);
+        const mc: string[] = ['setpts=PTS-STARTPTS'];
+        if (c.reverse) mc.push(`trim=duration=${n3(srcDur)}`, 'reverse', 'setpts=PTS-STARTPTS');
+        if (c.speedRamp?.length) mc.push(speedRampPtsExpr(c)); else if (c.speed !== 1) mc.push(`setpts=PTS/${n3(c.speed)}`);
+        mc.push(`fps=${fps}`, fitChain(c.fit, W, H, c.cx, c.cy, '#000000', `m${j}`, { c, ...(opticalStatic && { staticOpticalZoom: true }) }));
+        if (z) mc.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
+        const matteTf = c.fx?.length ? transformFilter(c.fx, W, H, fps, '#000000') : undefined;
+        if (matteTf) mc.push(matteTf);
+        mc.push('format=gray', 'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`, 'setpts=PTS-STARTPTS', `fps=${fps}`, 'settb=AVTB');
+        g.push(`[${k}:v]${mc.join(',')}[mv${j}]`);
+        k++;
+      } else g.push(`color=c=black:s=${W}x${H}:r=${fps}:d=${n3(p.frames / fps + 0.2)},format=gray,trim=end_frame=${p.frames},setpts=PTS-STARTPTS,settb=AVTB[mv${j}]`);
+    }
   });
   let cur = 'v0';
   for (let j = 1; j < unit.clips.length; j++) {
@@ -275,6 +300,18 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       g.push(`[${cur}][v${j}]xfade=transition=${tr}:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
     }
     cur = `x${j}`;
+  }
+  // Behind-subject compositing: the subject (original pixels × matte) is drawn again after the behind layers.
+  let fg: string | undefined;
+  if (useMattes) {
+    let mcur = 'mv0';
+    for (let j = 1; j < unit.clips.length; j++) {
+      const p = unit.clips[j]!;
+      g.push(`[${mcur}][mv${j}]xfade=transition=fade:duration=${n3(p.transFrames / fps)}:offset=${n3((p.startFrame - unit.startFrame) / fps)}[mx${j}]`);
+      mcur = `mx${j}`;
+    }
+    g.push(`[${cur}]split[base_a][base_b]`, `[base_b]format=yuva420p[base_c]`, `[base_c][${mcur}]alphamerge[fgsub]`);
+    cur = 'base_a'; fg = 'fgsub';
   }
   // Render in explicit z-order (low to high). Legacy defaults: b-roll 0,
   // independent graphics 10, then shared ASS captions and plain graphics above all.
@@ -373,7 +410,16 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       const lsF = sF - unit.startFrame;
       inputs.push('-framerate', String(fps), '-start_number', String(sF - first), '-i', path.join(layer.seq.replace(/%/g, '%%'), '%05d.png'));
       g.push(`[${k}:v]setpts=PTS-STARTPTS,format=yuva420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${n},setpts=PTS-STARTPTS+${lsF}[gfx${gi}]`);
-      g.push(`[${cur}][gfx${gi}]overlay=eof_action=pass:enable='between(t,${n3((lsF - .5) / fps)},${n3((lsF + n - .5) / fps)})'[gc${gi}]`);
+      const on = `enable='between(t,${n3((lsF - .5) / fps)},${n3((lsF + n - .5) / fps)})'`;
+      if (layer.backdrop) {
+        // True backdrop blur: blur what is composited so far, keep it only where this layer has coverage (its own
+        // animated alpha, gain-corrected for translucent fills), lay it down, then draw the layer over it.
+        const b = layer.backdrop, sigma = n3(b.blur * (W / 1080));
+        g.push(`[gfx${gi}]split[gfa${gi}][gfm${gi}]`, `[gfm${gi}]alphaextract,lut=y='min(255,val*${n3(b.gain)})'[msk${gi}]`);
+        g.push(`[${cur}]split[bb${gi}][bs${gi}]`, `[bs${gi}]gblur=sigma=${sigma}:steps=2,eq=saturation=${n3(b.saturate)}:brightness=${n3(b.brighten)},format=yuva420p[bl${gi}]`);
+        g.push(`[bl${gi}][msk${gi}]alphamerge[bm${gi}]`, `[bb${gi}][bm${gi}]overlay=eof_action=pass:${on}[bo${gi}]`);
+        g.push(`[bo${gi}][gfa${gi}]overlay=eof_action=pass:${on}[gc${gi}]`);
+      } else g.push(`[${cur}][gfx${gi}]overlay=eof_action=pass:${on}[gc${gi}]`);
       cur = `gc${gi}`;
       k++;
       return;
@@ -406,13 +452,16 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     cur = `gc${gi}`;
   };
   const layers = [
-    ...tl.broll.map((b, bi) => ({ kind: 'broll' as const, z: b.z ?? 0, order: bi, b, bi })),
-    ...gfxOverlays.map((layer, gi) => ({ kind: 'gfx' as const, z: layer.z ?? 10, order: tl.broll.length + gi, layer, gi })),
-  ].sort((a, b) => a.z - b.z || a.order - b.order);
+    ...tl.broll.map((b, bi) => ({ kind: 'broll' as const, z: b.z ?? 0, order: bi, b, bi, behind: false })),
+    ...gfxOverlays.map((layer, gi) => ({ kind: 'gfx' as const, z: layer.z ?? 10, order: tl.broll.length + gi, layer, gi, behind: !!(fg && layer.behind) })),
+  ].sort((a, b) => Number(b.behind) - Number(a.behind) || a.z - b.z || a.order - b.order);
+  let fgDrawn = !fg;
   for (const layer of layers) {
+    if (!fgDrawn && !layer.behind) { g.push(`[${cur}][${fg}]overlay=eof_action=pass[fgo]`); cur = 'fgo'; fgDrawn = true; }
     if (layer.kind === 'broll') drawBroll(layer.b, layer.bi);
     else drawGfx(layer.layer, layer.gi);
   }
+  if (!fgDrawn) { g.push(`[${cur}][${fg}]overlay=eof_action=pass[fgo]`); cur = 'fgo'; }
   if (assName) {
     const fd = fontsDir ? `:fontsdir=${fontsDir}` : '';
     g.push(`[${cur}]setpts=PTS-STARTPTS+${n3(U0)}/TB,subtitles=filename=${assName}${fd},setpts=PTS-STARTPTS,format=yuv420p[vout]`);
@@ -443,4 +492,150 @@ export function encoderArgs(enc: EncParams, fps: number): string[] {
   if (enc.vcodec === 'h264_qsv') return ['-c:v', 'h264_qsv', '-global_quality', String(enc.crf + 2), '-g', String(fps * 2), ...common];
   if (enc.vcodec === 'h264_videotoolbox') return ['-c:v', 'h264_videotoolbox', '-q:v', '60', '-g', String(fps * 2), ...common];
   return ['-c:v', enc.vcodec, ...common];
+}
+
+export interface AlphaOverlayOptions {
+  tl: Timeline;
+  placed: Placed[];
+  media: Record<string, MediaRef>;
+  frames: number;
+  W: number;
+  H: number;
+  gfxOverlays: GfxOverlay[];
+  sceneMedia: BRoll[];
+  hasAssEvents: boolean;
+  fontsDir?: string;
+  maskFiles?: Map<FxMask, string>;
+  prores: boolean;
+  out: string;
+}
+
+/** Alpha-only overlay export: captions, plain graphics, ASS layers, vector sequences and scene media on RGBA. */
+export function alphaOverlayArgs(o: AlphaOverlayOptions): { args: string[]; graph?: string } {
+  const { tl, placed, media, frames, W, H, gfxOverlays, sceneMedia, hasAssEvents, fontsDir, maskFiles, prores, out } = o;
+  const fps = tl.settings.fps;
+  const dur = frames / fps;
+  const codec = prores
+    ? ['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le']
+    : ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '30'];
+  const fd = fontsDir ? `:fontsdir=${fontsDir}` : '';
+
+  const ordered = [
+    ...sceneMedia.map((b, bi) => ({ kind: 'media' as const, z: b.z ?? 0, order: bi, b, bi })),
+    ...gfxOverlays.map((layer, gi) => ({ kind: 'gfx' as const, z: layer.z ?? 10, order: sceneMedia.length + gi, layer, gi })),
+  ].sort((a, b) => a.z - b.z || a.order - b.order);
+
+  if (!ordered.length) {
+    return {
+      args: [
+        '-f', 'lavfi', '-i', `color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(dur + 0.1)},format=rgba`,
+        ...(hasAssEvents ? ['-vf', `subtitles=filename=gfx.ass${fd}:alpha=1`] : []),
+        '-frames:v', String(frames), '-r', String(fps), ...codec, out,
+      ],
+    };
+  }
+
+  const inputs: string[] = [];
+  const g: string[] = [`color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(dur + 0.5)},format=rgba[base]`];
+  let cur = 'base';
+  let k = 0;
+
+  for (const item of ordered) {
+    if (item.kind === 'media') {
+      const { b, bi } = item;
+      const T = resolveRef(placed, b.ref);
+      if (T === undefined) continue;
+      const s = Math.max(T, 0);
+      const e = Math.min(T + b.d, dur);
+      if (e - s < 1 / fps) continue;
+      const m = media[b.src];
+      if (!m) continue;
+      const len = e - s;
+      const lFrames = Math.round(len * fps);
+      if (m.kind === 'image') inputs.push('-loop', '1', '-framerate', String(fps), '-t', n3(len + 0.5), '-i', m.path);
+      else inputs.push('-ss', n3(b.in + (s - T)), '-t', n3(len + 0.5), '-i', m.path);
+      const overlayFx = compileOverlayFx(b.fx, W, H, fps, lFrames, `ab${bi}`, s - T, maskFiles);
+      const sw = b.scene && even(W * b.scene.w), sh = b.scene && even(H * b.scene.h);
+      const rad = b.scene?.radius && sw && sh ? Math.min(Math.round(b.scene.radius), Math.floor(Math.min(sw, sh) / 2)) : 0;
+      const sc = b.scene?.crop;
+      const cropF = sc ? `crop=w='max(2,trunc(iw*${n3(sc.w)}/2)*2)':h='max(2,trunc(ih*${n3(sc.h)}/2)*2)':x='max(0,min(iw-ow,trunc(iw*${n3(sc.x)}-ow/2)))':y='max(0,min(ih-oh,trunc(ih*${n3(sc.y)}-oh/2)))'` : undefined;
+      const sceneFit = sw && sh ? [
+        ...(cropF ? [cropF] : []),
+        b.scene?.fit === 'cover'
+          ? `scale=${sw}:${sh}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${sw}:${sh}`
+          : `scale=${sw}:${sh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`,
+        ...(rad > 0 ? [`format=yuva420p,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${rad}+0.5-hypot(max(${rad}-min(X,W-1-X),0),max(${rad}-min(Y,H-1-Y),0)),0,1)'`] : []),
+        `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
+        'setsar=1',
+      ] : undefined;
+      const camera = b.scene?.camera && transformFilter(b.scene.camera, W, H, fps, 'black', s - T, true);
+      const chain = [
+        'setpts=PTS-STARTPTS',
+        `fps=${fps}`,
+        'format=yuva420p',
+        ...(sceneFit ?? [fitChain(b.fit, W, H, 0.5, 0.5, 'black@0', `ab${bi}`)]),
+        ...(overlayFx ? [overlayFx] : []),
+        ...(camera ? [camera] : []),
+        'format=rgba',
+        'tpad=stop_mode=clone:stop_duration=1',
+        `trim=end_frame=${lFrames}`,
+        `setpts=PTS-STARTPTS+${n3(s)}/TB`,
+      ].join(',');
+      g.push(`[${k}:v]${chain}[ab${bi}]`);
+      g.push(`[${cur}][ab${bi}]overlay=eof_action=pass:format=rgb:enable='between(t,${n3(s)},${n3(s + len)})'[ao${bi}]`);
+      cur = `ao${bi}`;
+      k++;
+    } else {
+      const { layer, gi } = item;
+      if (layer.seq) {
+        const first = Math.round(layer.at * fps);
+        const sF = Math.max(first, 0);
+        const nF = Math.min(first + Math.round(layer.d * fps), frames) - sF;
+        if (nF < 1) continue;
+        inputs.push('-framerate', String(fps), '-start_number', String(sF - first), '-i', path.join(layer.seq.replace(/%/g, '%%'), '%05d.png'));
+        g.push(`[${k}:v]setpts=PTS-STARTPTS,format=rgba,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${nF},setpts=PTS-STARTPTS+${n3(sF / fps)}/TB[agfx${gi}]`);
+        const on = `enable='between(t,${n3((sF - 0.5) / fps)},${n3((sF + nF - 0.5) / fps)})'`;
+        g.push(`[${cur}][agfx${gi}]overlay=eof_action=pass:format=rgb:${on}[agc${gi}]`);
+        cur = `agc${gi}`;
+        k++;
+        continue;
+      }
+      const s = Math.max(layer.at, 0);
+      const e = Math.min(layer.at + layer.d, dur);
+      if (e - s < 1 / fps) continue;
+      const len = e - s;
+      const lFrames = Math.round(len * fps);
+      const offset = s - layer.at;
+      const fx = compileOverlayFx(layer.fx, W, H, fps, lFrames, `ag${gi}`, offset, maskFiles);
+      const camera = layer.camera && transformFilter(layer.camera, W, H, fps, 'black', offset, true);
+      const chain = [
+        `color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(len + 0.5)}`,
+        'format=rgba',
+        `setpts=PTS-STARTPTS+${n3(offset)}/TB`,
+        `subtitles=filename=${layer.file}${fd}:alpha=1`,
+        'setpts=PTS-STARTPTS',
+        ...(fx ? [fx] : []),
+        ...(camera ? [camera] : []),
+        'format=rgba',
+        'tpad=stop_mode=clone:stop_duration=1',
+        `trim=end_frame=${lFrames}`,
+        `setpts=PTS-STARTPTS+${n3(s)}/TB`,
+      ].join(',');
+      g.push(`${chain}[agfx${gi}]`);
+      g.push(`[${cur}][agfx${gi}]overlay=eof_action=pass:format=rgb:enable='between(t,${n3(s)},${n3(s + len)})'[agc${gi}]`);
+      cur = `agc${gi}`;
+    }
+  }
+
+  if (hasAssEvents) {
+    g.push(`color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${n3(dur + 0.5)},format=rgba,subtitles=filename=gfx.ass${fd}:alpha=1[ass_top]`);
+    g.push(`[${cur}][ass_top]overlay=eof_action=pass:format=rgb[vout]`);
+  } else {
+    g.push(`[${cur}]null[vout]`);
+  }
+  const graph = g.join(';');
+  return {
+    graph,
+    args: [...inputs, '-filter_complex', graph, '-map', '[vout]', '-frames:v', String(frames), '-r', String(fps), ...codec, out],
+  };
 }

@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
 import { layout, type Timeline, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
-import { chooseTreatments, designSystem, presenterBox, shotFraming } from './treatments.ts';
+import { backdropLuma, chooseTreatments, designSystem, presenterBox, shotFraming, subjectBoxes } from './treatments.ts';
+import { autoGraphicOps } from './autographics.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { captionBand } from './director.ts';
 import { detectList, detectStat, splitSentences } from './rules.ts';
@@ -34,6 +35,8 @@ export interface PlanItem {
   reason: string; evidence: string[]; confidence: number; deps: Dep[];
   status: 'proposed' | 'accepted' | 'dropped';
   recomputed?: boolean;
+  /** Automatic graphic family (`stat`, `icons`) whatever it compiles to, so genre/constraint kind policies still apply. */
+  family?: string;
 }
 export interface EditPlan {
   schema: typeof PLAN_SCHEMA; task: string; asset: string; ratio: string;
@@ -80,9 +83,11 @@ export function retainedRanges(i: PlanInputs, pad = 0.15, gap = 0.8): { ranges: 
 
 /** Source time → output time after `keep ranges`; undefined when the moment was cut. */
 export function mapToTimeline(ranges: [number, number][], t: number): number | undefined {
-  let acc = 0;
-  for (const [s, e] of ranges) { if (t >= s && t <= e) return r2(acc + (t - s)); acc += e - s; }
-  return undefined;
+  // A source moment can play twice (a cold-open teaser, then in place): map to its last occurrence, so graphics and
+  // decisions land where it plays in context and the teaser stays clean.
+  let acc = 0, hit: number | undefined;
+  for (const [s, e] of ranges) { if (t >= s && t <= e) hit = r2(acc + (t - s)); acc += e - s; }
+  return hit;
 }
 
 export const FOLLOW_MAX_SPEED = 0.35;
@@ -171,10 +176,17 @@ export function buildPlan(i: PlanInputs): EditPlan {
   // Graphics from what is said (stats and lists only), placed by footage-aware compile later.
   if (talky && i.words.length) {
     const tlw = i.words.map((w, k) => ({ ...w, src: i.asset, i: k, k }));
+    // #107/#132: compiled to scene compositions in the production's design system, clear of the subject and the
+    // captions; the legacy preset is kept (with the reason in the evidence) only when a composition cannot be laid out.
+    const gctx = { ratio: i.ratio as never, captionPos: captionBand(a), ...(i.design && { profile: i.design.profile, ...(i.design.accent && { accent: i.design.accent }) }), avoid: subjectBoxes(a, i.ratio), ...(backdropLuma(a) !== undefined && { backdrop: backdropLuma(a)! }) };
+    const graphic = (preset: string, props: Record<string, unknown>, t: number, d: number) => {
+      const r = autoGraphicOps(preset, props, `tl:${t}`, d, gctx);
+      return 'why' in r ? { ops: [{ op: 'gfx', preset, at: `tl:${t}`, props }], note: [`legacy ${preset}: ${r.why}`] } : { ops: r.ops, note: [`composition ${r.kind}`] };
+    };
     for (const sent of splitSentences(tlw as never)) {
       const stat = detectStat(sent), list = detectList(sent);
-      if (stat && mapToTimeline(ret.ranges, stat.t) !== undefined) add({ kind: 'graphic', at: [r2(stat.t), r2(stat.t + 2.5)], ops: [{ op: 'gfx', preset: 'stat', at: `tl:${stat.t}`, props: { value: stat.value, ...(stat.label && { label: stat.label }) } }], reason: 'a spoken figure', evidence: [`"${stat.value}${stat.label ? ` ${stat.label}` : ''}" at ${r2(stat.t)} s`], confidence: 0.6, deps: ['transcript', 'footage'] });
-      else if (list && list.length >= 2 && mapToTimeline(ret.ranges, list[0]!.t) !== undefined) add({ kind: 'graphic', at: [r2(list[0]!.t), r2(list.at(-1)!.t + 1)], ops: [{ op: 'gfx', preset: 'icons', at: `tl:${list[0]!.t}`, props: { items: list.map((l) => ({ label: l.label })) } }], reason: 'a spoken list', evidence: [list.map((l) => l.label).join(', ')], confidence: 0.55, deps: ['transcript', 'footage'] });
+      if (stat && mapToTimeline(ret.ranges, stat.t) !== undefined) { const g = graphic('stat', { value: stat.value, ...(stat.label && { label: stat.label }) }, stat.t, 2.5); add({ kind: 'graphic', family: 'stat', at: [r2(stat.t), r2(stat.t + 2.5)], ops: g.ops, reason: 'a spoken figure', evidence: [`"${stat.value}${stat.label ? ` ${stat.label}` : ''}" at ${r2(stat.t)} s`, ...g.note], confidence: 0.6, deps: ['transcript', 'footage'] }); }
+      else if (list && list.length >= 2 && mapToTimeline(ret.ranges, list[0]!.t) !== undefined) { const g = graphic('icons', { items: list.map((l) => ({ label: l.label, at: r2(l.t - list[0]!.t) })) }, list[0]!.t, Math.max(2, list.at(-1)!.t - list[0]!.t + 1.5)); add({ kind: 'graphic', family: 'icons', at: [r2(list[0]!.t), r2(list.at(-1)!.t + 1)], ops: g.ops, reason: 'a spoken list', evidence: [list.map((l) => l.label).join(', '), ...g.note], confidence: 0.55, deps: ['transcript', 'footage'] }); }
     }
   }
   if (inf.quietRegions.length) add({ kind: 'graphic-zone', ops: [], reason: 'regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)', evidence: inf.quietRegions.slice(0, 3).map((q) => `(${q.x}, ${q.y}) activity ${q.activity}`), confidence: 0.6, deps: ['footage'] });

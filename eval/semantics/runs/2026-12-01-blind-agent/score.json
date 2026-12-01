@@ -1,0 +1,184 @@
+{
+  "agent": {
+    "segments": 34,
+    "purposeAccuracy": 0.676,
+    "decisionAccuracy": 0.824,
+    "falseActions": 4,
+    "missedNeeds": 2,
+    "restraintRecall": 1,
+    "dependencyViolations": 1,
+    "byCategory": {
+      "minimal-edit": "7/7",
+      "unfamiliar-subject": "3/4",
+      "conceptual": "4/6",
+      "ambiguous": "4/5",
+      "process": "2/2",
+      "indirect-reference": "3/5",
+      "demonstration": "2/2",
+      "evidence": "1/1",
+      "hook": "2/2"
+    },
+    "errors": [
+      {
+        "example": "lumio-first-look",
+        "sentence": 0,
+        "gold": "identity/none",
+        "got": "demonstrate/visual"
+      },
+      {
+        "example": "cell-energy",
+        "sentence": 0,
+        "gold": "concept/graphic",
+        "got": "explain/none"
+      },
+      {
+        "example": "notebook-irony",
+        "sentence": 1,
+        "gold": "claim/graphic",
+        "got": "narrative/none"
+      },
+      {
+        "example": "bond-duration-experts",
+        "sentence": 1,
+        "gold": "statement/none",
+        "got": "claim/graphic"
+      },
+      {
+        "example": "password-storage",
+        "sentence": 0,
+        "gold": "explain/none",
+        "got": "comparison/graphic"
+      },
+      {
+        "example": "password-storage",
+        "sentence": 1,
+        "gold": "explain/none",
+        "got": "comparison/graphic"
+      }
+    ]
+  },
+  "heuristic": {
+    "segments": 34,
+    "purposeAccuracy": 0.353,
+    "decisionAccuracy": 0.5,
+    "falseActions": 2,
+    "missedNeeds": 9,
+    "restraintRecall": 0,
+    "dependencyViolations": 1,
+    "byCategory": {
+      "minimal-edit": "0/7",
+      "unfamiliar-subject": "2/4",
+      "conceptual": "4/6",
+      "ambiguous": "4/5",
+      "process": "2/2",
+      "indirect-reference": "1/5",
+      "demonstration": "1/2",
+      "evidence": "1/1",
+      "hook": "2/2"
+    },
+    "errors": [
+      {
+        "example": "garage-memory",
+        "sentence": 0,
+        "gold": "narrative/preserve",
+        "got": "statement/none"
+      },
+      {
+        "example": "garage-memory",
+        "sentence": 1,
+        "gold": "narrative/preserve",
+        "got": "statement/none"
+      },
+      {
+        "example": "garage-memory",
+        "sentence": 2,
+        "gold": "narrative/preserve",
+        "got": "statement/none"
+      },
+      {
+        "example": "lumio-first-look",
+        "sentence": 1,
+        "gold": "demonstrate/visual",
+        "got": "statement/none"
+      },
+      {
+        "example": "lumio-first-look",
+        "sentence": 2,
+        "gold": "demonstrate/visual",
+        "got": "statement/none"
+      },
+      {
+        "example": "cell-energy",
+        "sentence": 0,
+        "gold": "concept/graphic",
+        "got": "statement/none"
+      },
+      {
+        "example": "cell-energy",
+        "sentence": 1,
+        "gold": "concept/graphic",
+        "got": "statement/none"
+      },
+      {
+        "example": "factory-fire",
+        "sentence": 0,
+        "gold": "narrative/preserve",
+        "got": "claim/graphic"
+      },
+      {
+        "example": "factory-fire",
+        "sentence": 1,
+        "gold": "narrative/preserve",
+        "got": "statement/none"
+      },
+      {
+        "example": "old-vs-new",
+        "sentence": 0,
+        "gold": "comparison/graphic",
+        "got": "statement/none"
+      },
+      {
+        "example": "old-vs-new",
+        "sentence": 1,
+        "gold": "comparison/graphic",
+        "got": "statement/none"
+      },
+      {
+        "example": "soft-cta",
+        "sentence": 1,
+        "gold": "cta/cta",
+        "got": "statement/none"
+      },
+      {
+        "example": "export-tutorial",
+        "sentence": 1,
+        "gold": "demonstrate/visual",
+        "got": "statement/none"
+      },
+      {
+        "example": "password-storage",
+        "sentence": 1,
+        "gold": "explain/none",
+        "got": "list/graphic"
+      },
+      {
+        "example": "password-storage",
+        "sentence": 2,
+        "gold": "concept/graphic",
+        "got": "explain/none"
+      },
+      {
+        "example": "valley-dawn",
+        "sentence": 0,
+        "gold": "narrative/preserve",
+        "got": "statement/none"
+      },
+      {
+        "example": "valley-dawn",
+        "sentence": 1,
+        "gold": "narrative/preserve",
+        "got": "statement/none"
+      }
+    ]
+  }
+}

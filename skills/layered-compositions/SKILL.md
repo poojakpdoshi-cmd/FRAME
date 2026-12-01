@@ -38,3 +38,13 @@ Apply whenever a moment demands bespoke spatial storytelling that fixed 1-to-1 p
 
 ## Expected Result & Verification
 Original multi-element cards, split layouts, and layered posters align crisply across `9:16`, `16:9`, and `1:1` without clipping or face obstruction. Verify zero scene geometry issues with `video_inspect { what: "scenes" }` and visually review midpoints via `video_inspect { what: "review" }`.
+
+## Materials: true backdrop blur (#130)
+A shape layer with `backdrop:{blur, saturate, brighten}` blurs the *actual composited pixels beneath it*: video, b-roll and lower layers. The blur is confined to the shape's own animated alpha, so it follows motion, opacity and rounded corners. It is not a pre-blurred background or a translucent fill.
+```json
+{"id":"glass","kind":"rrect","x":0.5,"y":0.4,"w":0.6,"h":0.2,"radius":40,"fill":"#FFFFFF1F","backdrop":{"blur":22,"saturate":1.1,"brighten":0.02},"shadow":{"color":"#00000055","blur":30,"y":12}}
+```
+- **Use** where text must read over busy footage while the footage stays present, or for a layered depth cue.
+- **Don't use** it as a house style on every card, over flat backgrounds (nothing to blur) or over faces.
+- **Cost:** one full-frame Gaussian blur per material layer per frame.
+- **Verification:** detail under the panel collapses, the mean level is preserved, pixels outside are identical to a render without it (`tests/phase18-backdrop.test.ts`).

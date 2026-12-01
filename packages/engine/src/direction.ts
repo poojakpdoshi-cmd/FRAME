@@ -9,7 +9,7 @@
  * operations, and reports per beat what was compiled or refused and why. Directions persist in the production, so
  * revisions and re-runs never wipe them, and only the stages they affect recompute.
  */
-import { TmepError, layout, resolveAnchor, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { TmepError, layout, resolveAnchor, speedRampSegments, spanSpeedKeys, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { visualSceneSchema } from '../../core/src/scene.ts';
 import { autoCorrectScenes, pinKeysForTrack } from '../../motion/src/scene.ts';
 import type { Track } from '../../media/src/semantic.ts';
@@ -61,16 +61,18 @@ function applyPinToScene(
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { search as librarySearch, type LibraryEntry } from '../../media/src/library.ts';
 import { compilePreset, STYLE_PROFILES } from '../../story/src/presets.ts';
-import { understand as storyUnderstand } from '../../story/src/creative.ts';
+import { understand as storyUnderstand, STRUCTURES, type StructureId } from '../../story/src/creative.ts';
 import { backdropLuma, subjectBoxes, presenterBox, shotFraming, type Design } from '../../story/src/treatments.ts';
 import { SFX_KINDS } from '../../render/src/sfx.ts';
 
 export const DIRECTION_VERSIONS = ['frame.direction/1', 'frame.direction/2'] as const;
 export const DIRECTION_SCHEMA = 'frame.direction/2';
+const shade = (hex: string, k: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
+const lumOf = (hex: string) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!; };
 export const BEAT_KINDS = [
   'title', 'keyword', 'hook', 'quote', 'lower_third', 'chapter', 'stat', 'compare', 'end_card', 'compose',
   'card', 'split', 'pip', 'chart', 'steps', 'ui', 'callout', 'broll',
-  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'pause', 'focus', 'list',
+  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'pause', 'focus', 'list', 'section',
 ] as const;
 export type BeatKind = (typeof BEAT_KINDS)[number];
 export interface BeatStyle {
@@ -83,6 +85,10 @@ export interface Beat {
   /** "@spoken phrase" | "w:N" | "c:clip" | "b:N" | "downbeat:N" | timeline seconds | {sentence:"<src>:<n>"}. */
   at: string | number | { sentence: string };
   kind: BeatKind; d?: number; why?: string;
+  /** Start this many seconds BEFORE the anchor (0–3), e.g. so a demo cursor travels in before the spoken step. */
+  lead?: number;
+  /** A speech-choreographed demonstration (frame.demo/1): its step anchors and the spacing the capture was timed to. */
+  demo?: { anchors: (string | number)[]; spacing: number[] };
   /** Snap graphic/SFX/transition timing to nearest music beat within +-80ms (outside words). */
   snap?: boolean;
   /** Text the director writes (titles, keywords, labels) — the director owns its wording. */
@@ -119,6 +125,12 @@ export interface Beat {
   /** Pin callout or custom scene foreground layers to an observed FootageAnalysis track (tracks[].id or label). */
   pin?: { track: string; offset?: { x?: number; y?: number } };
   type?: string; to?: number; vol?: number; fit?: 'cover' | 'contain' | 'blur'; corner?: 'tl' | 'tr' | 'bl' | 'br';
+  /** Composite this beat's graphics BEHIND the on-screen subject (neural person matte; reported fallback). */
+  behind?: boolean;
+  /** section beat: how a new section starts inside continuous speech (no audio cut). */
+  change?: 'cut-in' | 'wipe' | 'band';
+  /** section beat: no transition sound. */
+  quiet?: boolean;
   /** Transition styling (for kind:"transition") & B-roll motion (for kind:"broll"). */
   ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string;
   enter?: 'fade' | 'slide-up' | 'slide-left' | 'scale' | 'wipe';
@@ -141,8 +153,12 @@ export interface Direction {
   schema?: (typeof DIRECTION_VERSIONS)[number];
   mode?: 'augment' | 'replace';
   transitions?: 'auto' | 'director';
-  structure?: 'chronological' | 'hook-first' | 'highlights' | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
-  captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[] };
+  /** Camera on the footage: "motivated" plans pushes/pull-outs/drift/holds from meaning (#102); "punch" (default) keeps the punch-in schedule. */
+  camera?: 'motivated' | 'punch';
+  structure?: StructureId | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
+  captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[];
+    /** canvas: speech-locked animated captions (scene text); ass: legacy subtitles. */
+    engine?: 'ass' | 'canvas'; motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none'; highlight?: 'color' | 'box' | 'scale' | 'none' };
   fixes?: [string, string][];
   sections?: DirectionSection[];
   beats: Beat[];
@@ -159,6 +175,8 @@ export function validateDirection(raw: unknown): Direction {
   if (d.schema && !(DIRECTION_VERSIONS as readonly string[]).includes(d.schema)) throw new TmepError('E_INPUT', `direction schema must be ${DIRECTION_VERSIONS.join(' or ')}`);
   if (d.beats.length > 200) throw new TmepError('E_INPUT', 'at most 200 beats per direction');
   if (d.mode && !['augment', 'replace'].includes(d.mode)) throw new TmepError('E_INPUT', 'direction.mode: augment | replace');
+  if (d.camera !== undefined && !['motivated', 'punch'].includes(d.camera)) throw new TmepError('E_INPUT', 'direction.camera: motivated | punch');
+  if (typeof d.structure === 'string' && !(STRUCTURES as readonly string[]).includes(d.structure)) throw new TmepError('E_INPUT', `direction.structure must be one of ${STRUCTURES.join('|')}, {chapters}, or a sentence list`);
   if (Array.isArray(d.structure)) {
     if (!d.structure.length || d.structure.length > 200) throw new TmepError('E_INPUT', 'direction.structure sentence list must have 1–200 items');
     for (const st of d.structure) {
@@ -173,6 +191,7 @@ export function validateDirection(raw: unknown): Direction {
     if (b.at === undefined && !['music', 'grade', 'pause'].includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: at is required ("@phrase", {sentence}, w:N or seconds)`);
     for (const k of ['title', 'subtitle', 'label', 'why'] as const) if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > 200)) throw new TmepError('E_INPUT', `beat ${i}: ${k} must be text ≤ 200 characters`);
     if (b.d !== undefined && !(b.d >= 0 && b.d <= 60)) throw new TmepError('E_INPUT', `beat ${i}: d must be 0–60 s`);
+    if (b.lead !== undefined && !(b.lead >= 0 && b.lead <= 3)) throw new TmepError('E_INPUT', `beat ${i}: lead must be 0–3 s`);
     if (b.items !== undefined && (!Array.isArray(b.items) || !b.items.length || b.items.length > 6 || b.items.some((x) => !x || typeof x.text !== 'string' || !x.text.length || x.text.length > 60))) throw new TmepError('E_INPUT', `beat ${i}: items must be 1–6 rows of text ≤ 60 characters`);
     if (b.kind === 'list' && !b.items) throw new TmepError('E_INPUT', `beat ${i}: list needs items`);
     if (b.kind === 'compose' && (!Array.isArray(b.blocks) || !b.blocks.length || b.blocks.length > 8)) throw new TmepError('E_INPUT', `beat ${i}: compose needs blocks:[1..8]`);
@@ -180,6 +199,12 @@ export function validateDirection(raw: unknown): Direction {
     if (b.kind === 'compare' && !b.compare) throw new TmepError('E_INPUT', `beat ${i}: compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}`);
     const id = b.id ?? `b${i + 1}`; if (ids.has(id)) throw new TmepError('E_INPUT', `duplicate beat id ${id}`); ids.add(id);
   });
+  const cap = d.captions;
+  if (cap) {
+    const one = (k: keyof NonNullable<Direction['captions']>, ok: readonly string[]) => { if (cap[k] !== undefined && !ok.includes(String(cap[k]))) throw new TmepError('E_INPUT', `direction.captions.${k} must be ${ok.join('|')}`); };
+    one('style', ['kinetic', 'clean', 'boxed', 'none']); one('pos', ['lower', 'upper', 'middle']); one('engine', ['ass', 'canvas']);
+    one('motion', ['pop', 'rise', 'reveal', 'phrase', 'none']); one('highlight', ['color', 'box', 'scale', 'none']);
+  }
   return { ...d, schema: d.schema ?? DIRECTION_SCHEMA, mode: d.mode ?? 'augment', transitions: d.transitions ?? 'auto', beats: d.beats.map((b, i) => ({ ...b, id: b.id ?? `b${i + 1}` })) };
 }
 
@@ -296,7 +321,9 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
   const visualSpans: { id: string; t0: number; t1: number; place?: Beat['place'] }[] = [];
   const appendNote = (r: BeatResult, msg: string) => { r.note = r.note ? `${r.note}; ${msg}` : msg; };
   const clipAt = (t: number) => placed.find((q) => t >= q.start && t < q.start + q.dur);
-  for (const b of d.beats) {
+  // Ops that add or remove time (freeze, speed spans) and the seconds they add; the beat each op came from.
+  const timeShift = new Map<Record<string, unknown>, number>(), opBeat: number[] = [];
+  for (const [bi, b] of d.beats.entries()) {
     const res: BeatResult = { id: b.id!, kind: b.kind, ok: false };
     try {
       let [t0, t1] = b.at === undefined ? [0, total - 0.05] : resolve(b, c, sents);
@@ -307,6 +334,13 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           t1 = r2(t1 + (nearest - t0));
           t0 = r2(nearest);
         }
+      }
+      if (b.lead) { t0 = r2(Math.max(0, t0 - b.lead)); t1 = r2(Math.max(t0 + 0.1, t1 - b.lead)); }
+      if (b.demo) {
+        // The capture's holds were timed to the speech; a later re-cut that changes the spacing is reported.
+        const now = b.demo.anchors.map((a) => resolve({ ...b, at: a as never, lead: 0, d: undefined } as Beat, c, sents)[0]);
+        const drift = now.slice(1).reduce((m, t, k) => Math.max(m, Math.abs(t - now[k]! - b.demo!.spacing[k]!)), 0);
+        if (drift > 0.15) appendNote(res, `the edit changed the speech timing of this demonstration by up to ${r2(drift)} s: re-run action "demo" to re-capture it in sync`);
       }
       if (t0 >= total) throw new TmepError('E_RANGE', `starts at ${t0} s, after the end of the edit (${r2(total)} s)`);
       t1 = Math.min(t1, total - 0.05);
@@ -591,12 +625,28 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'freeze': {
+          // A freeze frame holds the moment (silent); with a title it becomes a freeze-and-label beat (audit #172).
           out = [{ op: 'freeze', at: t0, d: Math.max(0.2, d0) }];
+          timeShift.set(out[0]!, Math.max(0.2, d0));
+          if (b.title) out.push(...preset({ kind: 'kinetic_title', title: b.title, ...(b.subtitle && { subtitle: b.subtitle }), at: t0, duration: Math.max(0.5, d0) }));
           break;
         }
         case 'speed': {
+          // Speed ramp with dialogue protection (#172): only a speech-free stretch inside the beat's span (the clip's
+          // own, ≥ 0.15 s from any word) changes speed, eased in and out; speech is never sped up or slowed.
           if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
-          out = [{ op: 'speed', clip: q.clip.id, rate: b.rate ?? 1.25 }];
+          const rate = b.rate ?? 2;
+          if (!(rate >= 0.25 && rate <= 4)) throw new TmepError('E_INPUT', 'speed rate must be 0.25–4');
+          const span1 = Math.min(b.d ? t1 : q.start + q.dur, q.start + q.dur), guard = 0.15;
+          const ws = c.words.filter((w) => w.e > t0 - guard && w.s < span1 + guard).map((w) => [w.s - guard, w.e + guard] as [number, number]).sort((x, y) => x[0] - y[0]);
+          let best: [number, number] | undefined, cur = t0;
+          for (const [ws0, ws1] of [...ws, [span1, span1] as [number, number]]) { const g: [number, number] = [cur, Math.min(ws0, span1)]; if (g[1] - g[0] > (best ? best[1] - best[0] : 0)) best = g; cur = Math.max(cur, ws1); }
+          if (!best || best[1] - best[0] < 0.6) throw new TmepError('E_RANGE', `no speech-free stretch ≥ 0.6 s between ${r2(t0)} and ${r2(span1)} s: speed changes are applied only where nobody speaks`);
+          const sp = { op: 'speed', from: r2(best[0]), to: r2(best[1]), x: rate, ease: b.ease !== 'linear' };
+          const srcDur = (sp.to - sp.from) * q.clip.speed;
+          timeShift.set(sp, (sp.ease ? speedRampSegments(spanSpeedKeys(srcDur, rate), srcDur).at(-1)!.outEnd : srcDur / rate) - (sp.to - sp.from));
+          out = [sp];
+          appendNote(res, `${rate}× over ${r2(best[0])}–${r2(best[1])} s (speech-free), eased`);
           break;
         }
         case 'sfx': { const k = b.type ?? 'whoosh'; if (!SFX_KINDS.includes(k)) throw new TmepError('E_INPUT', `sfx type must be one of ${SFX_KINDS.join('|')}`); out = [{ op: 'sfx', kind: k, at: t0, vol: b.vol ?? -14 }]; break; }
@@ -608,9 +658,42 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'preserve': out = []; break;
+        case 'section': {
+          // A new section inside one continuous take (audit #100): the framing steps to a new scale and holds until the
+          // next section (or the clip end) — the speech is never cut. A wipe or band covers the instant of the step.
+          if (c.zooms === false) throw new TmepError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
+          if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
+          const kind = b.change ?? 'cut-in';
+          const clipEnd = q.start + q.dur;
+          const nextT = d.beats.filter((x) => x.kind === 'section' && x.id !== b.id).map((x) => { try { return resolve(x, c, sents)[0]; } catch { return Infinity; } }).filter((x) => x > t0 + 0.5).sort((x, y) => x - y)[0] ?? Infinity;
+          const holdEnd = Math.min(clipEnd - 0.05, nextT - 0.02, b.d !== undefined ? t0 + b.d : Infinity);
+          if (holdEnd - t0 < 1) throw new TmepError('E_RANGE', 'a section must last at least 1 s inside one clip');
+          const prevIn = d.beats.some((x) => x.kind === 'section' && x.id !== b.id && (() => { try { const tt = resolve(x, c, sents)[0]; return tt < t0 && tt >= q.start; } catch { return false; } })());
+          const to = b.to ?? (prevIn ? 1 : 1.2);
+          const sw = kind === 'cut-in' ? t0 : t0 + 0.235, l = (x: number) => Math.max(0, Math.round((x - q.start) * 1000) / 1000);
+          // The step lasts 0.02 s (under one frame at 30 fps): a cut-in, not a zoom; s=1 sections are a cut back to the wide.
+          const r2k = (x: number) => Math.round(x * 100) / 100;
+          const keys = to === 1 ? undefined : `${r2k(Math.max(0, l(sw) - 0.02))}:s=1;${r2k(l(sw))}:s=${to},e=linear;${r2k(l(holdEnd) - 0.02)}:s=${to},e=linear;${r2k(l(holdEnd))}:s=1,e=linear`;
+          out = keys ? [{ op: 'fx', kind: 'kf', clip: q.clip.id, keys }] : [];
+          if (kind !== 'cut-in') {
+            const accent = actAccent ?? c.design?.accent ?? '#F5C542';
+            const band = kind === 'band';
+            // A slam wipe: in, a short full-cover hold (≥ 2 frames) that hides the reframe, then out the far side.
+            const sweep = [{ t: 0, x: -1.05, e: 'in' }, { t: 0.2, x: 0, e: 'linear' }, { t: 0.27, x: 0, e: 'out' }, { t: 0.47, x: 1.05 }]; // key x = offset from the layer's position
+            const layers: Record<string, unknown>[] = [{ id: 'sweep', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: band ? 0.2 : 1, bleed: true, overlap: true, fill: accent, gradient: { type: 'linear', angle: 90, stops: [{ offset: 0, color: accent }, { offset: 1, color: shade(accent, 0.82) }] }, keys: sweep }];
+            if (band && b.title) layers.push({ id: 'label', kind: 'text', text: b.title.slice(0, 40), style: 'sec', x: 0.5, y: 0.5, w: 0.9, h: 0.12, bleed: true, overlap: true, keys: sweep });
+            const spec = visualSceneSchema.parse({ v: 1, at: t0, duration: 0.5, ratio: c.ratio, z: 60, styles: [{ id: 'sec', color: lumOf(accent) > 0.55 ? '#0B0B0B' : '#FFFFFF', font: 'heavy', size: 64, upper: true }], layers });
+            if (!spec.ok) throw new TmepError('E_INPUT', `section graphic invalid: ${spec.issues[0]?.path} ${spec.issues[0]?.msg}`);
+            out.push({ op: 'scene', spec: spec.value });
+            if (!b.quiet) out.push({ op: 'sfx', kind: 'swoosh', at: t0, vol: -18 });
+          }
+          appendNote(res, `${kind} to ${to}× at ${r2(sw)} s, held to ${r2(holdEnd)} s`);
+          break;
+        }
         case 'pause': out = [{ op: 'audio', roomTone: b.roomTone ?? b.vol ?? -56 }]; break;
       }
-      ops.push(...out);
+      if (b.behind) for (const o of out) if (o.op === 'scene' && o.spec && typeof o.spec === 'object') (o.spec as Record<string, unknown>).behind = true;
+      ops.push(...out); opBeat.push(...out.map(() => bi));
       const isGraphic = !['sfx', 'transition', 'punch', 'shot', 'music', 'grade', 'speed', 'freeze', 'preserve', 'pause', 'broll'].includes(b.kind);
       if (isGraphic) {
         const hit = visualSpans.find((v) => t0 < v.t1 - 0.05 && t1 > v.t0 + 0.05 && (!b.place || !v.place || b.place === v.place));
@@ -624,6 +707,20 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       Object.assign(res, { ok: true, at: [r2(t0), r2(t1)], ops: out.length });
     } catch (e) { res.why = (e as Error).message.slice(0, 200); }
     results.push(res);
+  }
+  // Every beat was resolved on the same pre-edit timeline. Time-shifting edits are applied last, latest first (so each
+  // lands where it was resolved). Ops with a point `at` become source anchors when applied first, so they follow the
+  // content; scene compositions are absolute, so one placed after a shift (from another beat) moves by its time.
+  if (timeShift.size) {
+    const shifts = ops.flatMap((o, k) => timeShift.has(o) ? [{ o, beat: opBeat[k]!, t: Number(o.op === 'freeze' ? o.at : o.from), end: Number(o.op === 'freeze' ? o.at : o.to), dt: timeShift.get(o)! }] : []);
+    const move = (t: number, beat: number) => r2(t + shifts.filter((x) => x.beat !== beat && x.end <= t + 1e-6).reduce((a, x) => a + x.dt, 0));
+    const rest = ops.flatMap((o, k) => {
+      if (timeShift.has(o)) return [];
+      const sp = o.op === 'scene' ? o.spec as { at?: unknown } : undefined;
+      if (sp && typeof sp.at === 'number') sp.at = move(sp.at, opBeat[k]!);
+      return [o];
+    });
+    ops.splice(0, ops.length, ...rest, ...shifts.sort((x, y) => y.t - x.t).map((x) => x.o));
   }
   return { ops, results, spans, transitionClips };
 }

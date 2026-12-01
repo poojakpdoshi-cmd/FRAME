@@ -1,0 +1,29 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "proof",
+    "confidence": 0.85,
+    "evidence": [
+     "measured benchmark result"
+    ]
+   },
+   "meaning": {
+    "takeaway": "4K rendering is 3x faster than last year",
+    "concepts": [
+     {
+      "text": "3x faster 4K rendering",
+      "importance": 0.8
+     }
+    ],
+    "emphasis": [
+     "4K",
+     "3x faster"
+    ],
+    "confidence": 0.8
+   }
+  }
+ ]
+}

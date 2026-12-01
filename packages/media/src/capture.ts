@@ -21,14 +21,23 @@ import { ffmpegInfo } from './ffmpeg.ts';
 import { run as _runExec } from './exec.ts';
 
 export interface CaptureRegion { text: string; role: string; box: { x: number; y: number; w: number; h: number } }
-export interface CaptureMarker { t: number; label: string; box?: { x: number; y: number; w: number; h: number } }
+export interface CaptureMarker { t: number; label: string; box?: { x: number; y: number; w: number; h: number }; step?: number; action?: string; verified?: boolean }
+/** Semantic element target: visible text / accessible name, ARIA role (explicit or implicit), or a CSS selector. */
+export interface CaptureTarget { text?: string; role?: string; selector?: string; nth?: number }
+/** The state a step must reach: text shown, an element present and visible, or the URL containing a string. */
+export interface CaptureExpect { text?: string; selector?: string; url?: string }
 export interface CaptureStep {
   action: 'click' | 'type' | 'scroll' | 'hover' | 'wait';
   selector?: string;
   text?: string;
   value?: string;
   holdMs?: number;
+  target?: CaptureTarget;
+  expect?: CaptureExpect;
+  label?: string;
 }
+/** Per-step outcome: whether the target was found and the expected state was observed. */
+export interface CaptureStepResult { step: number; action: string; found: boolean; verified?: boolean; expect?: CaptureExpect }
 export interface CaptureOptions {
   /** Hosts the user authorized for capture (exact hostnames). */
   hosts: string[];
@@ -48,6 +57,8 @@ export interface CaptureOptions {
   redact?: string[];
   steps?: CaptureStep[];
   recordVideo?: boolean;
+  /** Capture engine preference: 'auto' (Playwright when installed, else Chrome/Edge via CDP) or explicit override. */
+  engine?: 'auto' | 'playwright' | 'cdp';
   timeoutMs?: number;
   maxBytes?: number;
 }
@@ -71,6 +82,7 @@ export interface Capture {
   highlightBox?: { x: number; y: number; w: number; h: number };
   regions?: CaptureRegion[];
   markers?: CaptureMarker[];
+  steps?: CaptureStepResult[];
   at: string;
 }
 
@@ -151,28 +163,73 @@ export async function browserCapability(): Promise<{ available: boolean; why: st
   return { available: false, why: 'neither Playwright nor a Chromium/Edge executable was found' };
 }
 
+/** Redaction applied in the page (before every recorded frame, and before the final capture). */
+function redactScript(redact: string[]): string {
+  return `(() => { const red = ${JSON.stringify(redact)}; for (const r of red) { try { document.querySelectorAll(r).forEach((el) => {
+    el.style.setProperty('filter', 'blur(8px)', 'important'); el.style.setProperty('color', 'transparent', 'important');
+    el.style.setProperty('background', '#0f172a', 'important'); el.style.setProperty('border-radius', '4px', 'important');
+    if ('value' in el && typeof el.value === 'string' && el.value) el.value = '••••••••';
+    if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', '[redacted]');
+    const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+    while ((n = tw.nextNode())) { if (n.nodeValue && n.nodeValue.trim()) n.nodeValue = '\\u2022'.repeat(Math.min(12, n.nodeValue.trim().length)); }
+  }); } catch {} } })()`;
+}
+
+/**
+ * Resolve a step's target in the page (scrolled into view): CSS selector, or the smallest visible element whose
+ * accessible name / text matches (exact before contained, interactive before static), optionally of an ARIA role.
+ * Returns viewport pixels and a normalized box, or undefined.
+ */
+export function targetScript(t: CaptureTarget): string {
+  return `(() => {
+    const T = ${JSON.stringify(t)};
+    const IMPLICIT = { button: 'button,input[type=button],input[type=submit]', link: 'a[href]', textbox: 'input:not([type]),input[type=text],input[type=email],input[type=search],input[type=url],input[type=number],textarea', checkbox: 'input[type=checkbox]', radio: 'input[type=radio]', combobox: 'select', heading: 'h1,h2,h3,h4,h5,h6', tab: '[role=tab]', menuitem: '[role=menuitem]', img: 'img' };
+    const visible = (el) => { const st = getComputedStyle(el); const b = el.getBoundingClientRect(); return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0 && b.width >= 2 && b.height >= 2; };
+    const name = (el) => ((el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || '') + '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    let pool = [];
+    if (T.selector) { try { pool = [...document.querySelectorAll(T.selector)]; } catch { return undefined; } }
+    else if (T.role) pool = [...document.querySelectorAll('[role="' + T.role + '"]' + (IMPLICIT[T.role] ? ',' + IMPLICIT[T.role] : ''))];
+    else pool = [...document.querySelectorAll('body *')];
+    pool = pool.filter(visible);
+    if (T.text) {
+      const want = String(T.text).replace(/\\s+/g, ' ').trim().toLowerCase();
+      const inter = (el) => el.matches('button,a,input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[tabindex]') ? 0 : 1;
+      const area = (el) => { const b = el.getBoundingClientRect(); return b.width * b.height; };
+      const exact = pool.filter((el) => name(el) === want), part = pool.filter((el) => name(el).includes(want));
+      pool = (exact.length ? exact : part).sort((a, b) => inter(a) - inter(b) || area(a) - area(b));
+    }
+    const el = pool[T.nth || 0];
+    if (!el) return undefined;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const b = el.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2, box: { x: Number(((b.left + b.width / 2) / window.innerWidth).toFixed(4)), y: Number(((b.top + b.height / 2) / window.innerHeight).toFixed(4)), w: Number((b.width / window.innerWidth).toFixed(4)), h: Number((b.height / window.innerHeight).toFixed(4)) } };
+  })()`;
+}
+
+/** Whether the page shows the expected state (all given conditions). */
+export function expectScript(e: CaptureExpect): string {
+  return `(() => {
+    const E = ${JSON.stringify(e)};
+    if (E.url && !location.href.includes(E.url)) return false;
+    if (E.selector) { let el; try { el = document.querySelector(E.selector); } catch { return false; } if (!el) return false; const b = el.getBoundingClientRect(); const st = getComputedStyle(el); if (b.width < 1 || b.height < 1 || st.visibility === 'hidden' || st.display === 'none') return false; }
+    if (E.text && !(document.body && document.body.innerText.replace(/\\s+/g, ' ').toLowerCase().includes(String(E.text).replace(/\\s+/g, ' ').trim().toLowerCase()))) return false;
+    return true;
+  })()`;
+}
+
+/** Poll a page condition until it holds (≤ 3 s): UI updates after an action are asynchronous. */
+async function waitFor(check: () => Promise<boolean>, ms = 3000): Promise<boolean> {
+  const end = Date.now() + ms;
+  for (;;) { if (await check()) return true; if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 80)); }
+}
+
+const stepTarget = (st: CaptureStep): CaptureTarget | undefined => st.target ?? (st.selector ? { selector: st.selector } : undefined);
+
 function inspectDomScript(selector: string | undefined, highlight: string | undefined, redact: string[]): string {
   return `(() => {
     const sel = ${JSON.stringify(selector ?? null)};
     const hl = ${JSON.stringify(highlight ?? null)};
-    const red = ${JSON.stringify(redact)};
-    for (const r of red) {
-      try {
-        document.querySelectorAll(r).forEach((el) => {
-          el.style.setProperty('filter', 'blur(8px)', 'important');
-          el.style.setProperty('color', 'transparent', 'important');
-          el.style.setProperty('background', '#0f172a', 'important');
-          el.style.setProperty('border-radius', '4px', 'important');
-          if ('value' in el && typeof el.value === 'string') el.value = '••••••••';
-          if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', '[redacted]');
-          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          let n;
-          while ((n = tw.nextNode())) {
-            if (n.nodeValue && n.nodeValue.trim()) n.nodeValue = '\\u2022'.repeat(Math.min(12, n.nodeValue.trim().length));
-          }
-        });
-      } catch {}
-    }
+    ${redactScript(redact)};
     const root = sel ? document.querySelector(sel) : null;
     if (sel && !root) return { missingSelector: sel };
     const rr = root ? root.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
@@ -329,17 +386,18 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
     let frameIndex = 0;
     const snapFrame = async () => {
       if (!framesDir) return;
+      if (o.redact?.length) await page.eval(redactScript(o.redact)).catch(() => undefined);
       const r = (await page.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false })) as { data: string };
       await fsp.writeFile(path.join(framesDir, `${String(frameIndex++).padStart(4, '0')}.png`), Buffer.from(r.data, 'base64'));
     };
     const fps = 10;
     let simTime = 0;
     if (wantVideo) await snapFrame();
-    for (const st of o.steps ?? []) {
+    const results: CaptureStepResult[] = [];
+    for (const [si, st] of (o.steps ?? []).entries()) {
       let pt: { x: number; y: number; box?: { x: number; y: number; w: number; h: number } } | undefined;
-      if (st.selector) {
-        pt = await page.eval<typeof pt>(`(() => { const el = document.querySelector(${JSON.stringify(st.selector)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2, box: { x: Number(((b.left + b.width / 2) / window.innerWidth).toFixed(4)), y: Number(((b.top + b.height / 2) / window.innerHeight).toFixed(4)), w: Number((b.width / window.innerWidth).toFixed(4)), h: Number((b.height / window.innerHeight).toFixed(4)) } }; })()`).catch(() => undefined);
-      }
+      const tg = stepTarget(st);
+      if (tg) pt = await page.eval<typeof pt>(targetScript(tg)).catch(() => undefined);
       if ((st.action === 'click' || st.action === 'hover') && pt) {
         await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
         if (st.action === 'click') {
@@ -348,14 +406,18 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
         }
       } else if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
         if (pt) {
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
           await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
           await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
         }
-        await page.send('Input.insertText', { text: String(st.text ?? st.value ?? '') });
+        if (pt) await page.eval('document.activeElement && document.activeElement.select && document.activeElement.select()').catch(() => undefined);
+        await page.send('Input.insertText', { text: String(st.value ?? st.text ?? '') });
       } else if (st.action === 'scroll') {
         await page.eval(`window.scrollBy({ top: ${Number(st.value ?? 320)}, behavior: 'instant' })`).catch(() => undefined);
       }
-      if (st.selector || st.text) markers.push({ t: Math.round(simTime * 1000) / 1000, label: st.text ?? st.selector ?? st.action, ...(pt?.box && { box: pt.box }) });
+      const verified = st.expect ? await waitFor(() => page.eval<boolean>(expectScript(st.expect!)).catch(() => false)) : undefined;
+      results.push({ step: si, action: st.action, found: !tg || !!pt, ...(verified !== undefined && { verified, expect: st.expect }) });
+      if (tg || st.text) markers.push({ t: Math.round(simTime * 1000) / 1000, label: st.label ?? st.text ?? tg?.text ?? st.selector ?? st.action, step: si, action: st.action, ...(verified !== undefined && { verified }), ...(pt?.box && { box: pt.box }) });
       const ticks = wantVideo ? Math.max(1, Math.round((st.holdMs ?? 500) / (1000 / fps))) : 1;
       for (let ti = 0; ti < ticks; ti++) {
         await new Promise((r) => setTimeout(r, wantVideo ? 100 : (st.holdMs ?? 150)));
@@ -396,6 +458,7 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
       ...(info?.highlightBox && { highlightBox: info.highlightBox }),
       ...(info?.regions?.length && { regions: info.regions }),
       ...(markers.length && { markers }),
+      ...(results.length && { steps: results }),
       at: new Date().toISOString(),
     };
   } finally {
@@ -406,8 +469,13 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
 
 export async function captureUrl(raw: string, out: string, o: CaptureOptions): Promise<Capture> {
   const u = checkCaptureUrl(raw, o.hosts);
-  const pw: { chromium: { launch: (o: Record<string, unknown>) => Promise<any> } } | undefined = await loadPlaywright();
+  if (o.engine === 'cdp') {
+    if (findChrome()) return captureWithCdp(u, out, o);
+    throw new TmepError('E_ENGINE_MISSING', 'CDP capture requested but no Chromium/Edge executable was found', 'install Chrome/Edge or set FRAME_CHROME');
+  }
+  const pw: { chromium: { launch: (o: Record<string, unknown>) => Promise<any> } } | undefined = o.engine === 'playwright' ? await loadPlaywright() : await loadPlaywright();
   if (!pw?.chromium) {
+    if (o.engine === 'playwright') throw new TmepError('E_ENGINE_MISSING', 'Playwright capture requested but playwright is not installed');
     if (findChrome()) return captureWithCdp(u, out, o);
     throw new TmepError('E_ENGINE_MISSING', 'browser capture needs a local Playwright or Chromium/Edge executable', 'or capture the screen yourself and fulfill the requirement with a file');
   }
@@ -469,17 +537,23 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     let frameIndex = 0;
     const fps = 10;
     let simTime = 0;
-    const snap = async () => { if (framesDir) await page.screenshot({ path: path.join(framesDir, `${String(frameIndex++).padStart(4, '0')}.png`) }); };
+    const snap = async () => { if (!framesDir) return; if (o.redact?.length) await page.evaluate(redactScript(o.redact)).catch(() => undefined); await page.screenshot({ path: path.join(framesDir, `${String(frameIndex++).padStart(4, '0')}.png`) }); };
     if (framesDir) await snap();
-    for (const st of o.steps ?? []) {
-      const box = st.selector ? await page.locator(st.selector).first().boundingBox().catch(() => undefined) : undefined;
-      if (st.action === 'click' && st.selector) await page.locator(st.selector).first().click({ timeout: 5000 }).catch(() => undefined);
-      else if (st.action === 'hover' && st.selector) await page.locator(st.selector).first().hover({ timeout: 5000 }).catch(() => undefined);
-      else if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
-        if (st.selector) await page.locator(st.selector).first().fill(String(st.text ?? st.value ?? '')).catch(() => undefined);
-        else await page.keyboard.type(String(st.text ?? st.value ?? '')).catch(() => undefined);
+    const results: CaptureStepResult[] = [];
+    for (const [si, st] of (o.steps ?? []).entries()) {
+      const tg = stepTarget(st);
+      const pt = tg ? await page.evaluate(targetScript(tg)).catch(() => undefined) as { x: number; y: number; box: CaptureMarker['box'] } | undefined : undefined;
+      if ((st.action === 'click' || st.action === 'hover' || st.action === 'type') && pt) {
+        await page.mouse.move(pt.x, pt.y).catch(() => undefined);
+        if (st.action !== 'hover') await page.mouse.click(pt.x, pt.y).catch(() => undefined);
+      }
+      if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
+        if (pt) await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A').catch(() => undefined);
+        await page.keyboard.type(String(st.value ?? st.text ?? '')).catch(() => undefined);
       } else if (st.action === 'scroll') await page.evaluate(`window.scrollBy({ top: ${Number(st.value ?? 320)}, behavior: 'instant' })`).catch(() => undefined);
-      if (st.selector || st.text) markers.push({ t: Math.round(simTime * 1000) / 1000, label: st.text ?? st.selector ?? st.action, ...(box && { box: { x: Number(((box.x + box.width / 2) / vw).toFixed(4)), y: Number(((box.y + box.height / 2) / vh).toFixed(4)), w: Number((box.width / vw).toFixed(4)), h: Number((box.height / vh).toFixed(4)) } }) });
+      const verified = st.expect ? await waitFor(() => page.evaluate(expectScript(st.expect!)).catch(() => false) as Promise<boolean>) : undefined;
+      results.push({ step: si, action: st.action, found: !tg || !!pt, ...(verified !== undefined && { verified, expect: st.expect }) });
+      if (tg || st.text) markers.push({ t: Math.round(simTime * 1000) / 1000, label: st.label ?? st.text ?? tg?.text ?? st.selector ?? st.action, step: si, action: st.action, ...(verified !== undefined && { verified }), ...(pt?.box && { box: pt.box }) });
       const ticks = framesDir ? Math.max(1, Math.round((st.holdMs ?? 500) / (1000 / fps))) : 1;
       for (let ti = 0; ti < ticks; ti++) { await new Promise((r) => setTimeout(r, framesDir ? 100 : (st.holdMs ?? 150))); if (framesDir) { await snap(); simTime += 1 / fps; } }
     }
@@ -511,6 +585,7 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
       ...(info?.highlightBox && { highlightBox: info.highlightBox }),
       ...(info?.regions?.length && { regions: info.regions }),
       ...(markers.length && { markers }),
+      ...(results.length && { steps: results }),
       at: new Date().toISOString(),
     };
   } finally {

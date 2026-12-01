@@ -35,9 +35,11 @@ import { ffmpeg, ffmpegInfo, probe } from '../../media/src/ffmpeg.ts';
 import { run } from '../../media/src/exec.ts';
 import { compileAss } from '../../motion/src/compile.ts';
 import { compileScenes, type SceneGraphic } from '../../motion/src/scene.ts';
+import { captionScenes, sceneCaptionAvoidZones } from '../../motion/src/captions.ts';
 import { rasterIdentity, rasterizeVectorRun, VECTOR_VERSION } from '../../motion/src/vector.ts';
 import { stageFonts } from '../../motion/src/fonts.ts';
-import { planUnits, unitArgs, outSize, type MediaRef, type EncParams, type Unit } from './graph.ts';
+import { planUnits, unitArgs, alphaOverlayArgs, outSize, type MediaRef, type EncParams, type Unit, type GfxOverlay } from './graph.ts';
+import { matteAvailability, subjectMatte } from '../../media/src/matte.ts';
 import { renderAudio, clipAudio, AUDIO_VERSION, type AudioStats } from './audio.ts';
 import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 import { sfxFile } from './sfx.ts';
@@ -74,6 +76,8 @@ export interface RenderHooks {
 
 export interface RenderResult {
   out: string;
+  /** Phase 18: subject mattes used for behind-subject layers, and why they were not (fallback). */
+  mattes?: number; notes?: string[];
   /** Phase 9: units encoded concurrently and the memory estimate behind that choice. */
   parallel?: { units: number; estUnitMB: number; budgetMB: number };
   dur: number;
@@ -282,11 +286,19 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const quality: Quality = opts.quality ?? (opts.preview ? 'draft' : 'standard');
   const hasVidstab = info.filters.has('vidstabdetect') && info.filters.has('vidstabtransform');
   const enc: EncParams = { vcodec: await pickEncoder(opts.encoder), ...ENC[quality], scale: opts.preview ? 0.5 : 1, zscale: info.filters.has('zscale') };
+  const origBrollCount = tl.broll.length;
   const fps = tl.settings.fps;
   const placed = layout(tl);
   const frames = totalFrames(tl);
   const words = timelineWords(tl, transcripts, placed);
+  // Canvas caption engine: captions become speech-locked scene text, rendered with the scenes (and cached like them).
+  if (tl.captions.engine === 'canvas' && tl.captions.style !== 'none') {
+    const pres = tl.meta?.presenter as { x: number; y: number; w: number; h: number } | undefined, avoid = sceneCaptionAvoidZones(tl);
+    const caps = captionScenes(tl, words, frames / tl.settings.fps, { ...(pres && { reservePresenter: pres }), ...(avoid.length && { avoidZones: avoid }) });
+    if (caps.length) tl = { ...tl, scenes: [...(tl.scenes ?? []), ...caps] };
+  }
   const scenes = tl.scenes?.length ? compileScenes(tl, words, new Map((await project.assets()).map((a) => [a.id, a]))) : undefined;
+  const sceneMedia = scenes?.media ?? [];
   if (scenes?.media.length || scenes?.clipFx?.length) {
     const clips = scenes.clipFx?.length ? tl.clips.map((c) => {
       const extra = scenes.clipFx!.filter((x) => x.clip === c.id).map((x) => x.fx);
@@ -295,7 +307,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     tl = { ...tl, clips, ...(scenes.media.length && { broll: [...tl.broll, ...scenes.media] }) };
   }
   const media = await mediaMap(project, tl);
-  await stageDialogueGain(project, placed, media);
+  if (!opts.alpha) await stageDialogueGain(project, placed, media);
   const compiled = compileAss(tl, words, placed, { ...(opts.reservePresenter && { reservePresenter: opts.reservePresenter }) });
   const { W, H } = outSize(tl, enc.scale);
   const progress = hooks.onProgress ?? (() => {});
@@ -310,9 +322,9 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   // rasterized below only when an uncached unit needs them.
   const vectors = (scenes?.vectors ?? []).map((run) => {
     const key = hashOf({ v: VECTOR_VERSION, W, H, run: rasterIdentity(run) });
-    return { run, key, overlay: { file: '', at: run.at, d: run.d, fx: [], z: run.z, seq: project.cachePath('vectors', key) } };
+    return { run, key, overlay: { file: '', at: run.at, d: run.d, fx: [], z: run.z, seq: project.cachePath('vectors', key), ...(run.behind && { behind: true }), ...(run.backdrop && { backdrop: run.backdrop }) } };
   });
-  const gfxOverlays = [...overlays, ...vectors.map((v) => v.overlay)];
+  const gfxOverlays: GfxOverlay[] = [...overlays, ...vectors.map((v) => v.overlay)];
   const fonts = [...compiled.fonts, ...(scenes?.fonts ?? [])];
   const hasFonts = fonts.some((f) => f.file);
   if (hasFonts) stageFonts(fonts, work);
@@ -320,33 +332,120 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
 
   const baseName = opts.out ? path.basename(opts.out).replace(/\.[^.]+$/, '') : `render-${Date.now().toString(36)}`;
 
+  const ensureMasks = async (items: [Effect[], number][], signal?: AbortSignal) => {
+    const maskFiles = new Map<FxMask, string>();
+    const MW = Math.max(2, Math.round(W / 2));
+    const MH = Math.max(2, Math.round(H / 2));
+    for (const [fxs, itemDur] of items) {
+      for (const eff of fxs) {
+        if (eff.type !== 'mask' || (eff.shape !== 'concave' && eff.shape !== 'bezier')) continue;
+        if (signal?.aborted) break;
+        const animated = maskAnimated(eff);
+        const mFrames = animated ? Math.ceil((itemDur + 1) * fps) + 1 : 1;
+        const mKey = hashOf({ v: 2, m: eff, MW, MH, fps: animated ? fps : 0, frames: mFrames });
+        const mFile = project.cachePath('masks', animated ? mKey : `${mKey}.png`);
+        if (!(await exists(mFile))) {
+          await fsp.mkdir(path.dirname(mFile), { recursive: true });
+          const tmpM = tmpFor(mFile, animated ? '' : '.png');
+          try {
+            if (animated) await rasterizeComplexMaskSequence(eff, MW, MH, fps, mFrames, tmpM, signal);
+            else await fsp.writeFile(tmpM, rasterizeComplexMaskPng(eff, MW, MH, 0));
+            await fsp.rename(tmpM, mFile).catch(async (e) => { if (!(await exists(mFile))) throw e; });
+          } finally {
+            await fsp.rm(tmpM, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+          }
+        }
+        maskFiles.set(eff, mFile);
+      }
+    }
+    return maskFiles;
+  };
+
   // ---- alpha graphics-only export ----
   if (opts.alpha) {
-    if (scenes) throw new TmepError('E_INPUT', 'Visual Scenes require normal composited export');
-    if (compiled.layers.length) {
-      throw new TmepError('E_INPUT', 'alpha-only export of effects on graphics is not supported yet', 'render normally, or remove fx from graphics before --alpha');
+    const unsupported: string[] = [];
+    for (const sc of tl.scenes ?? []) {
+      if (sc.spec.behind) unsupported.push(`scene "${sc.id}" uses behind:true (subject matte requires underlying footage)`);
+      if (sc.spec.cameraTarget === 'all' && sc.spec.camera?.length) unsupported.push(`scene "${sc.id}" uses cameraTarget:"all" (drives underlying footage camera)`);
+      for (const layer of sc.spec.layers) {
+        if ('backdrop' in layer && layer.backdrop) unsupported.push(`scene "${sc.id}" layer "${layer.id}" uses backdrop blur (requires underlying footage)`);
+        if (layer.blend && layer.blend !== 'source-over') unsupported.push(`scene "${sc.id}" layer "${layer.id}" uses blend mode "${layer.blend}" (blends against underlying footage)`);
+      }
     }
+    for (const g of tl.gfx) {
+      const b = g.fx?.find((f) => f.type === 'blend' && f.mode !== 'normal');
+      if (b && b.type === 'blend') unsupported.push(`graphic "${g.id}" uses blend mode "${b.mode}" (blends against underlying footage)`);
+    }
+    if (unsupported.length) {
+      throw new TmepError('E_INPUT', `alpha overlay export cannot render footage-dependent effects: ${unsupported.join('; ')}`, 'render normally (composited export) to include footage-dependent effects, or remove them before an alpha overlay export');
+    }
+    const alphaNotes: string[] = [];
+    if (origBrollCount > 0) alphaNotes.push(`${origBrollCount} cutaway B-roll clip(s) omitted from graphics-only alpha overlay export`);
+
     const prores = info.encoders.has('prores_ks');
     const ext = prores ? 'mov' : 'webm';
     const out = opts.out ? path.resolve(opts.out) : project.rendersPath(`${baseName}-overlay.${ext}`);
+    await fsp.mkdir(path.dirname(out), { recursive: true });
     const dur = frames / fps;
     progress(0.05, 'overlay');
+    for (const { run, overlay } of vectors) {
+      if (hooks.signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled');
+      if (await exists(overlay.seq)) continue;
+      const tmp = tmpFor(overlay.seq, '');
+      try {
+        await rasterizeVectorRun(run, W, H, tmp, hooks.signal);
+        await fsp.rename(tmp, overlay.seq).catch(async (e) => { if (!(await exists(overlay.seq))) throw e; });
+      } finally {
+        await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+      }
+    }
+    const maskFiles = await ensureMasks([
+      ...sceneMedia.map((b) => [b.fx ?? [], b.d] as [Effect[], number]),
+      ...gfxOverlays.map((g) => [g.fx ?? [], g.d] as [Effect[], number]),
+    ], hooks.signal);
+    const alphaPlan = alphaOverlayArgs({
+      tl,
+      placed,
+      media,
+      frames,
+      W,
+      H,
+      gfxOverlays,
+      sceneMedia,
+      hasAssEvents: /^Dialogue:/m.test(compiled.ass),
+      ...(hasFonts && { fontsDir: 'fonts' }),
+      ...(maskFiles.size && { maskFiles }),
+      prores,
+      out,
+    });
     await ffmpeg({
       cwd: work,
-      args: [
-        '-f', 'lavfi', '-i', `color=c=black@0.0:s=${W}x${H}:r=${fps}:d=${(dur + 0.1).toFixed(3)},format=rgba`,
-        '-vf', `subtitles=filename=gfx.ass${hasFonts ? ':fontsdir=fonts' : ''}:alpha=1`,
-        '-frames:v', String(frames),
-        ...(prores ? ['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le'] : ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '30']),
-        out,
-      ],
+      args: await maybeScript(alphaPlan.args, work),
       frames,
       signal: hooks.signal,
       onProgress: (p) => progress(0.05 + p * 0.9, 'overlay'),
     });
     const v = await probe(out);
     progress(1, 'done');
-    return { out, dur: r2(dur, 3), w: W, h: H, fps, units: 0, unitsCached: 0, audioCached: false, cacheHit: false, ms: Date.now() - t0, verified: { dur: v.dur, w: v.w ?? 0, h: v.h ?? 0, audio: v.audio } };
+    return { out, dur: r2(dur, 3), w: W, h: H, fps, units: 0, unitsCached: 0, audioCached: false, cacheHit: false, ms: Date.now() - t0, verified: { dur: v.dur, w: v.w ?? 0, h: v.h ?? 0, audio: v.audio }, ...(alphaNotes.length && { notes: alphaNotes }) };
+  }
+
+  // Behind-subject layers need a subject matte for every clip they overlap (optional model; transparent fallback).
+  const mattes = new Map<string, string>();
+  let matteNote: string | undefined;
+  const behind = gfxOverlays.filter((o) => o.behind);
+  if (behind.length) {
+    const av = await matteAvailability();
+    if (!av.ok) { matteNote = `behind-subject layers drawn in front: ${av.reason}`; for (const o of behind) delete o.behind; }
+    else {
+      for (const q of placed) {
+        const m = media[q.clip.src];
+        if (!m || m.kind !== 'video' || !behind.some((o) => o.at < q.start + q.dur && o.at + o.d > q.start)) continue;
+        try { mattes.set(q.clip.id, await subjectMatte(info.ffmpeg, m.path, m.hash, q.clip.in, Math.max(0.1, q.clip.out - q.clip.in), tl.settings.fps, project.cachePath('mattes'))); }
+        catch (e) { matteNote = (e as Error).message.slice(0, 200); }
+      }
+      if (!mattes.size) for (const o of behind) delete o.behind;
+    }
   }
 
   // ---- units ----
@@ -411,10 +510,11 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
             .map((g) => ({ at: r2(g.at - u.startFrame / fps, 4), d: g.d, ass: sha256(g.ass), fx: g.fx, z: g.z ?? 10, ...(g.camera && { camera: g.camera }) })),
           ...vectors
             .filter(({ run }) => overlaps(run, u))
-            .map(({ run, key }) => ({ at: r2(run.at - u.startFrame / fps, 4), d: run.d, vec: key, z: run.z })),
+            .map(({ run, key }) => ({ at: r2(run.at - u.startFrame / fps, 4), d: run.d, vec: key, z: run.z, ...(run.behind && mattes.size && { behind: true }), ...(run.backdrop && { backdrop: run.backdrop }) })),
         ],
       } : {}),
       fonts: fontKey,
+      ...(mattes.size && { mattes: u.clips.map((p) => mattes.get(p.clip.id) ? path.basename(mattes.get(p.clip.id)!) : null) }),
     });
   const hashes = units.map(unitHash);
   const unitFiles = hashes.map((h) => path.join(unitDir, `${h}.mp4`));
@@ -530,39 +630,11 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       }
     }
 
-    const maskFiles = new Map<FxMask, string>();
-    const MW = Math.max(2, Math.round(W / 2));
-    const MH = Math.max(2, Math.round(H / 2));
-    // Each effect stack with the duration (s) of the item it belongs to: an animated mask is
-    // rasterized once per item frame (plus one second of tail for the unit graph's padding).
-    const effectItems: [Effect[], number][] = [
+    const maskFiles = await ensureMasks([
       ...placed.map((p) => [p.clip.fx ?? [], p.frames / fps] as [Effect[], number]),
       ...tl.broll.map((b) => [b.fx ?? [], b.d] as [Effect[], number]),
       ...gfxOverlays.map((g) => [g.fx ?? [], g.d] as [Effect[], number]),
-    ];
-    for (const [fxs, dur] of effectItems) {
-      for (const eff of fxs) {
-        if (eff.type !== 'mask' || (eff.shape !== 'concave' && eff.shape !== 'bezier')) continue;
-        if (ctrl.signal.aborted) break;
-        const animated = maskAnimated(eff);
-        const mFrames = animated ? Math.ceil((dur + 1) * fps) + 1 : 1;
-        const mKey = hashOf({ v: 2, m: eff, MW, MH, fps: animated ? fps : 0, frames: mFrames });
-        const mFile = project.cachePath('masks', animated ? mKey : `${mKey}.png`);
-        if (!(await exists(mFile))) {
-          await fsp.mkdir(path.dirname(mFile), { recursive: true });
-          const tmpM = tmpFor(mFile, animated ? '' : '.png');
-          try {
-            if (animated) await rasterizeComplexMaskSequence(eff, MW, MH, fps, mFrames, tmpM, ctrl.signal);
-            else await fsp.writeFile(tmpM, rasterizeComplexMaskPng(eff, MW, MH, 0));
-            // A concurrent render may publish the same content-addressed mask first.
-            await fsp.rename(tmpM, mFile).catch(async (e) => { if (!(await exists(mFile))) throw e; });
-          } finally {
-            await fsp.rm(tmpM, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
-          }
-        }
-        maskFiles.set(eff, mFile);
-      }
-    }
+    ], ctrl.signal);
 
     const vidstabMap = new Map<string, string>();
     if (hasVidstab) {
@@ -596,7 +668,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
         }
       }
     }
-    const encUnit: EncParams = vidstabMap.size ? { ...enc, vidstab: vidstabMap } : enc;
+    const encUnit: EncParams = { ...enc, ...(vidstabMap.size && { vidstab: vidstabMap }), ...(mattes.size && { mattes }) };
 
     await pool(
       todo,
@@ -663,6 +735,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     units: units.length,
     unitsCached: cachedUnits,
     parallel: { units: par, estUnitMB: plan.estUnitMB, budgetMB: plan.budgetMB },
+    ...(mattes.size && { mattes: mattes.size }), ...(matteNote && { notes: [matteNote] }),
     audioCached,
     ...(audioStats ? { audioStems: audioStats.stems, audioStemsCached: audioStats.stemsCached } : {}),
     cacheHit: false,

@@ -66,6 +66,8 @@ const textAnim = obj({
   overshoot: num({ min: 0, max: 0.5 }).optional(),
   from: unitPose.optional(),
   out: obj({ at: localTiming, stagger: num({ min: 0, max: 2 }).default(0.03), d: num({ min: 0.01, max: 10 }).default(0.35), e: easing, to: unitPose }).optional(),
+  /** by:"spoken" only: emphasise the word being spoken (colour, rounded pill behind it, scale lift). */
+  highlight: obj({ color: color.optional(), box: color.optional(), scale: num({ min: 0.5, max: 2 }).optional() }).optional(),
 });
 const motionPath = obj({
   d: pathData,
@@ -106,6 +108,8 @@ const layer = {
 };
 
 const shapeProps = {
+  /** Material: blur (and optionally tint) the composited pixels BEHIND this shape — true backdrop blur (#130). */
+  backdrop: obj({ blur: num({ min: 1, max: 60 }).default(18), saturate: num({ min: 0, max: 2 }).default(1.1), brighten: num({ min: -0.5, max: 0.5 }).default(0) }).optional(),
   fill: color.optional(),
   strokeColor: color.optional(),
   strokeWidth: num({ min: 0, max: 64 }).default(0),
@@ -135,6 +139,24 @@ const content = {
     keys: arr(layerKey, { min: 1, max: 12 }).optional(),
   }), { max: 24 }).optional(),
   camera: arr(cameraKey, { min: 1, max: 12 }).optional(),
+  /** Motion choreography (#98): a lead and followers move as one phrase (hierarchy, anticipation, overshoot, settle,
+   * follow-through), optionally landing on a spoken word; compiled to keys (motion/choreography.ts). */
+  choreography: arr(obj({
+    lead: id, follow: arr(id, { max: 12 }).optional(),
+    action: oneOf(['enter', 'exit', 'emphasis'] as const).default('enter'),
+    from: oneOf(['below', 'above', 'left', 'right', 'scale', 'fade'] as const).default('below'),
+    at: localTiming.default(0), land: bool().default(false),
+    d: num({ min: 0.1, max: 3 }).default(0.5),
+    energy: oneOf(['gentle', 'standard', 'snappy'] as const).default('standard'),
+    /** Main-motion easing override (named, bezier or spring); the settle keeps the energy's easing. */
+    ease: easing,
+    distance: num({ min: 0, max: 0.5 }).default(0.08),
+    anticipate: num({ min: 0, max: 0.3 }).default(0),
+    overshoot: num({ min: 0, max: 0.3 }).default(0.08),
+    overlap: num({ min: 0, max: 1 }).default(0.6),
+    drag: num({ min: 0, max: 1 }).default(0.3),
+    camera: oneOf(['none', 'nudge', 'push'] as const).default('none'),
+  }), { max: 8 }).optional(),
   cameraTarget: oneOf(['scene', 'all'] as const).default('scene'),
   /** Camera-shutter motion blur for Canvas layers: sub-frame samples averaged per frame. */
   mblur: obj({ samples: num({ int: true, min: 2, max: 8 }).default(4), shutter: num({ min: 0.05, max: 1 }).default(0.5) }).optional(),
@@ -200,6 +222,8 @@ export const visualSceneContent = obj(content);
 export const visualSceneSchema = obj({
   v: oneOf([1] as const),
   at: timing,
+  /** Draw this scene BEHIND the on-screen subject (person matte; optional model). Falls back to in front, reported. */
+  behind: bool().default(false),
   offset: num({ min: -60, max: 60 }).default(0),
   duration: num({ min: .01, max: 60 }),
   ratio: oneOf(['9:16', '16:9', '1:1', '4:5'] as const).optional(),

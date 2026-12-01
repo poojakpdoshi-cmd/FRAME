@@ -1,0 +1,41 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "ambient",
+    "confidence": 0.85,
+    "evidence": [
+     "atmospheric scene-setting"
+    ]
+   },
+   "meaning": {
+    "tone": "calm, contemplative",
+    "emphasis": [
+     "quiet"
+    ],
+    "restraint": "atmospheric, quiet moment; graphics or punch-ins would break the mood",
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "ambient",
+    "confidence": 0.85,
+    "evidence": [
+     "sensory atmosphere"
+    ]
+   },
+   "meaning": {
+    "tone": "calm, contemplative",
+    "emphasis": [
+     "river"
+    ],
+    "restraint": "atmospheric, quiet moment; graphics or punch-ins would break the mood",
+    "confidence": 0.8
+   }
+  }
+ ]
+}

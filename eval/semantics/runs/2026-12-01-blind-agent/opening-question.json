@@ -1,0 +1,45 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "hook",
+    "confidence": 0.85,
+    "evidence": [
+     "opening question that creates curiosity"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Most videos lose viewers in the first three seconds",
+    "tone": "curious",
+    "emphasis": [
+     "lose viewers",
+     "first three seconds"
+    ],
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "explain",
+    "confidence": 0.75,
+    "evidence": [
+     "answers the opening question"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Viewers leave because the screen does not signal what they will get",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "nothing on screen",
+     "what they will get"
+    ],
+    "confidence": 0.75
+   }
+  }
+ ]
+}

@@ -13,12 +13,13 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords, duration, r2 } from '../../core/src/index.ts';
+import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords, resolveAnchor, duration, r2 } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
 import { compileDirection, opSpan, script, sentenceSegments, validateDirection, type BeatResult, type Direction } from './direction.ts';
 import { understandSources, combinedUnderstanding, creativeSourcePlan } from './creative-sources.ts';
 import type { LongformPlan } from '../../story/src/longform.ts';
+import { REORDERED } from '../../story/src/creative.ts';
 import { authFrom, assertRequirement, capability, captureFor, requirementsFrom, verifyAcquired, verifyDeclaredOcr, type Acquisition, type Requirement } from './acquire.ts';
 import { describeAsset } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
@@ -33,12 +34,15 @@ import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } f
 import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy, type CaptionConstraint } from '../../story/src/director.ts';
 import { presenterBox, type Design } from '../../story/src/treatments.ts';
 import { STYLE_PROFILES } from '../../story/src/presets.ts';
-import { understand, mergeUnderstanding, type ExternalUnderstanding, type StructuredGoal } from '../../story/src/understanding.ts';
+import { understand, mergeUnderstanding, validateUnderstanding, discoverOpportunities, semanticRequest, type ExternalUnderstanding, type Segment, type StructuredGoal } from '../../story/src/understanding.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { computeShotMatch } from '../../render/src/color.ts';
 import { grayFrame } from '../../render/src/design-qa.ts';
 import { reviewFrames } from '../../render/src/render.ts';
 import { captureUrl } from '../../media/src/capture.ts';
+import { planCamera, cameraOps, maxCameraScale, frameFocus } from '../../story/src/camera.ts';
+import { visualStory, directionFromBriefs, type VisualBrief } from '../../story/src/visual-research.ts';
+import { demoBeat, demoCaptureOptions, demoFailures, stepTimes, validateDemoBrief } from './demo.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { scoreSentence, sentences, keywords, extractEmphasisWords, computeWordProsody } from '../../speech/src/analyze.ts';
 
@@ -63,7 +67,9 @@ export interface HouseStyle {
   sfx?: boolean;
 }
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique';
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique' | 'demo';
+  /** action:"demo": a frame.demo/1 brief (semantic steps on an authorized page, each tied to a spoken phrase). */
+  demo?: unknown;
   /** Profile names to compare for action:"variants" (e.g. ["editorial","bold","minimal"]), with optional preview render. */
   profiles?: string[]; render?: boolean;
   /** Phase 13 fulfill / ad-hoc capture: requirement id, file path, or authorized URL (plus selector/title/tags/hosts). */
@@ -117,6 +123,10 @@ export interface Production {
   /** Creative direction and external understanding persisted in the production. */
   direction?: Direction; directionResults?: BeatResult[];
   externalUnderstanding?: ExternalUnderstanding;
+  /** Motivated camera plan (#102). */
+  camera?: import('../../story/src/camera.ts').CameraPlan;
+  /** Per-segment visual storytelling briefs (#58). */
+  visualBriefs?: VisualBrief[];
   externalCritique?: Finding[];
   externalCritiqueRev?: number;
   headDrift?: { at: string; stage: Stage; manualRev: number; baseRev: number; note: string };
@@ -135,7 +145,10 @@ const now = () => new Date().toISOString();
 function strategySection(st: Stage, s?: Strategy): unknown {
   if (!s) return null;
   switch (st) {
-    case 'roughcut': return [s.pacing, s.ratio, s.target];
+    // The plan is built here from the understanding's opportunities and the story decision: a revised understanding
+    // (e.g. a model's restraint or dependencies) must rebuild it, and everything downstream.
+    case 'roughcut': return [s.pacing, s.ratio, s.target, s.story ? [s.story.structure, s.story.ranges] : null,
+      s.understanding ? hashOf([s.understanding.opportunities.map((o) => [o.kind, o.at, o.priority, o.need?.query ?? null, o.need?.found?.asset ?? null]), (s.understanding.segments ?? []).map((g) => [g.id, g.purpose.label, g.meaning ?? null])]) : null];
     case 'assets': return s.assets;
     case 'motion': return [s.graphics, s.ratio, s.sfx, s.framing, 'cues-v1'];
     case 'fine': return [s.zooms, s.jumpCuts, s.captions, s.effectBudgetPerMinute, s.graphics.allowed, s.transitions, 'temporal-v1'];
@@ -150,7 +163,7 @@ function stageHash(pr: Production, st: Stage, upstream: string, lib = '', trSig 
   const dir = pr.direction ? hashOf(pr.direction) : null;
   const extU = pr.externalUnderstanding ? hashOf(pr.externalUnderstanding) : null;
   const rel: Partial<Record<Stage, unknown>> = {
-    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, 'creative-sources-v1'],
+    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, typeof pr.direction?.structure === 'string' ? pr.direction.structure : null, 'creative-sources-v1'],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
     // Phase 15: a multi-source rough cut depends on the long-form plan's operations (a chapter revision changes them).
@@ -210,7 +223,7 @@ export function itemsFor(stage: Stage, plan: EditPlan, s: Strategy, minutes: num
   // Phase 11: an essential supporting visual (a genuine capture of what is being described) is content-driven and
   // survives a genre policy without assets; decorative ones follow the policy.
   if (stage === 'assets') return s.assets.allowed ? pick(['asset']) : pick(['asset']).filter((i) => i.priority === 'essential');
-  if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => i.ops[0]?.op === 'scene' || s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
+  if (stage === 'motion') return [...(s.graphics.allowed ? pick(['graphic']).filter((i) => (i.family ? s.graphics.kinds.includes(i.family) : i.ops[0]?.op === 'scene') || s.graphics.kinds.includes(String(i.ops[0]?.preset))) : []), ...pick(['reframe'])];
   if (stage === 'fine') {
     const zoomCap = Math.floor(s.zooms.perMinute * Math.max(0.5, minutes));
     const moments = s.zooms.allowed ? pick(['moment']).sort((a, b) => b.confidence - a.confidence).slice(0, zoomCap) : [];
@@ -244,7 +257,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     pr = { schema: PRODUCTION_SCHEMA, id, created: now(), updated: now(), asset: inp.asset, genre: inp.genre, ...(inp.goal && { goal: inp.goal }), constraints: inp.constraints ?? {}, ...(inp.reference && { reference: inp.reference }), overrides: inp.overrides ?? {}, stages: Object.fromEntries(STAGES.map((s) => [s, { status: 'pending' }])) as Production['stages'], history: [{ at: now(), event: 'start' }] };
     if (inp.assets && inp.assets.length > 1) pr.assets = [...inp.assets];
     if (inp.direction) pr.direction = validateDirection(inp.direction);
-    if (inp.understanding) pr.externalUnderstanding = inp.understanding as ExternalUnderstanding;
+    if (inp.understanding) pr.externalUnderstanding = validateUnderstanding(inp.understanding);
     if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
@@ -391,12 +404,42 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     }
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
+    if (action === 'demo') {
+      // #3/#24: a semantic demonstration brief → a verified, speech-choreographed capture → a ui beat in the direction.
+      const auth = authFrom((pr.constraints as { capture?: unknown }).capture) ?? (inp.hosts?.length ? authFrom({ hosts: inp.hosts }) : undefined);
+      if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
+      const brief = validateDemoBrief(inp.demo, auth.hosts);
+      if (!(await p.manifest()).head) throw new TmepError('E_STATE', 'a demonstration is timed to the edit: run the production to "roughcut" first');
+      const tl0 = await p.timeline();
+      const tlw = timelineWords(tl0, await api.transcriptsFor(p, tl0.clips.map((cl) => cl.src)));
+      const times = stepTimes(brief, (a) => resolveAnchor(tl0, tlw, a).t);
+      const dir = path.join(p.root, '.tmep', 'acquired');
+      const out = path.join(dir, `demo-${hashOf(brief).slice(0, 12)}-${Date.now().toString(36)}.mp4`);
+      const c = await captureUrl(brief.url, out, demoCaptureOptions(brief, times, { hosts: auth.hosts, ...(auth.viewport && { viewport: auth.viewport }), ...(auth.deviceScaleFactor && { deviceScaleFactor: auth.deviceScaleFactor }), ...(auth.mobile !== undefined && { mobile: auth.mobile }), ...(auth.colorScheme && { colorScheme: auth.colorScheme }), ...(auth.redact?.length && { redact: auth.redact }) }));
+      const failures = demoFailures(brief, c);
+      const probe = failures.length ? undefined : await describeAsset(c.file, {}, 'probe').catch(() => undefined);
+      const rejected = failures.length ? failures : !probe ? ['captured file unreadable'] : await verifyAcquired((await ffmpegInfo()).ffmpeg, c.file, (await api.readLibrary(p)).entries, probe);
+      if (rejected.length) { await fsp.rm(c.file, { force: true }).catch(() => undefined); pr.history.push({ at: now(), event: `demo rejected: ${rejected.join('; ')}`.slice(0, 300) }); await writeJson(file(p.root, pr.id), pr, false); return { ok: 0, id: pr.id, rejected, steps: c.steps ?? [] }; }
+      const added = await api.library({ ...ctx, ...(ctx.mediaRoots && { mediaRoots: [...ctx.mediaRoots, p.root] }) }, { action: 'add', paths: [c.file], meta: {
+        kind: 'video', title: brief.title ?? (c.title || new URL(c.finalUrl).hostname), tags: [...new Set([...(pr.constraints.product ? [pr.constraints.product.toLowerCase()] : []), 'demo'])],
+        provenance: 'screen-capture', genuine: true, ...(c.regions?.length && { regions: c.regions }), ...(c.markers?.length && { markers: c.markers }),
+        licence: { id: 'screen-capture', source: c.finalUrl },
+        acquisition: { method: 'browser', source: c.finalUrl, production: pr.id, authenticity: 'captured', title: c.title, at: now(), brief: hashOf(brief), steps: c.steps },
+      } as never }) as { added?: { id: string }[] };
+      const libId = added.added?.[0]?.id;
+      if (!libId) throw new TmepError('E_MEDIA', 'the demonstration capture could not be added to the library');
+      const beatId = `demo-${hashOf(brief.url + JSON.stringify(brief.steps.map((x) => x.target ?? x.do))).slice(0, 8)}`;
+      const beat = demoBeat(brief, c, times, libId, beatId);
+      const prevDir = pr.direction ?? { schema: 'frame.direction/2', beats: [] } as unknown as Direction;
+      pr.direction = validateDirection({ ...prevDir, beats: [...prevDir.beats.filter((x) => x.id !== beatId), beat] });
+      pr.history.push({ at: now(), event: `demo ${beatId}: ${brief.steps.length} verified step(s) from ${c.finalUrl} as ${libId}` });
+    }
     if (action === 'revise') {
       if (inp.constraints) pr.constraints = { ...pr.constraints, ...inp.constraints };
       if (inp.overrides) pr.overrides = { ...pr.overrides, ...inp.overrides };
       if (inp.goal) pr.goal = inp.goal;
       if (inp.direction !== undefined) { if (inp.direction === null) delete pr.direction; else pr.direction = validateDirection(inp.direction); }
-      if (inp.understanding !== undefined) { if (inp.understanding === null) delete pr.externalUnderstanding; else pr.externalUnderstanding = inp.understanding as ExternalUnderstanding; }
+      if (inp.understanding !== undefined) { if (inp.understanding === null) delete pr.externalUnderstanding; else pr.externalUnderstanding = validateUnderstanding(inp.understanding); }
       pr.history.push({ at: now(), event: `revise ${JSON.stringify({ constraints: inp.constraints, overrides: inp.overrides })}`.slice(0, 300) });
     }
   }
@@ -445,9 +488,11 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         prosody = [];
       }
     }
+    // Words a model judged to carry the meaning come first (semantic emphasis), then lexical and prosodic stress.
+    const semantic = (pr.strategy?.understanding?.segments ?? []).flatMap((g) => g.meaning?.emphasis ?? []);
     const merged: string[] = [];
     const seen = new Set<string>();
-    for (const term of [...lex, ...prosody]) {
+    for (const term of [...semantic, ...lex, ...prosody]) {
       const k = term.toLowerCase();
       if (term.length >= 2 && !seen.has(k)) { seen.add(k); merged.push(term); }
       if (merged.length >= 12) break;
@@ -711,7 +756,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             : undefined;
         const understandingOpts = { product: pr.constraints.product, captions: capFlag, genre: pr.genre, ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }), ...(pr.goal && { goal: pr.goal }) };
         pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib, understandingOpts);
-        let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding);
+        // Model conclusions re-derive the opportunities (single source: from the merged segments and this footage).
+        const rederive = (lib0: typeof lib) => pr.assets ? undefined : (segs: Segment[]) => discoverOpportunities(segs, a, lib0, { products: understand(words, a, lib0, understandingOpts).products, ...(capFlag !== undefined && { captions: capFlag }), genre: pr.genre }).opportunities;
+        let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding, rederive(lib));
         // Phase 13: visual requirements; authorized browser capture fills open genuine needs automatically.
         const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
         const browser = auth ? await capability() : { available: false, why: 'no capture authorization (constraints.capture.hosts)' };
@@ -726,20 +773,24 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         if (captured) {
           const lib2 = (await api.readLibrary(p)).entries;
           pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib2, understandingOpts);
-          understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib2, understandingOpts), pr.externalUnderstanding);
+          understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib2, understandingOpts), pr.externalUnderstanding, rederive(lib2));
           const prevAcq: Acquisition = { requirements: reqs, updated: now() };
           reqs = requirementsFrom(understanding.opportunities, prevAcq, { production: pr.id, browser, ...(auth && { capture: auth }) });
           for (const r of reqs) if (r.status === 'satisfied' && prevAcq.requirements.find((x) => x.id === r.id)?.attempts.some((t) => t.result.startsWith('acquired'))) r.status = 'acquired';
           libSigV = await libSig();
         }
         pr.acquisition = { requirements: reqs, updated: now() };
+        // #58: visual storytelling research per segment, recomputed with the understanding (and the library).
+        pr.visualBriefs = visualStory(understanding, (await api.readLibrary(p)).entries);
         if (pr.assets) {
           // Phase 15: the long-form plan over all sources (index, sync, takes, chapters, narrative order, strategies).
           const ch = (pr.constraints as { chapters?: { drop?: string[]; order?: string[] } }).chapters ?? {};
           const lf = await buildLongform(p, { assets: pr.assets, analyses, words: wordsBy, ...(ch.drop && { drop: ch.drop }), ...(ch.order && { order: ch.order }) });
           pr.longform = lf.plan; pr.longformOps = { keep: lf.keep };
         }
-        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: pr.constraints }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
+        // A director's named structure (e.g. "cold-open") selects among the story candidates like an approved one.
+        const dirNamed = typeof pr.direction?.structure === 'string' ? { structure: pr.direction.structure } : {};
+        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: { ...pr.constraints, ...dirNamed } }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
         // Duration-weighted multi-source captionBand vote when multiple video sources exist.
         if (pr.assets && pr.assets.length > 1) {
           let upperSec = 0, lowerSec = 0;
@@ -820,7 +871,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
         const story = s.story?.ranges.length ? s.story : undefined;
-        const fit = story ? (story.structure === 'hook-first' ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
+        const fit = story ? ((REORDERED as readonly string[]).includes(story.structure) ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
         retain.ops[0]!.ranges = fit.ranges;
         // A production starts from its own rough cut: overlays left by an earlier production in this project are removed.
         const prevTl = await p.timeline().catch(() => undefined);
@@ -986,6 +1037,31 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const mine = new Set(directed?.transitionClips ?? []);
           for (const d of ds) if (pr.direction?.transitions !== 'director' && !d.ops.some((o) => mine.has(String(o.clip)))) ops.push(...d.ops);
           pr.temporal = { ...(pr.temporal ?? { cues: [], cueSkips: [] }), boundaries: bs, transitions: ds };
+        }
+        if (st === 'fine' && s.zooms.allowed && (pr.direction?.camera ?? pr.constraints.camera) === 'motivated') {
+          // #102: motivated camera moves replace the punch-in schedule.
+          for (let k = ops.length - 1; k >= 0; k--) if (ops[k]!.op === 'punch') ops.splice(k, 1);
+          const tl0 = await p.timeline();
+          const placed0 = layout(tl0);
+          const srcWords = pr.assets ? wordsBy : { [pr.asset]: words };
+          const tlw = timelineWords(tl0, srcWords as never);
+          const segs = (s.understanding?.segments ?? []).flatMap((g) => {
+            const src = (g as { source?: string }).source ?? pr.asset;
+            const ws = tlw.filter((w) => w.src === src && (srcWords as Record<string, { s: number }[]>)[src]?.[w.i] && (srcWords as Record<string, { s: number }[]>)[src]![w.i]!.s >= g.t0 - 0.01 && (srcWords as Record<string, { s: number }[]>)[src]![w.i]!.s <= g.t1 + 0.01);
+            if (!ws.length) return [];
+            const preserve = (s.understanding?.opportunities ?? []).some((o) => o.kind === 'preserve' && o.at[0] < g.t1 && o.at[1] > g.t0);
+            const key = ['hook', 'proof', 'claim'].includes(g.purpose.label) || !!g.meaning?.emphasis?.length;
+            return [{ t0: ws[0]!.s, t1: ws.at(-1)!.e, purpose: g.purpose.label, key, restraint: !!g.meaning?.restraint || preserve, screen: g.visible.showsScreen, ...(g.meaning?.takeaway && { why: `${g.purpose.label}: ${g.meaning.takeaway}` }) }];
+          }).sort((x, y) => x.t0 - y.t0);
+          const busy = (tl0.scenes ?? []).flatMap((sc) => typeof sc.spec.at === 'number' ? [[sc.spec.at, sc.spec.at + sc.spec.duration] as [number, number]] : []);
+          const pres = a.inferred.presenter;
+          const focus = pres ? { x: Math.round((pres.x + pres.w / 2) * 1000) / 1000, y: Math.round((s.framing.eyeline ?? pres.y + pres.h * 0.3) * 1000) / 1000 } : undefined;
+          const srcAsset = await p.asset(pr.asset);
+          const clipAssets = new Map<string, { w?: number; h?: number }>();
+          for (const q of placed0) if (!clipAssets.has(q.clip.src)) clipAssets.set(q.clip.src, await p.asset(q.clip.src));
+          const plan = planCamera(segs, { maxScale: maxCameraScale(srcAsset, tl0.settings), busy, perMinute: Math.max(2, s.zooms.perMinute), ...(focus && { focus }) });
+          ops.push(...cameraOps(plan, placed0, (f, c) => frameFocus(f, c, clipAssets.get(c.src) ?? srcAsset, tl0.settings)));
+          pr.camera = plan;
         }
         if (st === 'fine') {
           const dirCap = pr.direction?.captions;
@@ -1376,6 +1452,7 @@ function buildCaptionOp(
     ...(s.captions.font && { font: s.captions.font }),
     ...(s.captions.size !== undefined && { size: s.captions.size }),
     ...(s.captions.upper !== undefined && { upper: s.captions.upper }),
+    ...(dirCap?.engine && { engine: dirCap.engine }), ...(dirCap?.motion && { motion: dirCap.motion }), ...(dirCap?.highlight && { highlight: dirCap.highlight }),
   };
 }
 
@@ -1567,14 +1644,20 @@ function buildVisualPlan(pr: Production): Record<string, unknown> {
           shotHint: shotHintFor(o.kind, idx),
         };
       });
+  // Research per segment: takeaway, what is shown, what is missing, the decision and its ranked options (with beats).
+  const briefs = pr.visualBriefs ?? [];
+  const withBriefs = rows.map((row) => { const b = briefs.find((x) => x.segment === row.segment); return b ? { ...row, takeaway: b.takeaway, shown: b.shown, missing: b.missing, decision: b.decision, why: b.why, options: b.options.slice(0, 3), research: b.research } : row; });
+  const apply = directionFromBriefs(briefs);
   return {
-    visualPlan: rows,
+    visualPlan: withBriefs,
     summary: {
       total: rows.length,
       withVisualNeed: rows.filter((x) => x.visualNeed).length,
       matchedInLibrary: rows.filter((x) => x.libraryMatch).length,
       openCaptureNeeds: rows.filter((x) => x.captureCommand).length,
+      decisions: briefs.reduce<Record<string, number>>((acc, b) => ({ ...acc, [b.decision]: (acc[b.decision] ?? 0) + 1 }), {}),
     },
+    ...(apply.beats.length && { apply: { direction: apply, submit: `video_plan {mode:"produce", action:"revise", id:"${pr.id}", direction:<apply.direction, edited as you see fit>}` } }),
   };
 }
 
@@ -1589,12 +1672,18 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'opportunities') { const u = s?.understanding; return { summary: u?.summary ?? null, captions: u?.captions ?? null, products: u?.products ?? [], opportunities: (u?.opportunities ?? []).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose, treatment: o.treatment, confidence: o.confidence, ...(o.need && { need: o.need.describe, asset: o.need.found?.asset ?? null }) })) }; }
   if (name === 'chapters' || name === 'selection' || name === 'sources' || name === 'longform') return longformView(pr.longform, name);
   if (name === 'direction') return { direction: pr.direction ?? null, results: pr.directionResults ?? [] };
+  if (name === 'camera') return { camera: pr.camera ?? null, mode: pr.direction?.camera ?? pr.constraints.camera ?? 'punch' };
+  if (name === 'semantics') {
+    const u = s?.understanding;
+    if (!u?.segments?.length) throw new TmepError('E_STATE', 'no understanding yet', 'run the production to "strategy" first');
+    return semanticRequest({ ...u, segments: u.segments } as never, { id: pr.id, ...(pr.goal && { goal: pr.goal as never }) });
+  }
   if (name === 'temporal') { const t = pr.temporal; return { boundaries: t?.boundaries.length ?? 0, records: (t?.boundaries ?? []).map((b) => ({ t: b.t, role: b.role, sameShot: b.sameShot, lumaDelta: b.lumaDelta, motion: b.motion, camera: b.camera, sentenceEnd: b.sentenceEnd, speechAfter: b.speechAfter })), transitions: (t?.transitions ?? []).map((d) => ({ t: d.t, kind: d.kind, confidence: d.confidence, reason: d.reason, ...(d.alternatives.length && { alternatives: d.alternatives.map((x) => x.kind) }) })), cues: t?.cues ?? [], cueSkips: t?.cueSkips ?? [] }; }
   if (name === 'requirements') return { requirements: (pr.acquisition?.requirements ?? []).map((r) => ({ id: r.id, source: r.source, at: r.at, priority: r.priority, status: r.status, describe: r.describe, genuine: r.genuine, ...(r.asset && { asset: r.asset }), providers: r.providers.filter((v) => v.available).map((v) => v.name), ...(r.instructions && { instructions: r.instructions }), ...(r.attempts.length && { attempts: r.attempts.slice(-3) }) })) };
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | camera | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };

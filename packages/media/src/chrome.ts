@@ -74,7 +74,10 @@ export class ChromePage {
     p.proc = spawn(bin, args, { stdio: 'ignore', windowsHide: true });
     try {
       let port = 0;
-      for (let i = 0; i < 200 && !port; i++) {
+      // A cold start (first run, antivirus scan, busy CI runner) can take well over 10 s on Windows; wait up to 30 s of
+      // wall time for the debugging port, and stop at once if the browser exits.
+      const deadline = Date.now() + 30_000;
+      while (!port && Date.now() < deadline) {
         if (opts.signal?.aborted) throw new TmepError('E_CANCELLED', 'browser launch cancelled');
         await new Promise((r) => setTimeout(r, 50));
         const f = path.join(p.userDir, 'DevToolsActivePort');

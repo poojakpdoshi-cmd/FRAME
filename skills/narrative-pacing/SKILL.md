@@ -26,6 +26,8 @@ Use during rough-cut structuring (`storyDecision`, `chapters`, `Direction.struct
   `video_plan { mode: "produce", action: "status", id: "...", section: "script" }`.
 - Author explicit sentence sequence & dramatic pauses via `Direction.structure`:
   `structure: [{ "sentence": "v3:1" }, { "sentence": "v1:1", "hold": 0.4 }, { "sentence": "v1:2" }, { "sentence": "v5:1" }]`.
+- Opening alternatives: `status section:"ask"` lists `opening alternatives available` when the footage supports them. Name one with `direction.structure`: `"result-first"` (open on the result/payoff, then source order), `"demo-first"` (needs a span marked as a demonstration: a `demonstrate` segment, e.g. from your `frame.understanding/1`), `"cold-open"` (≤3.5 s teaser of the strongest later moment, then from the top; the moment plays again in place). They are never chosen automatically: choose them when the content's payoff or demo is the reason to watch, not by default. A line that refers back ("That is why…") is not opened on unless you mark it as the result.
+- Speed and holds without touching speech: `speed` beats `{at, d, rate}` only remap the largest speech-free stretch in their span (eased in and out) and are refused over continuous speech; `freeze` beats `{at, d, title}` hold the frame silently under a kinetic title.
 - Define distinct tonal sections via `Direction.sections`:
   `sections: [{ "id": "hook", "title": "Hook", "startSentence": "v3:1", "profile": "bold" }, { "id": "demo", "title": "Live Demo", "startSentence": "v1:1", "profile": "tech" }]`.
 

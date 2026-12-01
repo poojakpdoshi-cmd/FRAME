@@ -1,3 +1,4 @@
+import { applyChoreography } from './choreography.ts';
 import { createRequire } from 'node:module';
 import {
   duration, ease, formatIssues, KEY_PROPS, layout, resolveAnchor, sampleKeys, TmepError, validateKeys, visualSceneSchema,
@@ -10,7 +11,7 @@ import { iconSvgPath, poly, rect, signedArea } from './icons.ts';
 import { parseAccentMarkup, pathBounds, wrapMeasuredText, progressAt, type DrawKey, type VectorLayer, type VectorRun } from './vector.ts';
 import { motionPolyline, pointAt, prepareMorph } from './paths.ts';
 
-export interface SceneGraphic { id: string; at: number; d: number; ass: string; fx: Effect[]; z: number; camera?: Effect[] }
+export interface SceneGraphic { id: string; at: number; d: number; ass: string; fx: Effect[]; z: number; camera?: Effect[]; behind?: boolean }
 export interface CompiledScenes { layers: SceneGraphic[]; media: BRoll[]; fonts: ResolvedFont[]; vectors: VectorRun[]; clipFx?: { clip: string; fx: Effect }[] }
 export type SceneAssets = ReadonlyMap<string, { kind: string; dur: number; path?: string }>;
 export interface SceneDiagnostic {
@@ -223,9 +224,11 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         }
         continue;
       }
-      const spec = parsed.value;
-      if (spec.ratio && spec.ratio !== ratio) bad(`${entry.id}: scene aspect ratio does not match timeline`);
-      const [start, end] = sceneRange(tl, words, spec, (time) => { sceneStart = time; });
+      const spec0 = parsed.value;
+      if (spec0.ratio && spec0.ratio !== ratio) bad(`${entry.id}: scene aspect ratio does not match timeline`);
+      const [start, end] = sceneRange(tl, words, spec0, (time) => { sceneStart = time; });
+      // Choreography (#98) compiles to keys before anything reads them; "@anchors" resolve against the scene start.
+      const spec = applyChoreography(spec0, (v) => (typeof v === 'number' ? v : Math.round((resolveAnchor(tl, words, v).t - start) * 1000) / 1000), (msg) => bad(`${entry.id}: ${msg}`));
       const first = Math.round(start * fps), frames = Math.round((end - start) * fps);
       const styles = byId(spec.styles ?? [], 'style');
       const groups = byId(spec.groups ?? [], 'group');
@@ -340,6 +343,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           // The camera clock is scene-local, including time before this layer starts.
           const cameraFx: Effect[] | undefined = camera.length ? [{ type: 'kf', keys: camera.map((key) => ({ ...key, t: key.t - from / fps })) }] : undefined;
           const usesCanvas = layer.render === 'canvas'
+            || Boolean('backdrop' in layer && layer.backdrop)
             || Boolean(layer.motionPath || layer.reveal || layer.depth)
             // Motion blur is a Canvas feature: moving shapes and text use the Canvas path when it is on.
             || Boolean(spec.mblur && layer.keys?.length && layer.kind !== 'image' && layer.kind !== 'video')
@@ -433,9 +437,9 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               }
               const animAt = layer.anim ? resolveLocalT(tl, words, layer.anim.at, layerStart) : 0;
               const animOut = layer.anim?.out ? { ...layer.anim.out, at: resolveLocalT(tl, words, layer.anim.out.at, layerStart) } : undefined;
-              const spokenTimes = layer.anim?.by === 'spoken'
-                ? words.filter((w) => w.e >= at && w.s <= at + d).map((w) => Math.max(0, Math.round((w.s - at - 0.04) * 1000) / 1000))
-                : undefined;
+              const spokenWords = layer.anim?.by === 'spoken' ? words.filter((w) => w.e >= at && w.s <= at + d) : undefined;
+              const spokenTimes = spokenWords?.map((w) => Math.max(0, Math.round((w.s - at - 0.04) * 1000) / 1000));
+              const spokenEnds = spokenWords?.map((w) => Math.max(0, Math.round((w.e - at) * 1000) / 1000));
               paths.set(layerIndex, {
                 id, z,
                 layer: {
@@ -443,7 +447,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                   stroke: 0, glow: 0, color: style?.color ?? '#FFFFFF', cap: 'round',
                   ...(layer.gradient && { gradient: layer.gradient }),
                   ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
-                  ...(layer.anim && { textAnim: { ...layer.anim, from: layer.anim.from ?? { o: 0, y: 0.35 }, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes }) } }),
+                  ...(layer.anim && { textAnim: { ...layer.anim, from: layer.anim.from ?? { o: 0, y: 0.35 }, at: animAt, out: animOut, ...(spokenTimes?.length && { wordTimes: spokenTimes, wordEnds: spokenEnds }) } }),
                   textSpec: {
                     text: layer.text, fontName: font.name, fontFile: font.file, fontSize,
                     bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper,
@@ -493,7 +497,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               text = `{\\an7\\pos(${(w - width) / 2},${(h - height) / 2})\\p1\\c${color}}${drawing}{\\p0}`;
             }
             doc.add({ start: 0, end: d, style: styleName, text });
-            out.layers.push({ id, at, d, ass: doc.toString(), fx: effects, z, ...(cameraFx && { camera: cameraFx }) });
+            out.layers.push({ id, at, d, ass: doc.toString(), fx: effects, z, ...(cameraFx && { camera: cameraFx }), ...(spec.behind && { behind: true }) });
           }
           return [{ layer, from, to, fx, box: corners(width, height), ...(motion && { motion }) }];
         } catch (e) {
@@ -503,18 +507,30 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         }
       });
       // One raster overlay per run of consecutive path layers keeps draw order and z between other layers.
-      let run: { id: string; z: number; members: VectorLayer[] } | undefined;
+      let run: { id: string; z: number; members: VectorLayer[]; backdrop?: VectorRun['backdrop'] } | undefined;
       const flush = () => {
         if (!run) return;
         const lo = Math.min(...run.members.map((m) => m.from)), hi = Math.max(...run.members.map((m) => m.to));
         out.vectors.push({ id: run.id, at: (first + lo) / fps, d: (hi - lo) / fps, frames: hi - lo, z: run.z, w, h, fps,
           camera, sceneFrame: lo, layers: run.members.map((m) => ({ ...m, from: m.from - lo, to: m.to - lo })),
-          ...(spec.mblur && { mblur: spec.mblur }), ...(spec.focus && { focus: spec.focus }) });
+          ...(spec.mblur && { mblur: spec.mblur }), ...(spec.focus && { focus: spec.focus }), ...(spec.behind && { behind: true }), ...(run.backdrop && { backdrop: run.backdrop }) });
         run = undefined;
       };
+      // Peak alpha of a fill (hex #RRGGBBAA or gradient stops), so a translucent glass still masks its blur at full strength.
+      const alphaOf = (c?: string) => (c && c.length === 9 ? parseInt(c.slice(7, 9), 16) / 255 : 1);
       for (let i = 0; i < spec.layers.length; i++) {
         const p = paths.get(i);
         if (!p) { flush(); continue; }
+        const src = spec.layers[i]!;
+        const bd = 'backdrop' in src ? src.backdrop : undefined;
+        if (bd) {
+          // A material layer is its own run: the renderer blurs what is beneath it, masked by its own alpha.
+          flush();
+          const g = 'gradient' in src && src.gradient ? Math.max(...src.gradient.stops.map((st) => alphaOf(st.color))) : alphaOf('fill' in src ? src.fill : undefined);
+          run = { id: p.id, z: p.z, members: [p.layer], backdrop: { blur: bd.blur, saturate: bd.saturate, brighten: bd.brighten, gain: Math.round(Math.min(64, 1 / Math.max(1 / 255, g * src.opacity)) * 1000) / 1000 } };
+          flush();
+          continue;
+        }
         run ??= { id: p.id, z: p.z, members: [] };
         run.members.push(p.layer);
       }

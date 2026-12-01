@@ -29,3 +29,13 @@ Apply when turning raw narration, multi-clip footage, or written scripts into cl
 
 ## Expected Result & Verification
 Every narrative beat flows logically from hook through proof to closing CTA without redundant overlays or unillustrated product claims. Review `section: "script"` and `section: "opportunities"` and verify rendered frames via `video_inspect { what: "review" }`.
+
+## Visual research per segment (#58)
+`section:"visual-plan"` gives each segment:
+- the takeaway (yours when you supplied one, else heuristic);
+- what the footage already shows (measured) and what is missing;
+- a decision with its reason: keep-footage, genuine capture (or a request for one), procedural explanation, relevant library media, a metaphor to compose, caption emphasis, or none;
+- ranked options carrying ready `frame.direction/2` beats;
+- `apply`: a direction of the decided beats.
+
+Submit `apply.direction` as-is or edited. Diagram nodes follow the spoken (causal) order. A stat uses the figure that carries the claim (a ratio, not a resolution like "4K"). Library media must cover the concept's own words: an energy-drink ad does not illustrate cellular energy. A genuine need is never filled by a stand-in.

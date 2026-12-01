@@ -30,3 +30,16 @@ Apply whenever orchestrating multi-layer compositions (`compose`, `scene`, `spli
 
 ## Expected Result & Verification
 Layers assemble in clear cause-and-effect order, draw the viewer's eye through one trajectory, hold steady during peak comprehension, and exit cleanly without jarring overlap. Inspect entrance/mid/exit timestamps via `video_inspect { what: "review" }`.
+
+## Choreography intent (`choreography`, #98)
+Write the phrase, not the keys. FRAME compiles the phrase into keyframes. It is verified frame by frame on encoded video: a monotonic rise, overshoot, settle exactly at rest, and contact on the word within 2 frames.
+```json
+{"op":"scene","spec":{"v":1,"at":"@results","duration":3,"layers":[{"id":"card",...},{"id":"label",...},{"id":"icon",...}],
+ "choreography":[{"lead":"card","follow":["label","icon"],"from":"below","at":"@now","land":true,"d":0.6,
+   "energy":"standard","overshoot":0.1,"drag":0.4,"overlap":0.55,"anticipate":0,"camera":"nudge"}]}}
+```
+- **Hierarchy:** the lead moves first. Followers start (1 − overlap)·d later, travel a little farther, overshoot more (`drag` = follow-through) and settle later. Exits reverse the order: secondary elements leave first.
+- **`land`:** the lead's *contact* (its first arrival at rest, computed from the actual easing) falls on the spoken word. Animators sync the hit, not the start.
+- **Character:** `energy` gentle / standard / snappy, or `ease` (Bézier or spring) for the main motion. `anticipate` winds up against the direction (exits, emphasis). `emphasis` pulses the lead, with a smaller, later sympathetic pulse on the followers.
+- **Camera:** `nudge` / `push` respond on landing.
+- **Do not:** choreograph every element of every scene, stack three overshoots in one frame, or animate where the content asks for stillness (restraint). A layer that already has hand-written `keys` is refused: choreograph it or key it, not both.

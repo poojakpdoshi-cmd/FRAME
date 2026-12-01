@@ -24,5 +24,21 @@ Use when combining multi-track visuals, split screens, PIP windows, shape/bezier
 - Always verify explicit integer `z` stacking when layering `broll`, `pip`, and `VisualScene` overlays (`broll` defaults to `0`, scenes layer above footage).
 - Keep `mblur` sample counts (`2..8`) modest so render budgets stay crisp without smearing text.
 
+## Subject mattes: text and graphics behind the person
+`behind:true` on a direction beat, or on a scene spec, draws that graphic BEHIND the on-screen person. FRAME computes a neural matte (MediaPipe selfie segmenter, pinned model, temporally stabilized, soft edges), runs it through the clip's own timing and framing, and re-composites only the original subject pixels on top. The background and the person's appearance are never changed.
+- **Use it for:** a hero title or section word that the person stands in front of (depth, a magazine-cover feel), a large number behind a presenter, or a light-leak shape between the person and the backdrop.
+- **Avoid it for:**
+  - running text, captions, product UI or anything the viewer must read in full;
+  - group shots (the matte covers every person);
+  - fast movement across the text (the occlusion jitters).
+- **Composition:** place the word so the person hides at most about a third of it. Hidden letters must not change the reading ("ORBIT" behind a head still reads; a hidden "NOT" would invert the meaning). Hold it 1.5–3 s at a section start, not under continuous speech.
+- **Failure patterns:**
+  - the key word fully hidden;
+  - behind-text on every section (it becomes a gimmick);
+  - a low-contrast word with a matte edge cutting through it;
+  - assuming it worked without checking the render notes.
+
+**Verification:** the render response carries `mattes:n` when a matte was used. `notes` explains any fallback: no model or runtime means the graphic is drawn in front, never faked with a rectangle. Inspect a frame mid-beat: letters must stop cleanly at the person's edge and stay visible over the background.
+
 ## Required Validation
 Run `video_inspect {what:"review"}` on split-screen, PIP, mask-reveal, and perspective transitions to check edge feathering, alpha clean-up, and subject clearance.

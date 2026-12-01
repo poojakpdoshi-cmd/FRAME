@@ -130,12 +130,18 @@ export interface TextAnimSpec {
   anticipate?: number;
   overshoot?: number;
   wordTimes?: number[];
+  /** End time of each spoken unit (layer-local s), for the active-word highlight. */
+  wordEnds?: number[];
+  /** The unit being spoken is emphasised: its own colour, a rounded pill behind it, and/or a scale lift. */
+  highlight?: { color?: string; box?: string; scale?: number };
   from: UnitPoseSpec;
   out?: { at: number; stagger: number; d: number; e?: Ease; to: UnitPoseSpec };
 }
 
 export interface VectorRun {
   id: string;
+  /** Composited behind the on-screen subject (person matte). */
+  behind?: boolean;
   at: number;
   d: number;
   frames: number;
@@ -148,6 +154,8 @@ export interface VectorRun {
   layers: VectorLayer[];
   mblur?: { samples: number; shutter: number };
   focus?: { depth: number; blur: number };
+  /** Material: the renderer blurs the composite beneath this run, masked by the run's alpha × gain (#130). */
+  backdrop?: { blur: number; saturate: number; brighten: number; gain: number };
 }
 
 const require = createRequire(import.meta.url);
@@ -323,6 +331,9 @@ export function morphAt(morph: NonNullable<VectorLayer['morph']>, t: number): Mo
 let segmenters: Record<string, Intl.Segmenter> | undefined;
 function textUnits(line: string, by: TextAnimSpec['by']): { text: string; index: number }[] {
   if (by === 'line') return [{ text: line, index: 0 }];
+  // Spoken units are the transcript's words: whitespace-delimited, punctuation attached ("today." is one word with
+  // one spoken time), so the n-th unit always matches the n-th spoken word.
+  if (by === 'spoken') return [...line.matchAll(/\S+/g)].map((m) => ({ text: m[0], index: m.index! }));
   const g = by === 'char' ? 'char' : 'word';
   segmenters ??= { char: new Intl.Segmenter(undefined, { granularity: 'grapheme' }), word: new Intl.Segmenter(undefined, { granularity: 'word' }) };
   return [...segmenters[g]!.segment(line)].map((x) => ({ text: x.segment, index: x.index }));
@@ -500,6 +511,11 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
     c.textBaseline = 'bottom';
     c.fillText(`${fmtNum(Math.round(d.value * p))}${spec.unit}`, cx, bottom - barH - 6);
   }
+}
+
+function traceRound(c: { beginPath(): void; moveTo(x: number, y: number): void; arcTo(x1: number, y1: number, x2: number, y2: number, r: number): void; closePath(): void }, x: number, y: number, w: number, h: number, r: number): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  c.beginPath(); c.moveTo(x + rr, y); c.arcTo(x + w, y, x + w, y + h, rr); c.arcTo(x + w, y + h, x, y + h, rr); c.arcTo(x, y + h, x, y, rr); c.arcTo(x, y, x + w, y, rr); c.closePath();
 }
 
 export function drawVectorFrame(
@@ -718,20 +734,31 @@ export function drawVectorFrame(
           const lineBase = lineOffsets[li] ?? 0;
           for (const u of textUnits(line, A.by)) {
             if (!u.text.trim()) continue;
+            const k = ui;
             const pose = unitPose(A, ui++, t, ts.fontSize);
-            state.push(pose.o, pose.x, pose.y, pose.s, pose.r);
+            // Active-word highlight: the unit being spoken right now (between its start and end time).
+            const H = A.highlight, ws = A.wordTimes?.[k], we = A.wordEnds?.[k];
+            const active = !!H && ws !== undefined && we !== undefined && t >= ws && t < Math.max(we, ws + 0.08);
+            state.push(pose.o, pose.x, pose.y, pose.s, pose.r, active ? 1 : 0);
             if (pose.o <= 0.001) continue;
             const uw = c.measureText(u.text).width;
             const prev = line[u.index - 1];
             const ux = x0 + (u.index === 0 || prev === undefined || /\s/.test(prev)
               ? c.measureText(line.slice(0, u.index)).width
               : c.measureText(line.slice(0, u.index + u.text.length)).width - uw);
-            const unitCol = accentMask[lineBase + u.index];
+            const unitCol = active && H?.color ? H.color : accentMask[lineBase + u.index];
             c.save();
             c.globalAlpha *= Math.min(1, pose.o);
             c.translate(ux + uw / 2 + pose.x, y + pose.y);
             if (pose.r) c.rotate((pose.r * Math.PI) / 180);
-            if (pose.s !== 1) c.scale(pose.s, pose.s);
+            const sc = pose.s * (active && H?.scale ? H.scale : 1);
+            if (sc !== 1) c.scale(sc, sc);
+            if (active && H?.box) {
+              const padX = ts.fontSize * 0.16, padY = ts.fontSize * 0.08, bh2 = ts.fontSize * 1.05 + padY * 2;
+              c.fillStyle = H.box;
+              traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.28);
+              c.fill();
+            }
             paintText(u.text, -uw / 2, 0, unitCol);
             c.restore();
           }

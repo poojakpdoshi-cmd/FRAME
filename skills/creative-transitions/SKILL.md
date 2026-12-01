@@ -28,5 +28,22 @@ Apply when connecting clips across scene boundaries, time skips, speaker switche
   `{ "op": "jcut", "clip": "c2", "lead": 0.35 }`.
 - Continuous-speech section pivot (no `xfade`): pair `{ "kind": "shot", "shot": "close", "at": "@section" }` with `{ "kind": "chapter", "title": "Part 2", "at": "@section", "d": 1.8 }`.
 
+## Section changes inside continuous speech
+A new point that starts mid-take, with no cut in the audio, still deserves a visual change. Use the `section` beat (`at` = the first words of the new point):
+- **cut-in** (default; `to` 1.2, or `to:1` to return to the wide): an instant reframe held until the next section. It is the cleanest option for interviews and explainers.
+- **wipe:** an accent slam wipe that covers the frame for about 3 frames while the framing steps, with a soft swoosh (`quiet:true` silences it). Use it for energetic social edits and clear topic boundaries.
+- **band:** a horizontal band carrying a short section `title`. Use it for list-like content ("Step two").
+
+Rules:
+- At most one section change per 8–15 s; never on consecutive sentences.
+- Alternate tight and wide so the framing reads as structure rather than drift.
+- Respect `zooms:false`.
+- Skip on low-resolution sources where 1.2× would blur.
+
+**Verify on the preview:** the take stays one clip (no audio cut), the framing step is exact, and the wipe hides the step.
+
+## Freeze frame with a title
+`{kind:"freeze", at, d, title}` holds the frame (the audio pauses) and lands a kinetic title on it. Use it for a reveal, a "this is the moment" beat, or a reaction. Never use it in the middle of a sentence that needs its continuation.
+
 ## Expected Result & Verification
 Edits flow invisibly during dialogue, signal clear act transitions without flashy clichés, and never clip spoken syllables at cut boundaries. Verify zero `clipped-word` or `transition-repetition` findings in `video_inspect { what: "qa" }` and audit cut edges (`±0.3 s`) via `video_inspect { what: "review" }`.

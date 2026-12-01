@@ -33,5 +33,21 @@ Apply whenever speech captions (`captions` op / `direction.captions`) are active
   ```
 - Standalone edit op: `{ "op": "fix", "find": "stitch skins", "replace": "Stitch Skills" }`.
 
+## Animated captions (canvas engine)
+`direction.captions {engine:"canvas", motion, highlight, style}` renders captions as scene text locked to each word's spoken time. Pick by content, not habit:
+- **pop + box highlight:** energetic social or creator edits where the voice drives the pace. Use it for one production voice, not for interviews.
+- **rise, or reveal + color:** explainers and tutorials. The full line stays readable and the spoken word is marked, so viewers can read ahead.
+- **phrase (no per-word motion):** documentary, interview and emotional moments. Word-level motion would compete with the face.
+- **style none:** the picture or on-screen text already carries the message, or the piece is cinematic. Silence of text is a decision.
+
+**Failure patterns:**
+- a highlight on every word in a long caption (the eye ping-pongs) — keep pages ≤ 4–5 words with a highlight;
+- pop on slow, reflective speech;
+- accent colour also used by graphics in the same frame (the hierarchy collapses);
+- captions over a lower third or a product UI (use avoid zones and position);
+- emphasis on filler words.
+
+**Verify on the rendered preview:** words appear only once spoken; the pill sits on the spoken word and nothing remains in pauses beyond the page hold; no clipping at two lines.
+
 ## Expected Result & Verification
 Proper nouns spell accurately on screen, captions wrap smoothly on clause boundaries without overlapping faces or UI chrome, and colours belong to the production's typographic system. Verify zero `likely-misrecognition`, `caption-flash`, `captions-over-presenter`, and `caption-duplicates-title` findings via `video_inspect { what: "qa" }` + frame review.

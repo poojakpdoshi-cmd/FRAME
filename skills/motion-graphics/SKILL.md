@@ -19,6 +19,9 @@ Use to communicate ideas visually through hierarchy, purposeful motion, diagrams
 - **Camera & Depth**: `camera` keyframes with `cameraTarget: 'scene' | 'all'`, `depth` parallax, `mblur`, `focus` DoF, `groups` with `stagger` (`start|end|center|random`), `blend` modes, `reveal` wipes.
 - **Legacy `gfx`**: ASS presets (`title`, `stat`, etc.) remain supported; prefer `VisualScene`/story presets for pixel-accurate layout and collision avoidance.
 
+## Automatic graphics
+Spoken figures, lists, keywords, calls to action and a supplied title become scene compositions automatically (`stat_counter`, `kinetic_list`, `keyword_pop`, `end_card`, `kinetic_title`; `video_help {topic:"presets"}` → `automatic`), in the production's style profile and clear of the subject and captions. Genre graphics policies still apply. A figure that is not a plain number ("about ten") or text that cannot be laid out keeps the flat legacy preset, and the reason is in the plan item's evidence (production) or `summary.legacyGfx` (quick edit). `video_plan {graphicsEngine:"legacy"}` keeps the flat presets; an explicit `op gfx` is never converted. Graphics-only alpha exports carry the automatic graphics as their legacy equivalents (reported in `notes`).
+
 ## Craft Standards & Prohibitions
 - **Portraits need readable scale**: hero/title type `>= 80px` on 1080x1920 (`scale.hero >= 0.08`), head/body size ratio `>= 1.6x` (`flat-hierarchy` check), contrast `>= 3:1` (large) / `>= 4.5:1` (body).
 - **Do not stamp one plate everywhere**: vary `variant` (`bare`, `band`, `plate`) and treatment across sections (`template-repetition` check).
