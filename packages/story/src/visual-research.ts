@@ -61,9 +61,82 @@ function procedural(g: Segment, concepts: string[], takeaway: string): VisualOpt
     const items = text.replace(/^(first|so|and)\s*,?\s*/i, '').split(/,\s*(?:then\s+|and\s+(?:then\s+)?)?|\s+then\s+/i).map((x) => x.replace(/[.!?]+$/, '').trim()).filter((x) => x.length >= 3).slice(0, 6);
     if (items.length >= 2) return { approach: 'procedural', fit: 0.78, why: 'the steps read better as a sequence', beat: { at, kind: 'list', items: items.map((t) => ({ text: t.slice(0, 60), at: anchorFor(t) })), why: takeaway } };
   }
-  if (g.purpose.label === 'comparison') return { approach: 'procedural', fit: 0.6, why: 'two sides compared: a side-by-side makes the contrast immediate (the director writes the two sides)', beat: { at, kind: 'compare', compare: { leftTitle: 'Before', leftPoints: ['…'], rightTitle: 'After', rightPoints: ['…'] }, why: takeaway } };
+  if (g.purpose.label === 'comparison') {
+    const cmpSplit = /\b(?:vs\.?|versus|compared to|instead of|rather than|over)\b/i.exec(text);
+    const leftSide = cmpSplit ? text.slice(0, cmpSplit.index).trim().replace(/^[,.;:\s]+|[,.;:\s]+$/g, '') : concepts[0];
+    const rightSide = cmpSplit ? text.slice(cmpSplit.index + cmpSplit[0]!.length).trim().replace(/^[,.;:\s]+|[,.;:\s]+$/g, '') : concepts[1];
+    if (leftSide && rightSide) {
+      return {
+        approach: 'procedural',
+        fit: 0.72,
+        why: 'two alternatives contrasted: side-by-side comparison composed from the spoken sides',
+        beat: {
+          at,
+          kind: 'compare',
+          compare: {
+            leftTitle: leftSide.split(/\s+/).slice(-3).join(' ').slice(0, 40) || 'Option A',
+            leftPoints: [leftSide.slice(0, 72)],
+            rightTitle: rightSide.split(/\s+/).slice(0, 3).join(' ').slice(0, 40) || 'Option B',
+            rightPoints: [rightSide.slice(0, 72)],
+          },
+          why: takeaway,
+        },
+      };
+    }
+    if (concepts.length >= 2) {
+      return {
+        approach: 'procedural',
+        fit: 0.68,
+        why: 'contrast structured as multi-column composition without fixed coordinates',
+        beat: {
+          at,
+          kind: 'compose',
+          layout: g.visible.presenter ? 'band-top' : 'columns',
+          blocks: [
+            { kind: 'kicker', text: 'CONTRAST' },
+            { kind: 'headline', text: takeaway.slice(0, 60) || concepts.slice(0, 2).join(' vs ') },
+            { kind: 'list', items: concepts.slice(0, 4).map((c) => c.slice(0, 60)) },
+          ],
+          why: takeaway,
+        },
+      };
+    }
+    return undefined;
+  }
   if (g.purpose.label === 'cta') return { approach: 'procedural', fit: 0.7, why: 'close with the action', beat: { at, kind: 'end_card', title: text.replace(/[.!?]+$/, '').slice(0, 60), why: takeaway } };
-  if ((g.purpose.label === 'concept' || g.purpose.label === 'explain') && concepts.length >= 2) return { approach: 'procedural', fit: 0.72, why: 'the idea is a relation between parts: an animated diagram shows it', beat: { at, kind: 'steps', nodes: concepts.slice(0, 5).map((c) => c.slice(0, 40)), why: takeaway } };
+  if ((g.purpose.label === 'concept' || g.purpose.label === 'explain') && concepts.length >= 2) {
+    const isCycle = /\b(cycle|loop|feedback|repeat|iterat)/i.test(text) && concepts.length >= 3;
+    const isCompositional = /\b(layered|layers?|components?|modules?|pillars?|working together|architecture|ecosystem)\b/i.test(`${text} ${takeaway}`)
+      && !/\b(chain|turn .* into|leads?\s+to|causes?|triggers?|flows?\s+into|then|next|finally|step|stage|phase|cycle|loop|feedback)\b/i.test(text);
+    if (isCycle) {
+      return { approach: 'procedural', fit: 0.78, why: 'cyclic feedback concept rendered as circular relationship diagram', beat: { at, kind: 'steps', layout: 'cycle', nodes: concepts.slice(0, 5).map((c) => c.slice(0, 40)), why: takeaway } };
+    }
+    if (isCompositional) {
+      return {
+        approach: 'procedural',
+        fit: 0.74,
+        why: 'conceptual structure rendered as declarative multi-block composition',
+        beat: {
+          at,
+          kind: 'compose',
+          layout: g.visible.presenter ? 'band-top' : 'stack',
+          blocks: [
+            { kind: 'kicker', text: 'HOW IT WORKS' },
+            { kind: 'headline', text: takeaway.slice(0, 68) || concepts[0]!.slice(0, 68) },
+            { kind: 'list', items: concepts.slice(0, 4).map((c) => c.slice(0, 60)) },
+          ],
+          why: takeaway,
+        },
+      };
+    }
+    const isCausal = /\b(then|next|finally|leads?\s+to|causes?|triggers?|flows?\s+into|pipeline|stage|phase|before|after)\b/i.test(text);
+    return {
+      approach: 'procedural',
+      fit: 0.76,
+      why: isCausal ? 'causal sequence arranged chronologically (cause before effect)' : 'a diagram shows how the ideas connect',
+      beat: { at, kind: 'steps', layout: isCausal && concepts.length >= 3 ? 'timeline' : 'row', nodes: concepts.slice(0, 5).map((c) => c.slice(0, 40)), why: takeaway },
+    };
+  }
   if ((g.purpose.label === 'concept' || g.purpose.label === 'explain') && concepts.length === 1) return { approach: 'procedural', fit: 0.6, why: 'one idea to anchor: a keyword card', beat: { at: anchorFor(text, concepts[0]!.split(/\s+/)[0]), kind: 'keyword', title: concepts[0]!.slice(0, 40), why: takeaway } };
   return undefined;
 }

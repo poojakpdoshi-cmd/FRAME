@@ -1,0 +1,188 @@
+[
+  {
+    "id": "cache-pipeline-causal",
+    "category": "causal-diagram",
+    "sentences": [
+      {
+        "text": "When a user opens a workspace, the daemon hashes local snapshots before queueing remote workers.",
+        "purpose": "concept",
+        "act": "graphic",
+        "takeaway": "Local snapshot hashing precedes worker dispatch in the pipeline",
+        "concepts": [
+          { "text": "snapshot hashing", "importance": 0.9 },
+          { "text": "worker dispatch", "importance": 0.85 }
+        ],
+        "audience": "familiar",
+        "tone": "explanatory",
+        "emphasis": ["hashes", "snapshots"]
+      },
+      {
+        "text": "Otherwise stale jobs overwrite newer edits.",
+        "purpose": "explain",
+        "act": "none",
+        "dependsOn": 0,
+        "takeaway": "Explains why hashing prevents stale overwrites"
+      }
+    ]
+  },
+  {
+    "id": "memorial-restraint",
+    "category": "emotional-restraint",
+    "sentences": [
+      {
+        "text": "My grandfather kept three rusty wrenches above the stove until his hands stopped steadying them.",
+        "purpose": "narrative",
+        "act": "preserve",
+        "restraint": "intimate personal story; numbers are narrative detail, never pop-up stats",
+        "tone": "reflective"
+      },
+      {
+        "text": "We never threw any of them out.",
+        "purpose": "narrative",
+        "act": "preserve",
+        "dependsOn": 0,
+        "restraint": "quiet closing memory",
+        "tone": "tender"
+      }
+    ]
+  },
+  {
+    "id": "sync-tradeoff-compare",
+    "category": "comparison",
+    "sentences": [
+      {
+        "text": "Streaming HTTP chunks gives instant feedback versus waiting forty seconds for a monolithic zip archive.",
+        "purpose": "comparison",
+        "act": "graphic",
+        "takeaway": "Contrasts progressive chunk streaming with monolithic archive delays",
+        "concepts": [
+          { "text": "streaming HTTP chunks", "importance": 0.9 },
+          { "text": "monolithic zip archive", "importance": 0.85 }
+        ],
+        "tone": "analytical",
+        "emphasis": ["instant", "monolithic"]
+      }
+    ]
+  },
+  {
+    "id": "studio-intro-calm",
+    "category": "minimal-intro",
+    "product": "Harbor Audio",
+    "sentences": [
+      {
+        "text": "Welcome to the studio, today we're listening back to raw room mixes on Harbor Audio.",
+        "purpose": "identity",
+        "act": "none",
+        "takeaway": "Casual session opening with no speaker nameplate needed"
+      },
+      {
+        "text": "Watch how the spectrum analyzer drops across the noise shelf when the filter engages here.",
+        "purpose": "demonstrate",
+        "act": "visual",
+        "takeaway": "Needs the real Harbor Audio spectrum interface while filter engages",
+        "emphasis": ["spectrum", "filter"]
+      }
+    ]
+  },
+  {
+    "id": "podcast-crosstalk-cta",
+    "category": "podcast-closing",
+    "product": "Compiler Weekly",
+    "sentences": [
+      {
+        "text": "Benchmarks dropped p99 latency by forty two percent after eliminating per-frame allocations.",
+        "purpose": "proof",
+        "act": "graphic",
+        "takeaway": "Shows 42% p99 latency drop from benchmark evidence",
+        "emphasis": ["42%", "latency"]
+      },
+      {
+        "text": "Subscribe to Compiler Weekly and grab our profiling checklist in the show notes.",
+        "purpose": "cta",
+        "act": "cta",
+        "takeaway": "Closing podcast call to action"
+      }
+    ]
+  },
+  {
+    "id": "expert-concept-skip",
+    "category": "audience-calibration",
+    "sentences": [
+      {
+        "text": "We compute cosine similarity over L2-normalized eigenvectors in twenty lines of linear algebra.",
+        "purpose": "concept",
+        "act": "none",
+        "audience": "expert",
+        "takeaway": "Expert viewers know cosine similarity; avoid patronizing diagram"
+      }
+    ]
+  },
+  {
+    "id": "feedback-cycle-concept",
+    "category": "conceptual-cycle",
+    "sentences": [
+      {
+        "text": "Our feedback loop measures output loudness, compares against dialogue headroom, and adjusts gain recursively.",
+        "purpose": "concept",
+        "act": "graphic",
+        "takeaway": "Visualizes continuous loudness feedback loop",
+        "concepts": [
+          { "text": "measure loudness", "importance": 0.88 },
+          { "text": "compare headroom", "importance": 0.84 },
+          { "text": "adjust gain", "importance": 0.9 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ambiguous-soft-line",
+    "category": "uncertain-restraint",
+    "sentences": [
+      {
+        "text": "Sometimes everything clicks on the very first take when the lighting matches.",
+        "purpose": "statement",
+        "act": "none",
+        "takeaway": "Conversational observation needing no overlay"
+      }
+    ]
+  },
+  {
+    "id": "ordered-list-steps",
+    "category": "enumeration",
+    "sentences": [
+      {
+        "text": "First verify frame hashes, next stage clean stems, and finally master to minus fourteen LUFS.",
+        "purpose": "list",
+        "act": "graphic",
+        "takeaway": "Three-stage deterministic audio pipeline",
+        "emphasis": ["verify", "stage", "master"]
+      }
+    ]
+  },
+  {
+    "id": "hook-and-proof-order",
+    "category": "dependency-order",
+    "sentences": [
+      {
+        "text": "Before tuning a single knob, measure the raw room floor.",
+        "purpose": "statement",
+        "act": "none",
+        "takeaway": "Establish baseline measurement prerequisite"
+      },
+      {
+        "text": "How fast does that adaptive filter converge without smearing transients?",
+        "purpose": "hook",
+        "act": "none",
+        "dependsOn": 0,
+        "takeaway": "Question referencing the adaptive room-floor step"
+      },
+      {
+        "text": "Because the envelope only updates on silent gaps, transients stay crisp at zero point nine six crest.",
+        "purpose": "explain",
+        "act": "none",
+        "dependsOn": 1,
+        "takeaway": "Answer depends on the convergence question"
+      }
+    ]
+  }
+]

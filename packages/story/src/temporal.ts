@@ -27,7 +27,8 @@ export interface Boundary {
   /** Kind of boundary in narrative terms. */
   role: 'jump-cut' | 'continuity' | 'section-change' | 'reorder';
 }
-export type TreatmentKind = 'cut' | 'j-cut' | 'l-cut' | 'dissolve' | 'whip' | 'fade-through-black';
+import type { MatchCutAnalysis } from '../../media/src/matchcut.ts';
+export type TreatmentKind = 'cut' | 'j-cut' | 'l-cut' | 'dissolve' | 'whip' | 'matchcut' | 'fade-through-black';
 export interface TransitionDecision {
   boundary: number; t: number; to: string; from: string; kind: TreatmentKind; d: number; confidence: number; reason: string;
   alternatives: { kind: TreatmentKind; why: string }[]; ops: Record<string, unknown>[];
@@ -81,11 +82,23 @@ export function boundaryRecords(placed: PlacedLike[], analyses: Map<string, Foot
  * a row); a boundary that loses its visual treatment falls back to an audio bridge or a cut. Audio bridges ≤ 1 per 8 s.
  * Jump cuts inside continuous speech and cuts with speech running across them stay cuts.
  */
-export function decideTransitions(bs: Boundary[], o: { visual: boolean; minGap?: number; preferDissolve?: boolean } = { visual: true }): TransitionDecision[] {
+export function decideTransitions(bs: Boundary[], o: { visual: boolean; minGap?: number; preferDissolve?: boolean; matchCuts?: Record<string, MatchCutAnalysis> } = { visual: true }): TransitionDecision[] {
   const minGap = o.minGap ?? 6;
   type Cand = { kind: TreatmentKind; d: number; confidence: number; reason: string; ops: Record<string, unknown>[]; prio: number; alts: TransitionDecision['alternatives'] };
   const visual: (Cand | undefined)[] = bs.map((b) => {
     if (!o.visual || b.role === 'jump-cut' || b.role === 'continuity' || b.speechAcross) return undefined;
+    const mc = o.matchCuts?.[`${b.from}->${b.to}`] ?? o.matchCuts?.[`${b.from}:${b.to}`];
+    if (mc?.matched && mc.alignment) {
+      return {
+        kind: 'matchcut',
+        d: 0.12,
+        confidence: mc.confidence,
+        prio: 0.95,
+        reason: mc.reason,
+        ops: [{ op: 'matchcut', fromClip: b.from, toClip: b.to, mode: 'feature', d: 0.12, align: { out: mc.alignment.out, in: mc.alignment.in, confidence: mc.alignment.confidence, inliers: mc.alignment.inliers, method: mc.alignment.method } }],
+        alts: [{ kind: 'cut', why: 'plain cut drops the geometric continuity across frames' }],
+      };
+    }
     const ax = Math.abs(b.camera[0]), bx = Math.abs(b.camera[1]);
     if (b.lumaDelta >= 60) return { kind: 'dissolve', d: 0.3, confidence: 0.7, prio: 0.9, reason: `a ${Math.round(b.lumaDelta)}-level brightness jump at a section change: a short dissolve avoids a jarring flash`, ops: [{ op: 'transition', clip: b.to, type: 'fade', d: 0.3 }], alts: [{ kind: 'cut', why: 'the flash would read as an error' }, { kind: 'fade-through-black', why: 'heavier; marks a bigger break than the content has' }] };
     if (Math.sign(b.camera[0]) === Math.sign(b.camera[1]) && Math.max(ax, bx) >= 0.2 && Math.min(ax, bx) >= 0.1) return { kind: 'whip', d: 0.28, confidence: 0.6, prio: 0.6, reason: `the camera moves ${b.camera[0] < 0 ? 'right' : 'left'} on both sides (${b.camera[0]}, ${b.camera[1]} frame widths/s): the movement carries the cut`, ops: [{ op: 'transition', clip: b.to, type: b.camera[0] < 0 ? 'whip-pan-left' : 'whip-pan-right' }], alts: [{ kind: 'cut', why: 'a plain cut also works; the whip only rides the existing movement' }] };

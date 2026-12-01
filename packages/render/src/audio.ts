@@ -36,6 +36,7 @@ import { promises as fsp } from 'node:fs';
 import { type Timeline, type Placed, type AudioClipPost, type AudioMaster, type SpeedKey, TmepError, hashOf, exists, toPosix, speedRampSegments } from '../../core/src/index.ts';
 import { ffmpeg, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { run } from '../../media/src/exec.ts';
+import { denoiseAudioFile } from '../../media/src/audio-intel.ts';
 import type { MediaRef } from './graph.ts';
 import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 
@@ -544,7 +545,14 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
       buses.push('musd');
     } else buses.push('mus');
   }
-  if (tl.master?.roomTone !== undefined) {
+  if (tl.master?.roomToneMode === 'off') {
+    // Explicitly disabled.
+  } else if (tl.master?.roomToneFile) {
+    inputs.push('-stream_loop', '-1', '-i', tl.master.roomToneFile);
+    const bedDb = tl.master.roomToneBedDb ?? 0;
+    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS${bedDb !== 0 ? `,volume=${n3(bedDb)}dB` : ''},afade=t=in:d=0.04,afade=t=out:st=${n3(Math.max(0, total - 0.06))}:d=0.06[rt]`);
+    buses.push('rt');
+  } else if (tl.master?.roomTone !== undefined && tl.master.roomToneMode !== 'source') {
     const rtDb = Math.max(-80, Math.min(-25, tl.master.roomTone));
     g.push(`anoisesrc=c=pink:r=${SR}:s=11,highpass=f=85,lowpass=f=1800,atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(rtDb)}dB[rt]`);
     buses.push('rt');
@@ -577,7 +585,7 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
   }
   if (tl.master?.limiter !== undefined) {
     const lin = Math.min(1, Math.max(0.0625, 10 ** (tl.master.limiter / 20)));
-    post.push(`alimiter=limit=${n3(lin)}:attack=5:release=50`);
+    post.push(`alimiter=limit=${n3(lin)}:attack=5:release=50:level=false`);
   }
   let len = mix.totalSamples;
   if (mix.range) {
@@ -671,11 +679,75 @@ async function stemsSilent(work: string, signal?: AbortSignal): Promise<boolean>
   return overall.endsWith('inf') || Number(overall) < -120;
 }
 
+async function prepareAdaptiveDenoiseClips(clips: ClipAudio[], stemDir: string, signal?: AbortSignal): Promise<ClipAudio[]> {
+  if (!clips.some((c) => c.path !== undefined && c.audio?.denoise && c.audio.denoise > 0 && c.audio.denoiseMode !== 'ffmpeg')) {
+    return clips;
+  }
+  const { ffmpeg: bin } = await ffmpegInfo();
+  const dnDir = path.join(stemDir, 'denoise');
+  await fsp.mkdir(dnDir, { recursive: true });
+  const out: ClipAudio[] = [];
+  for (const c of clips) {
+    const ap = c.audio;
+    if (c.path === undefined || !ap?.denoise || ap.denoise <= 0 || ap.denoiseMode === 'ffmpeg') {
+      out.push(c);
+      continue;
+    }
+    const jPad = Math.min(c.in, Math.max(0.1, (c.jcut ?? 0) * c.speed + 0.1));
+    const in0 = Math.max(0, c.in - jPad);
+    const targetDur = c.speedRamp?.length ? Math.max(0.2, (c.out ?? c.in + 1) - c.in) : (c.n / SR) * c.speed;
+    const lPad = Math.max(0.4, (c.lcut ?? 0) * c.speed + 0.4);
+    const dur0 = Math.max(0.25, (c.in - in0) + targetDur + lPad);
+    const dnKey = hashOf({ v: 'dn1', h: c.hash, in0: Math.round(in0 * 1000), dur0: Math.round(dur0 * 1000) });
+    const dnWav = path.join(dnDir, `${dnKey}.wav`);
+    let useAdaptive = await exists(dnWav);
+    if (!useAdaptive) {
+      const tmp = tmpFor(dnWav, '.wav');
+      const shiftSpans = (sp?: { t0: number; t1: number }[]) =>
+        sp?.map((s) => ({ t0: s.t0 - in0, t1: s.t1 - in0 })).filter((s) => s.t1 > 0 && s.t0 < dur0);
+      const shiftTimes = (ts?: number[]) => ts?.map((t) => t - in0).filter((t) => t >= 0 && t <= dur0);
+      try {
+        const res = await denoiseAudioFile(bin, c.path, tmp, {
+          strength: ap.denoise,
+          ...(ap.noisePsd && { noisePsd: ap.noisePsd }),
+          ...(ap.speechSpans && { speechSpans: shiftSpans(ap.speechSpans) }),
+          ...(ap.breathingSpans && { breathingSpans: shiftSpans(ap.breathingSpans) }),
+          ...(ap.transientTimes && { transientTimes: shiftTimes(ap.transientTimes) }),
+          force: ap.denoiseMode === 'adaptive',
+          start: in0,
+          duration: dur0,
+          signal,
+        });
+        if (res.applied) {
+          await fsp.rename(tmp, dnWav).catch(async (e) => { if (!(await exists(dnWav))) throw e; });
+          useAdaptive = true;
+        }
+      } finally {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+      }
+    }
+    if (useAdaptive) {
+      out.push({
+        ...c,
+        path: dnWav,
+        in: c.in - in0,
+        ...(c.out !== undefined && { out: c.out - in0 }),
+        mediaDur: dur0,
+        audio: { ...ap, denoise: 0 },
+      });
+    } else {
+      out.push({ ...c, audio: { ...ap, denoise: 0 } });
+    }
+  }
+  return out;
+}
+
 export async function renderAudio(job: AudioJob): Promise<AudioStats> {
   const limits = job.limits ?? AUDIO_LIMITS;
   const fps = job.tl.settings.fps;
   const totalSamples = samplePos(job.frames, fps);
-  const chunks = planSpeech(clipAudio(job.placed, job.media, fps), limits);
+  const clipList = await prepareAdaptiveDenoiseClips(clipAudio(job.placed, job.media, fps), job.stemDir, job.signal);
+  const chunks = planSpeech(clipList, limits);
   const lens = new Map<string, number>();
   for (const s of job.sfx) if (!lens.has(s.file)) lens.set(s.file, await wavSamples(s.file));
   const windows = planSfx(job.sfx.map((s) => ({ ...s, len: lens.get(s.file)! })), totalSamples, limits);
@@ -729,7 +801,7 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
   // A programme of pure digital silence (e.g. a source whose audio track is silent, with no music
   // or effects) makes loudnorm output NaN and the AAC encoder abort. Detect it on the PCM stems.
   const hasMusic = !!(music && (music.kind === 'audio' || music.audio));
-  const silent = targetLufs < 0 && !windows.length && !hasMusic && job.tl.master?.roomTone === undefined && (await stemsSilent(job.work, job.signal));
+  const silent = targetLufs < 0 && !windows.length && !hasMusic && !job.tl.master?.roomToneFile && (job.tl.master?.roomTone === undefined || job.tl.master?.roomToneMode === 'off') && (await stemsSilent(job.work, job.signal));
   if (job.tl.master?.twoPass && targetLufs < 0 && !silent) {
     const pass1 = finalMixArgs(job.tl, {
       speechList: 'speech.txt',

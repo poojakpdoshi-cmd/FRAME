@@ -25,6 +25,8 @@ import { describeAsset } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { run as runCmd } from '../../media/src/exec.ts';
 import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
+import { analyzeAudioEvidence, compareAudioSources, extractSourceRoomTone, type AudioEvidence, type MultiSourceAudioReport } from '../../media/src/audio-intel.ts';
+import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut.ts';
 import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
@@ -132,6 +134,12 @@ export interface Production {
   headDrift?: { at: string; stage: Stage; manualRev: number; baseRev: number; note: string };
   assets?: string[]; longform?: LongformPlan; longformOps?: { keep: Record<string, unknown>[] };
   sourceUnderstanding?: Record<string, ReturnType<typeof understand>>;
+  /** Phase 19 (#150): audio evidence per source, cross-source continuity report, and room-tone provenance. */
+  audioEvidence?: {
+    sources: Record<string, Omit<AudioEvidence, 'noiseFloor'> & { noiseFloor: Omit<AudioEvidence['noiseFloor'], 'psd'> }>;
+    multiSource?: MultiSourceAudioReport;
+    roomTone?: { mode: 'source' | 'synthetic' | 'off'; file?: string; floorDb?: number; periodicityScore?: number; confidence?: number; abstainReason?: string };
+  };
   /** Phase 14: boundary evidence, transition decisions and sound-cue decisions of the current edit. */
   temporal?: { boundaries: Boundary[]; transitions: TransitionDecision[]; cues: { at: number; kind: string; vol: number; for: string; why: string }[]; cueSkips: { for: string; why: string }[] };
 }
@@ -727,7 +735,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     };
     switch (st) {
       case 'ingest': { const as = await p.asset(pr.asset); return { asset: as.id, dur: as.dur, audio: as.audio, transcript: !!as.tr }; }
-      case 'intelligence': return { shots: a.observed.shots.length, transitions: a.observed.transitions?.length ?? 0, moments: a.inferred.moments.length, semantic: a.capabilities.semantic?.status ?? 'not requested', words: words.length, transcriptApprox: approx };
+      case 'intelligence': return { shots: a.observed.shots.length, transitions: a.observed.transitions?.length ?? 0, moments: a.inferred.moments.length, semantic: a.capabilities.semantic?.status ?? 'not requested', ...(a.inferred.gestureCues?.length && { gestureCues: a.inferred.gestureCues }), words: words.length, transcriptApprox: approx };
       case 'brief': { const b = editingBrief(a, pr.genre, words as never, 6); return { keys: Object.keys(b), size: JSON.stringify(b).length }; }
       case 'strategy': {
         if (pr.reference) {
@@ -1028,11 +1036,31 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           pr.temporal = { ...(pr.temporal ?? { boundaries: [], transitions: [] }), cues: sc.cues, cueSkips: sc.skipped };
         }
         if (st === 'fine') {
-          // Phase 14: every clip boundary of the edit is described from shared evidence and given the treatment that
-          // evidence motivates (usually a cut); budgets prevent repetition. The user's "no transitions" stands.
+          // Phase 14 + Phase 19 (#115): every clip boundary of the edit is described from shared evidence and given
+          // the treatment that evidence motivates (including verified feature-aligned match cuts; unsuitable pairs abstain).
           const tl0 = await p.timeline();
-          const bs = boundaryRecords(layout(tl0), pr.assets ? analyses : new Map([[pr.asset, a]]), pr.assets ? wordsBy : { [pr.asset]: words });
-          const ds = decideTransitions(bs, { visual: pr.constraints.transitions !== false, preferDissolve: pr.genre === 'cinematic' });
+          const placed0 = layout(tl0);
+          const bs = boundaryRecords(placed0, pr.assets ? analyses : new Map([[pr.asset, a]]), pr.assets ? wordsBy : { [pr.asset]: words });
+          const matchCuts: Record<string, MatchCutAnalysis> = {};
+          if (pr.constraints.transitions !== false && pr.constraints.zooms !== false && bs.length <= 16) {
+            const ffBin = (await ffmpegInfo()).ffmpeg;
+            const assetsMap = new Map((await p.assets()).map((x) => [x.id, x]));
+            for (const b of bs) {
+              if (b.role === 'jump-cut' || b.role === 'continuity' || b.speechAcross) continue;
+              const qA = placed0.find((q) => q.clip.id === b.from)?.clip;
+              const qB = placed0.find((q) => q.clip.id === b.to)?.clip;
+              const aA = qA ? assetsMap.get(qA.src) : undefined;
+              const aB = qB ? assetsMap.get(qB.src) : undefined;
+              if (!qA || !qB || !aA || !aB || aA.kind !== 'video' || aB.kind !== 'video') continue;
+              const mc = await analyzeMatchCut(ffBin, aA.path, qA.out, aB.path, qB.in, {
+                ...(aA.w && aA.h && { srcSizeA: { w: aA.w, h: aA.h } }),
+                ...(aB.w && aB.h && { srcSizeB: { w: aB.w, h: aB.h } }),
+                outSize: { w: tl0.settings.w, h: tl0.settings.h },
+              }).catch(() => undefined);
+              if (mc) matchCuts[`${b.from}->${b.to}`] = mc;
+            }
+          }
+          const ds = decideTransitions(bs, { visual: pr.constraints.transitions !== false, preferDissolve: pr.genre === 'cinematic', matchCuts });
           // The director's transitions stand: automatic decisions never overwrite a cut the director treated.
           const mine = new Set(directed?.transitionClips ?? []);
           for (const d of ds) if (pr.direction?.transitions !== 'director' && !d.ops.some((o) => mine.has(String(o.clip)))) ops.push(...d.ops);
@@ -1098,13 +1126,94 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             }
           }
           if (s.colour.look?.saturation) ops.push({ op: 'color', saturation: s.colour.look.saturation });
-          if (s.audio.compress) {
-            for (const q of placed) {
-              if (!q.clip.audio && !q.clip.mute) ops.push({ op: 'audio', clip: q.clip.id, hp: 80, eq: 'dialogue', comp: 'medium' });
+          // Phase 19 (#150): evidence-driven adaptive noise reduction & source-derived room tone.
+          const ffBin = (await ffmpegInfo()).ffmpeg;
+          const allAssets = new Map((await p.assets()).map((x) => [x.id, x]));
+          const srcWordsAll = pr.assets ? wordsBy : { [pr.asset]: words };
+          const evBySrc = new Map<string, AudioEvidence>();
+          const evRecord: Record<string, AudioEvidence> = {};
+          for (const q of placed) {
+            if (q.clip.mute || evBySrc.has(q.clip.src)) continue;
+            const as = allAssets.get(q.clip.src);
+            if (!as || as.kind === 'image' || !as.audio) continue;
+            const sw = (srcWordsAll[q.clip.src] ?? []) as { w?: string; s: number; e: number }[];
+            const ak = p.cachePath('audio-intel', `${hashOf({ v: 'ai1', h: as.hash, w: hashOf(sw) })}.json`);
+            let ev = await readJsonOr<AudioEvidence | undefined>(ak, undefined);
+            if (!ev) {
+              ev = await analyzeAudioEvidence(ffBin, as.path, { sourceId: as.id, words: sw, includePsd: true }).catch(() => undefined);
+              if (ev) await writeJson(ak, ev, false);
+            }
+            if (ev) {
+              evBySrc.set(q.clip.src, ev);
+              evRecord[q.clip.src] = ev;
             }
           }
+          const multiAudio = evBySrc.size >= 2 ? compareAudioSources(evRecord) : undefined;
+          if (s.audio.compress) {
+            for (const q of placed) {
+              if (q.clip.audio || q.clip.mute) continue;
+              const ev = evBySrc.get(q.clip.src);
+              const adj = multiAudio?.adjustments[q.clip.src];
+              const eqChoice = adj?.tiltMatch && adj.tiltMatch !== 'none' ? adj.tiltMatch : 'dialogue';
+              const denoise = ev && ev.recommendation.denoiseStrength > 0 ? ev.recommendation.denoiseStrength : undefined;
+              const hp = ev?.recommendation.highpassHz ?? 80;
+              ops.push({
+                op: 'audio',
+                clip: q.clip.id,
+                hp,
+                eq: eqChoice,
+                comp: 'medium',
+                ...(denoise !== undefined && {
+                  denoise,
+                  denoiseMode: 'adaptive',
+                  ...(ev?.noiseFloor.psd && { noisePsd: ev.noiseFloor.psd }),
+                  ...(ev?.speechSpans.length && { speechSpans: ev.speechSpans }),
+                  ...(ev?.breathingSpans.length && { breathingSpans: ev.breathingSpans }),
+                  ...(ev?.transientTimes.length && { transientTimes: ev.transientTimes }),
+                }),
+              });
+            }
+            if (tl0.master?.limiter === undefined) ops.push({ op: 'audio', limiter: -1 });
+          }
+          const stripPsd = (ev: AudioEvidence) => ({ ...ev, noiseFloor: { ...ev.noiseFloor, psd: undefined } });
+          const cleanSources = Object.fromEntries(Object.entries(evRecord).map(([id, ev]) => [id, stripPsd(ev)]));
           if (placed.length >= 2 && words.length && !s.audio.music && !pr.direction?.beats.some((b) => b.kind === 'music')) {
-            ops.push({ op: 'audio', roomTone: -56 });
+            const rtCandidates = [...evBySrc.entries()]
+              .filter(([, ev]) => ev.roomTone.available && ev.roomTone.best)
+              .map(([srcId, ev]) => ({ srcId, ev, best: ev.roomTone.best! }))
+              .sort((x, y) => y.best.confidence - x.best.confidence || y.best.dur - x.best.dur);
+            const bestRt = rtCandidates[0];
+            if (bestRt) {
+              const as = allAssets.get(bestRt.srcId)!;
+              const targetDb = Math.max(-80, Math.min(-25, Math.round(multiAudio?.targetFloorDb ?? bestRt.best.floorDb)));
+              const rtWav = p.cachePath('audio-intel', `rt-${hashOf({ v: 1, h: as.hash, t0: bestRt.best.t0, t1: bestRt.best.t1, db: targetDb })}.wav`);
+              const ext = await extractSourceRoomTone(ffBin, { ...bestRt.best, file: as.path, sourceId: as.id }, rtWav, { targetDuration: 10, targetDb });
+              if (ext.ok && ext.file) {
+                ops.push({ op: 'audio', roomToneMode: 'source', roomToneFile: ext.file, roomTone: targetDb });
+                pr.audioEvidence = {
+                  sources: cleanSources,
+                  ...(multiAudio && { multiSource: multiAudio }),
+                  roomTone: { mode: 'source', file: ext.file, floorDb: ext.floorDb, periodicityScore: ext.periodicityScore, confidence: ext.confidence },
+                };
+              } else {
+                ops.push({ op: 'audio', roomToneMode: 'synthetic', roomTone: -56 });
+                pr.audioEvidence = {
+                  sources: cleanSources,
+                  ...(multiAudio && { multiSource: multiAudio }),
+                  roomTone: { mode: 'synthetic', floorDb: -56, confidence: bestRt.best.confidence, abstainReason: ext.reason ?? bestRt.ev.roomTone.abstainReason },
+                };
+              }
+            } else {
+              const firstAbstain = [...evBySrc.values()].find((ev) => ev.roomTone.abstainReason)?.roomTone.abstainReason ?? 'no stationary speech-free ambience sample available';
+              ops.push({ op: 'audio', roomToneMode: 'synthetic', roomTone: -56 });
+              pr.audioEvidence = {
+                sources: cleanSources,
+                ...(multiAudio && { multiSource: multiAudio }),
+                roomTone: { mode: 'synthetic', floorDb: -56, confidence: 0, abstainReason: firstAbstain },
+              };
+            }
+          } else if (Object.keys(cleanSources).length) {
+            pr.audioEvidence = { sources: cleanSources, ...(multiAudio && { multiSource: multiAudio }) };
           }
           if (s.audio.music) {
             let musicSrc = s.audio.music;
@@ -1615,6 +1724,7 @@ function buildVisualPlan(pr: Production): Record<string, unknown> {
         const libraryMatch = primaryOpp?.need?.found?.asset ?? matchReq?.asset ?? null;
         const recommendedTreatment = primaryOpp?.treatment ?? (seg.purpose.label === 'cta' ? 'end_card' : seg.purpose.label === 'claim' ? 'stat_counter' : seg.purpose.label === 'hook' ? 'kinetic_title' : null);
         const captureCommand = matchReq && matchReq.status === 'open' ? `video_plan {mode:"produce", action:"fulfill", id:"${pr.id}", requirement:"${matchReq.id}", path:"<capture.png|.mp4>"}` : null;
+        const gHints = (pr.stages.intelligence.out as { gestureCues?: { id: string; kind: string; apexT: number; confidence: number; sweep: { direction: string }; safeTarget: { x: number; y: number } }[] } | undefined)?.gestureCues?.filter((g) => g.apexT >= seg.t0 - 0.3 && g.apexT <= seg.t1 + 0.3 && g.confidence >= 0.7) ?? [];
         return {
           segment: seg.id,
           at: [seg.t0, seg.t1],
@@ -1625,6 +1735,7 @@ function buildVisualPlan(pr: Production): Record<string, unknown> {
           visualNeed,
           libraryMatch,
           recommendedTreatment,
+          ...(gHints.length && { gestureChoreography: gHints.map((g) => ({ gesture: g.kind, apex: g.apexT, direction: g.sweep.direction, safeTarget: g.safeTarget, confidence: g.confidence })) }),
           captureCommand,
           shotHint: shotHintFor(seg.purpose.label, idx),
         };

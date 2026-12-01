@@ -156,6 +156,14 @@ const content = {
     overlap: num({ min: 0, max: 1 }).default(0.6),
     drag: num({ min: 0, max: 1 }).default(0.3),
     camera: oneOf(['none', 'nudge', 'push'] as const).default('none'),
+    /** Optional physical hand gesture cue driving direction, sweep anticipation & apex contact. */
+    gesture: obj({
+      kind: str().optional(),
+      direction: oneOf(['left', 'right', 'up', 'down', 'center'] as const).optional(),
+      dx: num().optional(),
+      dy: num().optional(),
+      apex: num({ min: 0 }).optional(),
+    }).optional(),
   }), { max: 8 }).optional(),
   cameraTarget: oneOf(['scene', 'all'] as const).default('scene'),
   /** Camera-shutter motion blur for Canvas layers: sub-frame samples averaged per frame. */

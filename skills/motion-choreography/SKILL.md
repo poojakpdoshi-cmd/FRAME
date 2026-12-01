@@ -26,6 +26,7 @@ Apply whenever orchestrating multi-layer compositions (`compose`, `scene`, `spli
 ## Executable FRAME Operations
 - Anchor keyframes and group motion inside `VisualScene` in scene-local seconds OR speech anchors (`t: "@word"`, `reveal: { at: "@word" }`, `draw: [{ t: "@word", from: 0, to: 1 }]`).
 - Combine layers under `groups: [{ id: "cardGroup", x: 0, y: 0, stagger: { each: 0.08, from: "start", ease: "expo" }, keys: [...] }]` so whole modular cards move together without losing internal alignment.
+- **Gesture-Driven Choreography (`#174`)**: Analyze footage with `gestures:true` (`video_inspect {what:"footage", asset:"v1", gestures:true, semantic:true}`), then trigger `frame.direction/2` beats on physical strokes using `at: "gesture:pointing"` (or `"gesture:horizontal-sweep"` / `{gesture:0}`) and `place: "gesture-target"`. Stabilized cues filter single-frame flickers and face-touch occlusion, project safe non-occluding coordinates, and align `choreography[].gesture` sweep direction and peak-velocity apex contact.
 - Consult `video_help { topic: "motion" }` for exact scene-local timebases and easing curves (`EASES`).
 
 ## Expected Result & Verification
