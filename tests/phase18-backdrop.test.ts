@@ -1,6 +1,6 @@
 /**
  * True backdrop blur (#130) on ENCODED frames: a translucent rounded panel with `backdrop` over a high-detail moving
- * test pattern, compared with the same panel without it. Inside the panel the underlying pixels lose their fine detail
+ * checkerboard, compared with the same panel without it. Inside the panel the underlying pixels lose their fine detail
  * (the actual composite is blurred, not a decorative layer); outside it nothing changes; the panel moves and the blur
  * moves with it; the rounded corners keep the original pixels sharp.
  */
@@ -32,7 +32,9 @@ test('backdrop blur blurs the real composite under the panel, follows its motion
   const dir = await mkdtemp(path.join(tmpdir(), 'frame-glass-'));
   try {
     const src = path.join(dir, 'v.mp4');
-    await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=720x1280:r=30:d=4', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '12', '-c:a', 'aac', '-shortest', src] });
+    // A moving fine checkerboard defined by formula: detail everywhere, identical on every FFmpeg build (a built-in test
+    // pattern's layout is not guaranteed across versions).
+    await ffmpeg({ args: ['-f', 'lavfi', '-i', "nullsrc=s=720x1280:r=30:d=4,geq=lum='40+175*mod(floor((X+N*2)/8)+floor(Y/8)\\,2)':cb=128:cr=128,format=yuv420p", '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '12', '-c:a', 'aac', '-shortest', src] });
     const render = async (name: string, backdrop: boolean) => {
       const ctx: api.Ctx = { project: path.join(dir, name), detail: 'minimal', mediaRoots: [dir] };
       await api.importMedia(ctx, { paths: [src] });
@@ -57,7 +59,7 @@ test('backdrop blur blurs the real composite under the panel, follows its motion
     assert.ok(region(g0, ...corner).hf > region(g0, ...inner).hf * 1.5, 'the corner outside the radius is not blurred');
     // The blur moves with the panel: the left strip it vacated is sharp again, the right strip it entered is blurred.
     const g1 = await gray(glass, 3.5), p1 = await gray(plain, 3.5);
-    const vacated = [0.19, 0.33, 0.29, 0.47] as const, entered = [0.62, 0.33, 0.72, 0.47] as const;
+    const vacated = [0.19, 0.33, 0.29, 0.47] as const, entered = [0.69, 0.33, 0.79, 0.47] as const;
     assert.ok(diff(g1, p1, ...vacated) < 2, `vacated area is the untouched picture again: ${diff(g1, p1, ...vacated).toFixed(2)}`);
     assert.ok(region(g1, ...entered).hf < region(p1, ...entered).hf * 0.4, 'entered area blurred');
     if (process.env.FRAME_KEEP_TEST_DIR) console.log('DIR', dir);
