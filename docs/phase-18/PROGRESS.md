@@ -16,6 +16,9 @@ Found while verifying on frames:
 
 Skills enriched: `typography-and-captions`, `advanced-compositing` (subject mattes), `creative-transitions` (section changes, freeze and title).
 
+## Validation
+`tsc` clean · unit 427/433 (the 6 environment-only `chapter_card` cases above) · e2e **102 passed, 0 failed, 1 skipped** (the real-photo matte test without its fixture), with `FRAME_REQUIRE_BROWSER=1`.
+
 ## Not done in this slice (continuation point)
 - **Partial:** #3 and #24 (demonstration briefs to capture sequences), #50 / #52 / #58 (semantic classification, cold opens, ideation), #98 (follow-through), #102 (automatic camera moves), #130 (true backdrop blur), #150 (spectral noise reduction, source room tone), #172 (dialogue-safe speed ramps).
 - **Not started:** #107 / #132 (route automatic stat and icon graphics to scene presets), #115 (feature-aligned match cuts), #173 (diarization), #174 (gesture choreography).
