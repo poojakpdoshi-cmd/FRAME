@@ -42,7 +42,16 @@ Earlier in this phase:
 Skills enriched: `typography-and-captions`, `advanced-compositing` (subject mattes), `creative-transitions` (section changes, freeze and title).
 
 ## Validation
-`tsc` clean · unit **436 passed, 1 failed** in the full run: `phase5-gain` "quiet recording is compressed" failed once under load (concurrent e2e encodes) and passes on its own; audio code was not touched · e2e **107 passed, 0 failed, 1 skipped** (the real-photo matte test without its fixture), with `FRAME_REQUIRE_BROWSER=1` · CI green on all 6 jobs (ubuntu, windows, macOS × node 22/24) for `9345689`. The chapter_card failures are fixed at the cause (presets 115/115).
+Latest checkpoint (`7fca16d` + backdrop fixture fix):
+- `tsc` clean.
+- unit **449/449**.
+- e2e **112 passed, 0 failed, 1 skipped** (the real-photo matte test without its fixture), with `FRAME_REQUIRE_BROWSER=1`.
+
+CI:
+- `9345689`: all six jobs passed.
+- Later commits: Windows passed with the 30 s Chromium deadline.
+- The new backdrop test was fragile on Windows (testsrc2 layout differs between FFmpeg builds) and now uses a formula checkerboard.
+- Ubuntu jobs intermittently fail `audio-parity` (ducked mix, 0.117–0.127 % RMS against a 0.1 % cap) against the frozen single-pass reference. No audio code changed; see the continuation point.
 
 ## Not done (continuation point)
 - **Partial:** #150 (source-derived room tone, spectral noise reduction with speech protection).
