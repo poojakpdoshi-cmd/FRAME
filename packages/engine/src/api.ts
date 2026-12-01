@@ -1284,6 +1284,7 @@ export function help(
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
         anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"}',
         note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture".',
+        section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',
         captions: 'captions {engine:"canvas", motion pop|rise|reveal|phrase|none, highlight color|box|scale|none} for speech-locked animated captions (help topic captions)',
       };

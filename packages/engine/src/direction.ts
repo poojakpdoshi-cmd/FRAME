@@ -67,10 +67,12 @@ import { SFX_KINDS } from '../../render/src/sfx.ts';
 
 export const DIRECTION_VERSIONS = ['frame.direction/1', 'frame.direction/2'] as const;
 export const DIRECTION_SCHEMA = 'frame.direction/2';
+const shade = (hex: string, k: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
+const lumOf = (hex: string) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!; };
 export const BEAT_KINDS = [
   'title', 'keyword', 'hook', 'quote', 'lower_third', 'chapter', 'stat', 'compare', 'end_card', 'compose',
   'card', 'split', 'pip', 'chart', 'steps', 'ui', 'callout', 'broll',
-  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'pause', 'focus', 'list',
+  'punch', 'shot', 'scene', 'music', 'grade', 'freeze', 'speed', 'transition', 'sfx', 'preserve', 'pause', 'focus', 'list', 'section',
 ] as const;
 export type BeatKind = (typeof BEAT_KINDS)[number];
 export interface BeatStyle {
@@ -121,6 +123,10 @@ export interface Beat {
   type?: string; to?: number; vol?: number; fit?: 'cover' | 'contain' | 'blur'; corner?: 'tl' | 'tr' | 'bl' | 'br';
   /** Composite this beat's graphics BEHIND the on-screen subject (neural person matte; reported fallback). */
   behind?: boolean;
+  /** section beat: how a new section starts inside continuous speech (no audio cut). */
+  change?: 'cut-in' | 'wipe' | 'band';
+  /** section beat: no transition sound. */
+  quiet?: boolean;
   /** Transition styling (for kind:"transition") & B-roll motion (for kind:"broll"). */
   ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string;
   enter?: 'fade' | 'slide-up' | 'slide-left' | 'scale' | 'wipe';
@@ -601,7 +607,9 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'freeze': {
+          // A freeze frame holds the moment (silent); with a title it becomes a freeze-and-label beat (audit #172).
           out = [{ op: 'freeze', at: t0, d: Math.max(0.2, d0) }];
+          if (b.title) out.push(...preset({ kind: 'kinetic_title', title: b.title, ...(b.subtitle && { subtitle: b.subtitle }), at: t0, duration: Math.max(0.5, d0) }));
           break;
         }
         case 'speed': {
@@ -618,6 +626,38 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'preserve': out = []; break;
+        case 'section': {
+          // A new section inside one continuous take (audit #100): the framing steps to a new scale and holds until the
+          // next section (or the clip end) — the speech is never cut. A wipe or band covers the instant of the step.
+          if (c.zooms === false) throw new TmepError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
+          if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
+          const kind = b.change ?? 'cut-in';
+          const clipEnd = q.start + q.dur;
+          const nextT = d.beats.filter((x) => x.kind === 'section' && x.id !== b.id).map((x) => { try { return resolve(x, c, sents)[0]; } catch { return Infinity; } }).filter((x) => x > t0 + 0.5).sort((x, y) => x - y)[0] ?? Infinity;
+          const holdEnd = Math.min(clipEnd - 0.05, nextT - 0.02, b.d !== undefined ? t0 + b.d : Infinity);
+          if (holdEnd - t0 < 1) throw new TmepError('E_RANGE', 'a section must last at least 1 s inside one clip');
+          const prevIn = d.beats.some((x) => x.kind === 'section' && x.id !== b.id && (() => { try { const tt = resolve(x, c, sents)[0]; return tt < t0 && tt >= q.start; } catch { return false; } })());
+          const to = b.to ?? (prevIn ? 1 : 1.2);
+          const sw = kind === 'cut-in' ? t0 : t0 + 0.235, l = (x: number) => Math.max(0, Math.round((x - q.start) * 1000) / 1000);
+          // The step lasts 0.02 s (under one frame at 30 fps): a cut-in, not a zoom; s=1 sections are a cut back to the wide.
+          const r2k = (x: number) => Math.round(x * 100) / 100;
+          const keys = to === 1 ? undefined : `${r2k(Math.max(0, l(sw) - 0.02))}:s=1;${r2k(l(sw))}:s=${to},e=linear;${r2k(l(holdEnd) - 0.02)}:s=${to},e=linear;${r2k(l(holdEnd))}:s=1,e=linear`;
+          out = keys ? [{ op: 'fx', kind: 'kf', clip: q.clip.id, keys }] : [];
+          if (kind !== 'cut-in') {
+            const accent = actAccent ?? c.design?.accent ?? '#F5C542';
+            const band = kind === 'band';
+            // A slam wipe: in, a short full-cover hold (≥ 2 frames) that hides the reframe, then out the far side.
+            const sweep = [{ t: 0, x: -1.05, e: 'in' }, { t: 0.2, x: 0, e: 'linear' }, { t: 0.27, x: 0, e: 'out' }, { t: 0.47, x: 1.05 }]; // key x = offset from the layer's position
+            const layers: Record<string, unknown>[] = [{ id: 'sweep', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: band ? 0.2 : 1, bleed: true, overlap: true, fill: accent, gradient: { type: 'linear', angle: 90, stops: [{ offset: 0, color: accent }, { offset: 1, color: shade(accent, 0.82) }] }, keys: sweep }];
+            if (band && b.title) layers.push({ id: 'label', kind: 'text', text: b.title.slice(0, 40), style: 'sec', x: 0.5, y: 0.5, w: 0.9, h: 0.12, bleed: true, overlap: true, keys: sweep });
+            const spec = visualSceneSchema.parse({ v: 1, at: t0, duration: 0.5, ratio: c.ratio, z: 60, styles: [{ id: 'sec', color: lumOf(accent) > 0.55 ? '#0B0B0B' : '#FFFFFF', font: 'heavy', size: 64, upper: true }], layers });
+            if (!spec.ok) throw new TmepError('E_INPUT', `section graphic invalid: ${spec.issues[0]?.path} ${spec.issues[0]?.msg}`);
+            out.push({ op: 'scene', spec: spec.value });
+            if (!b.quiet) out.push({ op: 'sfx', kind: 'swoosh', at: t0, vol: -18 });
+          }
+          appendNote(res, `${kind} to ${to}× at ${r2(sw)} s, held to ${r2(holdEnd)} s`);
+          break;
+        }
         case 'pause': out = [{ op: 'audio', roomTone: b.roomTone ?? b.vol ?? -56 }]; break;
       }
       if (b.behind) for (const o of out) if (o.op === 'scene' && o.spec && typeof o.spec === 'object') (o.spec as Record<string, unknown>).behind = true;
