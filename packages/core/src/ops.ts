@@ -28,6 +28,7 @@ import {
   nextId,
   duration,
   srcToTl,
+  spanSpeedKeys,
 } from './timeline.ts';
 import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
@@ -60,7 +61,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   trim: obj({ op: str(), clip: str(), in: num({ min: 0 }).optional(), out: num({ min: 0 }).optional() }),
   move: obj({ op: str(), clip: str(), index: num({ int: true, min: 0 }) }),
   remove: obj({ op: str(), id: str() }),
-  speed: obj({ op: str(), clip: str().optional(), x: num({ min: 0.25, max: 4 }) }),
+  speed: obj({ op: str(), clip: str().optional(), x: num({ min: 0.25, max: 4 }), from: anchor.optional(), to: anchor.optional(), ease: bool().optional() }),
   frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional() }),
   zoom: obj({ op: str(), at: anchor, d: num({ min: 0.1, max: 30 }).default(0.9), to: num({ min: 1, max: 3 }).default(1.15), mode: oneOf(['punch', 'smooth'] as const).default('punch') }),
   transition: obj({
@@ -546,6 +547,29 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       throw new TmepError('E_NOT_FOUND', `no clip/gfx/sfx/broll/scene with id ${id}`);
     }
     case 'speed': {
+      if (op.from !== undefined || op.to !== undefined) {
+        // A span of one clip (e.g. a pause between sentences): split it out as its own clip so the speed change can
+        // never reach the speech around it; `ease` ramps in and out of the new speed inside the span.
+        if (op.from === undefined || op.to === undefined) throw new TmepError('E_INPUT', 'a speed span needs both from and to');
+        const a = pt(op.from).t, b = pt(op.to).t;
+        if (!(b - a >= 0.3)) throw new TmepError('E_RANGE', `speed span ${r2(a, 3)}–${r2(b, 3)} s is shorter than 0.3 s`);
+        const pl = placed();
+        const q = pl.find((x) => a >= x.start - 1e-6 && a < x.start + x.dur);
+        if (!q || b > q.start + q.dur + 1e-6) throw new TmepError('E_RANGE', 'a speed span must lie inside one clip');
+        const c = q.clip;
+        if (c.speedRamp?.length || c.freeze || c.reverse) throw new TmepError('E_INPUT', `clip ${c.id} already has a ramp, freeze or reverse`);
+        const sa = c.in + (a - q.start) * c.speed, sb = Math.min(c.out, c.in + (b - q.start) * c.speed);
+        const { id: _id, in: _in, out: _out, ...props } = structuredClone(c);
+        const piece = (s0: number, s1: number, extra: Partial<ReturnType<typeof newClip>> = {}) => newClip(tl, c.src, s0, s1, { ...props, ...(c.fx && { fx: shiftFx(c.fx, (s0 - c.in) / c.speed) }), ...extra });
+        const ramp = op.ease ? spanSpeedKeys(sb - sa, op.x as number) : undefined;
+        const mid = piece(sa, sb, ramp ? { speed: 1, speedRamp: ramp } : { speed: op.x as number, ...(c.fx && { fx: scaleFx(shiftFx(c.fx, (sa - c.in) / c.speed), c.speed / (op.x as number)) }) });
+        const right = sb < c.out - 1e-4 ? piece(sb, c.out) : undefined;
+        const idx = tl.clips.indexOf(c);
+        if (sa > c.in + 1e-4) { c.out = sa; tl.clips.splice(idx + 1, 0, mid, ...(right ? [right] : [])); }
+        else tl.clips.splice(idx, 1, mid, ...(right ? [right] : []));
+        created.push(mid.id);
+        return `speed x${op.x} ${mid.id} ${r2(a, 3)}–${r2(b, 3)} s${op.ease ? ' eased' : ''}`;
+      }
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
       for (const c of targets) {
         // effects are clip-local output time: scale them so they stay on the same source content

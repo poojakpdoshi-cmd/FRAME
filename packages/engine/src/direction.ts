@@ -9,7 +9,7 @@
  * operations, and reports per beat what was compiled or refused and why. Directions persist in the production, so
  * revisions and re-runs never wipe them, and only the stages they affect recompute.
  */
-import { TmepError, layout, resolveAnchor, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { TmepError, layout, resolveAnchor, speedRampSegments, spanSpeedKeys, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { visualSceneSchema } from '../../core/src/scene.ts';
 import { autoCorrectScenes, pinKeysForTrack } from '../../motion/src/scene.ts';
 import type { Track } from '../../media/src/semantic.ts';
@@ -318,7 +318,9 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
   const visualSpans: { id: string; t0: number; t1: number; place?: Beat['place'] }[] = [];
   const appendNote = (r: BeatResult, msg: string) => { r.note = r.note ? `${r.note}; ${msg}` : msg; };
   const clipAt = (t: number) => placed.find((q) => t >= q.start && t < q.start + q.dur);
-  for (const b of d.beats) {
+  // Ops that add or remove time (freeze, speed spans) and the seconds they add; the beat each op came from.
+  const timeShift = new Map<Record<string, unknown>, number>(), opBeat: number[] = [];
+  for (const [bi, b] of d.beats.entries()) {
     const res: BeatResult = { id: b.id!, kind: b.kind, ok: false };
     try {
       let [t0, t1] = b.at === undefined ? [0, total - 0.05] : resolve(b, c, sents);
@@ -622,12 +624,26 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'freeze': {
           // A freeze frame holds the moment (silent); with a title it becomes a freeze-and-label beat (audit #172).
           out = [{ op: 'freeze', at: t0, d: Math.max(0.2, d0) }];
+          timeShift.set(out[0]!, Math.max(0.2, d0));
           if (b.title) out.push(...preset({ kind: 'kinetic_title', title: b.title, ...(b.subtitle && { subtitle: b.subtitle }), at: t0, duration: Math.max(0.5, d0) }));
           break;
         }
         case 'speed': {
+          // Speed ramp with dialogue protection (#172): only a speech-free stretch inside the beat's span (the clip's
+          // own, ≥ 0.15 s from any word) changes speed, eased in and out; speech is never sped up or slowed.
           if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
-          out = [{ op: 'speed', clip: q.clip.id, rate: b.rate ?? 1.25 }];
+          const rate = b.rate ?? 2;
+          if (!(rate >= 0.25 && rate <= 4)) throw new TmepError('E_INPUT', 'speed rate must be 0.25–4');
+          const span1 = Math.min(b.d ? t1 : q.start + q.dur, q.start + q.dur), guard = 0.15;
+          const ws = c.words.filter((w) => w.e > t0 - guard && w.s < span1 + guard).map((w) => [w.s - guard, w.e + guard] as [number, number]).sort((x, y) => x[0] - y[0]);
+          let best: [number, number] | undefined, cur = t0;
+          for (const [ws0, ws1] of [...ws, [span1, span1] as [number, number]]) { const g: [number, number] = [cur, Math.min(ws0, span1)]; if (g[1] - g[0] > (best ? best[1] - best[0] : 0)) best = g; cur = Math.max(cur, ws1); }
+          if (!best || best[1] - best[0] < 0.6) throw new TmepError('E_RANGE', `no speech-free stretch ≥ 0.6 s between ${r2(t0)} and ${r2(span1)} s: speed changes are applied only where nobody speaks`);
+          const sp = { op: 'speed', from: r2(best[0]), to: r2(best[1]), x: rate, ease: b.ease !== 'linear' };
+          const srcDur = (sp.to - sp.from) * q.clip.speed;
+          timeShift.set(sp, (sp.ease ? speedRampSegments(spanSpeedKeys(srcDur, rate), srcDur).at(-1)!.outEnd : srcDur / rate) - (sp.to - sp.from));
+          out = [sp];
+          appendNote(res, `${rate}× over ${r2(best[0])}–${r2(best[1])} s (speech-free), eased`);
           break;
         }
         case 'sfx': { const k = b.type ?? 'whoosh'; if (!SFX_KINDS.includes(k)) throw new TmepError('E_INPUT', `sfx type must be one of ${SFX_KINDS.join('|')}`); out = [{ op: 'sfx', kind: k, at: t0, vol: b.vol ?? -14 }]; break; }
@@ -674,7 +690,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'pause': out = [{ op: 'audio', roomTone: b.roomTone ?? b.vol ?? -56 }]; break;
       }
       if (b.behind) for (const o of out) if (o.op === 'scene' && o.spec && typeof o.spec === 'object') (o.spec as Record<string, unknown>).behind = true;
-      ops.push(...out);
+      ops.push(...out); opBeat.push(...out.map(() => bi));
       const isGraphic = !['sfx', 'transition', 'punch', 'shot', 'music', 'grade', 'speed', 'freeze', 'preserve', 'pause', 'broll'].includes(b.kind);
       if (isGraphic) {
         const hit = visualSpans.find((v) => t0 < v.t1 - 0.05 && t1 > v.t0 + 0.05 && (!b.place || !v.place || b.place === v.place));
@@ -688,6 +704,20 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       Object.assign(res, { ok: true, at: [r2(t0), r2(t1)], ops: out.length });
     } catch (e) { res.why = (e as Error).message.slice(0, 200); }
     results.push(res);
+  }
+  // Every beat was resolved on the same pre-edit timeline. Time-shifting edits are applied last, latest first (so each
+  // lands where it was resolved). Ops with a point `at` become source anchors when applied first, so they follow the
+  // content; scene compositions are absolute, so one placed after a shift (from another beat) moves by its time.
+  if (timeShift.size) {
+    const shifts = ops.flatMap((o, k) => timeShift.has(o) ? [{ o, beat: opBeat[k]!, t: Number(o.op === 'freeze' ? o.at : o.from), end: Number(o.op === 'freeze' ? o.at : o.to), dt: timeShift.get(o)! }] : []);
+    const move = (t: number, beat: number) => r2(t + shifts.filter((x) => x.beat !== beat && x.end <= t + 1e-6).reduce((a, x) => a + x.dt, 0));
+    const rest = ops.flatMap((o, k) => {
+      if (timeShift.has(o)) return [];
+      const sp = o.op === 'scene' ? o.spec as { at?: unknown } : undefined;
+      if (sp && typeof sp.at === 'number') sp.at = move(sp.at, opBeat[k]!);
+      return [o];
+    });
+    ops.splice(0, ops.length, ...rest, ...shifts.sort((x, y) => y.t - x.t).map((x) => x.o));
   }
   return { ops, results, spans, transitionClips };
 }

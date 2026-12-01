@@ -342,6 +342,12 @@ export function speedRampSegments(keys: SpeedKey[], srcDur: number, segs = SPEED
   return out;
 }
 
+/** Eased speed change over a whole span (source duration `srcDur`): 1 → x → 1, the outer quarters easing. */
+export function spanSpeedKeys(srcDur: number, x: number): SpeedKey[] {
+  const q = Math.round(srcDur * 0.25 * 1e4) / 1e4, q3 = Math.round(srcDur * 0.75 * 1e4) / 1e4, e = Math.round(srcDur * 1e4) / 1e4;
+  return [{ t: 0, speed: 1 }, { t: q, speed: x, e: 'io' }, { t: q3, speed: x }, { t: e, speed: 1, e: 'io' }];
+}
+
 export function speedRampDuration(c: Clip): number {
   const srcDur = Math.max(0, c.out - c.in);
   if (!c.speedRamp?.length) return srcDur / c.speed;
