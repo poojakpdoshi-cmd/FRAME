@@ -31,7 +31,7 @@ const PY_DIARIZE = path.resolve(HERE, '..', 'py', 'diarize.py');
 export const DIARIZE_MODELS = {
   seg: {
     id: 'diarize-seg',
-    dir: 'pyannote-segmentation-3-0',
+    dir: 'sherpa-onnx-pyannote-segmentation-3-0',
     file: 'model.onnx',
     int8File: 'model.int8.onnx',
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2',

@@ -137,13 +137,15 @@ export function footageFindings(tl: Timeline, analyses: Map<string, FootageAnaly
     }
   }
   // Empty negative space / excessive headroom (e.g. >35% empty wall above speaker) & quality/obstruction visibility checks.
+  const seenSkippedSrc = new Set<string>();
   for (const p of placed) {
     const a = analyses.get(p.clip.src);
     if (!a) continue;
     const pres = a.inferred.presenter;
     const hasOverlays = (tl.scenes?.length ?? 0) > 0 || tl.broll.length > 0 || tl.captions.style !== 'none';
-    if ((!pres || pres.confidence < 0.4) && hasOverlays && !(a.observed.tracks ?? []).some((t) => t.label === 'person')) {
-      out.push({ code: 'presenter-check-skipped', severity: 'advisory', msg: `clip ${p.clip.id}: presenter obstruction checks skipped (no face/presenter box measured)`, detail: { clip: p.clip.id, reason: a.capabilities.faces?.status ?? 'low confidence' }, at: [+p.start.toFixed(2), +(p.start + p.dur).toFixed(2)] });
+    if ((!pres || pres.confidence < 0.4) && hasOverlays && !(a.observed.tracks ?? []).some((t) => t.label === 'person') && !seenSkippedSrc.has(p.clip.src)) {
+      seenSkippedSrc.add(p.clip.src);
+      out.push({ code: 'presenter-check-skipped', severity: 'advisory', msg: `source ${p.clip.src} (${p.clip.id}): presenter obstruction checks skipped (no face/presenter box measured)`, detail: { clip: p.clip.id, src: p.clip.src, reason: a.capabilities.faces?.status ?? 'low confidence' }, at: [+p.start.toFixed(2), +(p.start + p.dur).toFixed(2)] });
     }
     if (pres && pres.confidence >= 0.4 && !restrained && o.genre !== 'cinematic' && o.genre !== 'documentary') {
       const outP = sourceToOutput(pres, { w: a.asset.w, h: a.asset.h }, { w: W, h: H }, p.clip.cx, p.clip.cy);

@@ -157,6 +157,7 @@ export interface Direction {
   camera?: 'motivated' | 'punch';
   structure?: StructureId | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
   captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[];
+    font?: string; accent?: string; color?: string; size?: number; upper?: boolean;
     /** canvas: speech-locked animated captions (scene text); ass: legacy subtitles. */
     engine?: 'ass' | 'canvas'; motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none'; highlight?: 'color' | 'box' | 'scale' | 'none' };
   fixes?: [string, string][];
@@ -358,6 +359,11 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
   const clipAt = (t: number) => placed.find((q) => t >= q.start && t < q.start + q.dur);
   // Ops that add or remove time (freeze, speed spans) and the seconds they add; the beat each op came from.
   const timeShift = new Map<Record<string, unknown>, number>(), opBeat: number[] = [];
+  const isGraphicKind = (b: Beat) => (!['sfx', 'transition', 'punch', 'shot', 'music', 'grade', 'speed', 'preserve', 'pause', 'broll'].includes(b.kind) && b.kind !== 'freeze') || (b.kind === 'freeze' && Boolean(b.title));
+  const graphicStarts = d.beats.map((ob) => {
+    if (!isGraphicKind(ob) || ob.at === undefined) return undefined;
+    try { const [gt0] = resolve(ob, c, sents); return Math.max(0, ob.lead ? r2(gt0 - ob.lead) : gt0); } catch { return undefined; }
+  });
   for (const [bi, b] of d.beats.entries()) {
     const res: BeatResult = { id: b.id!, kind: b.kind, ok: false };
     try {
@@ -391,6 +397,16 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         if (drift > 0.15) appendNote(res, `the edit changed the speech timing of this demonstration by up to ${r2(drift)} s: re-run action "demo" to re-capture it in sync`);
       }
       if (t0 >= total) throw new TmepError('E_RANGE', `starts at ${t0} s, after the end of the edit (${r2(total)} s)`);
+      if (b.d === undefined && isGraphicKind(b)) {
+        let nextVisual = Infinity;
+        for (let oi = 0; oi < d.beats.length; oi++) {
+          if (oi === bi) continue;
+          const ot0 = graphicStarts[oi];
+          const ob = d.beats[oi]!;
+          if (ot0 !== undefined && ot0 >= t0 + 1.35 && (!b.place || !ob.place || b.place === ob.place)) nextVisual = Math.min(nextVisual, ot0);
+        }
+        if (nextVisual < t1 + 0.05) t1 = r2(Math.min(t1, nextVisual - 0.15));
+      }
       t1 = Math.min(t1, total - 0.05);
       const d0 = r2(Math.max(0.1, t1 - t0));
       const q = clipAt(t0);
@@ -623,7 +639,16 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'scene': {
-          const baseSpec = { v: 1 as const, at: t0, offset: 0, duration: Math.max(0.2, d0), ratio: c.ratio, ...(b.spec ?? {}) };
+          const specObj = b.spec ? { ...b.spec } : {};
+          // Beat `at` (and `d` when provided) anchor the scene on the timeline; placeholder `spec.at: 0` cannot clobber `b.at`.
+          const baseSpec = {
+            v: 1 as const,
+            offset: 0,
+            ...specObj,
+            at: b.at !== undefined ? t0 : (specObj.at ?? t0),
+            duration: b.d !== undefined ? Math.max(0.2, d0) : (specObj.duration ?? Math.max(0.2, d0)),
+            ratio: c.ratio,
+          };
           const tokenDesign = (c.design || actAccent || actPanel || bStyle.accent2 || secStyle?.accent2 || bStyle.headFamily || bStyle.bodyFamily)
             ? {
                 ...(c.design ?? { profile: actProfile, reason: 'section', maxPerTenSeconds: 2 }),
@@ -792,7 +817,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       }
       if (b.behind) for (const o of out) if (o.op === 'scene' && o.spec && typeof o.spec === 'object') (o.spec as Record<string, unknown>).behind = true;
       ops.push(...out); opBeat.push(...out.map(() => bi));
-      const isGraphic = !['sfx', 'transition', 'punch', 'shot', 'music', 'grade', 'speed', 'freeze', 'preserve', 'pause', 'broll'].includes(b.kind);
+      const isGraphic = isGraphicKind(b);
       if (isGraphic) {
         const hit = visualSpans.find((v) => t0 < v.t1 - 0.05 && t1 > v.t0 + 0.05 && (!b.place || !v.place || b.place === v.place));
         if (hit) appendNote(res, `beat-overlap: overlaps ${hit.id} (${r2(hit.t0)}–${r2(hit.t1)}s)`);

@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import * as api from '../packages/engine/src/api.ts';
-import { produce } from '../packages/engine/src/production.ts';
+import { produce, conflicts } from '../packages/engine/src/production.ts';
 import { McpServer } from '../packages/mcp/src/server.ts';
 import { compilePreset } from '../packages/story/src/presets.ts';
+import { compileDirection } from '../packages/engine/src/direction.ts';
+import { diagnoseScenes } from '../packages/motion/src/scene.ts';
 import { ffmpegInfo } from '../packages/media/src/ffmpeg.ts';
 import { analyzeAudioEvidence, writeFloatWav } from '../packages/media/src/audio-intel.ts';
 import { makeFixture } from './fixtures.ts';
@@ -192,4 +194,141 @@ test('phase20 regressions: dual-mono stereo clipping accuracy, subtitle contrast
   const sceneHelp = api.help('scene') as { choreography?: string };
   assert.match(sceneHelp.choreography ?? '', /anticipate \(s/);
   assert.match(sceneHelp.choreography ?? '', /overshoot \(0\.\.0\.3/);
+});
+
+test('phase20 regressions: direction scene anchor precedence, cross-scene collision check, and portrait compose legibility', async () => {
+  const tl = {
+    v: 1,
+    settings: { w: 1080, h: 1920, fps: 30, ratio: '9:16' as const },
+    clips: [{ id: 'c1', src: 'v1', in: 0, out: 6, speed: 1 }],
+    broll: [],
+    gfx: [],
+    sfx: [],
+    scenes: [],
+    captions: { style: 'clean' as const, pos: 'lower' as const, fix: [] },
+  };
+  const words = [
+    { w: 'Start', s: 0.4, e: 0.8, src: 'v1', i: 0, k: 0 },
+    { w: 'Zero', s: 2.4, e: 2.9, src: 'v1', i: 1, k: 1 },
+    { w: 'latency', s: 3.0, e: 3.5, src: 'v1', i: 2, k: 2 },
+  ];
+  const baseCtx = {
+    tl: tl as never,
+    words: words as never,
+    wordsBy: { v1: words.map(({ w, s, e }) => ({ w, s, e })) },
+    ratio: '9:16',
+    captionPos: 'lower' as const,
+    analyses: new Map(),
+    library: [{ id: 'shot1', kind: 'image' as const, file: 'shot1.png', tags: ['ui'], w: 960, h: 540, provenance: 'screen-capture' as const, genuine: true, licence: { status: 'self-owned' as const } }] as never,
+    assets: new Map([['v1', { kind: 'video', w: 1080, h: 1920, dur: 6 }], ['shot1', { kind: 'image', w: 960, h: 540 }]]),
+    importLibrary: async (id: string) => id,
+  };
+
+  // 1a. Explicit scene beat.at must override schema placeholder spec.at:0
+  const anchored = await compileDirection({
+    schema: 'frame.direction/2',
+    beats: [{
+      id: 'sc1',
+      kind: 'scene',
+      at: '@Zero',
+      d: 1.5,
+      spec: { v: 1, at: 0, duration: 1.5, styles: [], layers: [{ id: 'badge', kind: 'rect', x: 0.5, y: 0.2, w: 0.4, h: 0.08, fill: '#38BDF8', overlap: true }] },
+    }],
+  } as never, baseCtx as never);
+  const compiledScene = anchored.ops.find((o) => o.op === 'scene') as { spec: { at: number } } | undefined;
+  assert.ok(compiledScene && Math.abs(compiledScene.spec.at - 2.4) < 0.05, `expected scene spec.at ~2.4, got ${compiledScene?.spec?.at} (results: ${JSON.stringify(anchored.results)})`);
+
+  // 1b. Titled freeze + overlapping graphic scene must flag beat-overlap
+  const freezeOverlap = await compileDirection({
+    schema: 'frame.direction/2',
+    beats: [
+      { id: 'fr1', kind: 'freeze', at: 0.2, d: 1.6, title: 'HOOK', place: 'upper' },
+      { id: 'sc1', kind: 'title', at: '@Start', d: 1.5, title: 'OVERLAP', place: 'upper' },
+    ],
+  } as never, baseCtx as never);
+  assert.match(freezeOverlap.results[1]?.note ?? '', /beat-overlap/, JSON.stringify(freezeOverlap.results));
+
+  // 2. diagnoseScenes catches cross-scene bounding-box collision on simultaneous foreground scenes
+  const collided = diagnoseScenes({
+    ...tl,
+    scenes: [
+      { id: 's1', spec: { v: 1, at: 0, duration: 2, styles: [], layers: [{ id: 'b1', kind: 'rrect', x: 0.5, y: 0.25, w: 0.5, h: 0.14, fill: '#111827' }] } },
+      { id: 's2', spec: { v: 1, at: 0.2, duration: 1.5, styles: [], layers: [{ id: 'b2', kind: 'rrect', x: 0.5, y: 0.25, w: 0.48, h: 0.12, fill: '#1D4ED8' }] } },
+    ],
+  } as never, [], new Map());
+  assert.equal(collided.ok, false);
+  assert.ok(collided.issues.some((i) => i.code === 'collision' && i.layers.includes('s1/b1') && i.layers.includes('s2/b2')), JSON.stringify(collided.issues));
+
+  // 3. Portrait compose enforces >= 26px text floor and enlarges wide media blocks
+  const cmpPortrait = compilePreset({
+    kind: 'compose',
+    composeLayout: 'stack',
+    profile: 'editorial',
+    blocks: [
+      { kind: 'kicker', text: 'PROOF' },
+      { kind: 'media', asset: 'shot1', aspect: 16 / 9 },
+      { kind: 'body', text: 'Verified before execution' },
+    ],
+    at: 0,
+    duration: 2.5,
+  }, { ratio: '9:16', captionPos: 'lower' });
+  const cSpec = cmpPortrait.ops[0]!.spec as { styles: { id: string; size: number }[]; layers: { id: string; kind: string; w: number; h: number }[] };
+  assert.ok(cSpec.styles.every((s) => s.size >= 26), `expected portrait compose fonts >= 26px: ${JSON.stringify(cSpec.styles)}`);
+  const mediaL = cSpec.layers.find((l) => l.kind === 'image');
+  assert.ok(mediaL && mediaL.h >= 0.17, `expected enlarged wide portrait media, got h=${mediaL?.h}`);
+
+  // 4. media_split & media_pip full-frame bg layers must include overlap:true when captions are spoken
+  for (const kind of ['media_split', 'media_pip'] as const) {
+    const compiled = compilePreset({
+      kind,
+      asset: 'shot1',
+      asset2: 'v1',
+      aspect: 16 / 9,
+      aspect2: 1,
+      in2: 0,
+      at: 0,
+      duration: 2.5,
+    }, { ratio: '9:16', captionPos: 'lower' });
+    const bgLayer = (compiled.ops[0]!.spec as { layers: { id: string; overlap?: boolean }[] }).layers.find((l) => l.id === 'bg');
+    assert.equal(bgLayer?.overlap, true, `${kind} bg must set overlap:true`);
+    const diag = diagnoseScenes({
+      ...tl,
+      scenes: [{ id: kind, spec: compiled.ops[0]!.spec }],
+    } as never, words as never, baseCtx.assets as never);
+    assert.equal(diag.issues.some((i) => i.code === 'caption'), false, `${kind} bg must not trip caption overlap: ${JSON.stringify(diag.issues)}`);
+  }
+
+  // 5. Explicit caption position must refuse conflicting auto-corrections, and direction.captions forwards font/accent
+  assert.match(conflicts([{ op: 'captions', pos: 'upper' }], { captions: { burn: true, pos: 'lower' } }) ?? '', /lower/);
+  assert.match(conflicts([{ op: 'captions', pos: 'upper' }], { captions: true }, { beats: [], captions: { pos: 'lower' } }) ?? '', /lower/);
+  const dirCapDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-p20-dircap-'));
+  try {
+    const mDir = path.join(dirCapDir, 'media');
+    const pDir = path.join(dirCapDir, 'proj');
+    const fx = await makeFixture(mDir, { w: 640, h: 360, fps: 24 });
+    const dCtx: api.Ctx = { project: pDir, detail: 'standard', projectRoots: [pDir], mediaRoots: [mDir, pDir], outRoots: [pDir] };
+    await api.importMedia(dCtx, { paths: [fx.video] });
+    await api.transcribe(dCtx, { asset: 'v1', engine: 'import', file: fx.truth });
+    const prRes = await produce(dCtx, {
+      action: 'start',
+      id: 'dircap',
+      asset: 'v1',
+      genre: 'product',
+      goal: 'Caption font propagation regression test',
+      constraints: { captions: true, product: 'TestApp' },
+      direction: {
+        schema: 'frame.direction/2',
+        captions: { engine: 'canvas', style: 'kinetic', pos: 'lower', font: 'bold', accent: '#38BDF8' },
+        beats: [],
+      },
+      until: 'finish',
+    });
+    assert.equal(prRes.ok, 1);
+    const resolvedTl = await (await api.openProject(pDir)).timeline();
+    assert.equal(resolvedTl.captions.pos, 'lower');
+    assert.equal(resolvedTl.captions.font, 'bold');
+    assert.equal(resolvedTl.captions.accent, '#38BDF8');
+  } finally {
+    await fsp.rm(dirCapDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 });

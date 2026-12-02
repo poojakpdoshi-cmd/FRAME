@@ -34,8 +34,12 @@ export const RUNTIME = {
   gpu: 'not required; all models run on CPU through XNNPACK',
 };
 
+export function frameHomeDir(): string {
+  return process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame');
+}
+
 export function modelDir(): string {
-  return process.env.FRAME_MODELS ?? process.env.TMEP_MODELS ?? path.join(process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame'), 'models');
+  return process.env.FRAME_MODELS ?? process.env.TMEP_MODELS ?? path.join(frameHomeDir(), 'models');
 }
 
 const sha256 = async (f: string) => createHash('sha256').update(await fsp.readFile(f)).digest('hex');
@@ -84,7 +88,9 @@ export async function semanticRuntime(): Promise<{ python?: string; env: NodeJS.
   const extra = process.env.FRAME_PYTHONPATH ?? process.env.TMEP_PYTHONPATH;
   if (extra) env.PYTHONPATH = [extra, env.PYTHONPATH].filter(Boolean).join(path.delimiter);
   let last = '';
-  for (const py of [process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON, 'python3', 'python'].filter(Boolean) as string[]) {
+  const venvPy = path.join(frameHomeDir(), 'py', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python3');
+  const candidates = [process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON, venvPy, ...(process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'])].filter(Boolean) as string[];
+  for (const py of candidates) {
     try {
       const r = await run(py, ['-c', 'import mediapipe, numpy; from mediapipe.tasks.python import vision'], { timeoutMs: 60000, env });
       if (r.code === 0) return { python: py, env };

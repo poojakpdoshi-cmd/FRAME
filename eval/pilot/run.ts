@@ -362,7 +362,7 @@ async function main() {
               beats: [
                 { id: 'ch1', kind: 'chapter', at: '@Six', d: 2.2, section: 1, title: 'Six Winters' },
                 { id: 'pr1', kind: 'preserve', at: '@quiet', d: 3.0, why: 'honour reflective line without overlays' },
-                { id: 'br1', kind: 'broll', at: '@craft', d: 2.4, asset: 'library:L1', fit: 'cover' },
+                { id: 'br1', kind: 'broll', at: '@studio', d: 2.4, asset: 'library:L1', fit: 'cover' },
               ],
             };
           } else if (sc.id === 'podcast') {

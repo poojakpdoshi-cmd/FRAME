@@ -207,6 +207,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
   const captionHalf = cap.size * (tl.captions.style === 'kinetic' ? 1.6 : 1.4);
   const captionBand = corners(w, captionHalf * 2).map(([x, y]): Point => [x, y + cap.y - h / 2]);
   const zDiv = Math.max(1024, tl.scenes.length * 32 + 32);
+  type FrameBox = { scene: string; id: string; x0: number; y0: number; x1: number; y1: number; area: number };
+  const frameBoxes = onIssue ? new Map<number, FrameBox[]>() : undefined;
   for (const [sceneIndex, entry] of tl.scenes.entries()) {
     const report: Report = (code, layers, t, msg) => {
       if (!onIssue) bad(msg);
@@ -561,10 +563,51 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           out.clipFx.push({ clip: q.clip.id, fx: { type: 'kf', keys: validateKeys(mappedKeys) } });
         }
       }
-      validateFrames(layers, camera, frames, fps, w, h, safeBox, captionBand, pages, first, report);
+      const collect = frameBoxes && !entry.spec?.behind && !entry.id.startsWith('captions-')
+        ? (tf: number, layerId: string, screen: Point[]) => {
+            const xs = screen.map((p) => p[0]), ys = screen.map((p) => p[1]);
+            const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+            const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+            if (area <= 0 || area >= 0.85 * w * h) return;
+            let list = frameBoxes.get(tf);
+            if (!list) frameBoxes.set(tf, (list = []));
+            list.push({ scene: entry.id, id: layerId, x0, y0, x1, y1, area });
+          }
+        : undefined;
+      validateFrames(layers, camera, frames, fps, w, h, safeBox, captionBand, pages, first, report, collect);
     } catch (e) {
       if (!onIssue || !(e instanceof TmepError)) throw e;
       report('invalid', [], sceneStart, e.message);
+    }
+  }
+  if (frameBoxes && onIssue) {
+    const reportedPairs = new Set<string>();
+    for (const [tf, boxes] of [...frameBoxes.entries()].sort((a, b) => a[0] - b[0])) {
+      if (boxes.length < 2) continue;
+      for (let i = 0; i < boxes.length; i++) {
+        const a = boxes[i]!;
+        for (let j = i + 1; j < boxes.length; j++) {
+          const b = boxes[j]!;
+          if (a.scene === b.scene) continue;
+          const pk = a.scene < b.scene ? `${a.scene}\0${b.scene}` : `${b.scene}\0${a.scene}`;
+          if (reportedPairs.has(pk)) continue;
+          const iw = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+          const ih = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+          if (iw <= 0 || ih <= 0) continue;
+          if ((iw * ih) / Math.min(a.area, b.area) > 0.15) {
+            reportedPairs.add(pk);
+            const tSec = Math.round((tf / fps) * 1000) / 1000;
+            onIssue({
+              code: 'collision',
+              layers: [`${a.scene}/${a.id}`, `${b.scene}/${b.id}`],
+              t: tSec,
+              msg: `${b.scene}/${b.id} collides with ${a.scene}/${a.id} at ${tSec.toFixed(3)}s`,
+              severity: 'error',
+              scene: b.scene,
+            });
+          }
+        }
+      }
     }
   }
   return out;
@@ -679,6 +722,7 @@ function validateFrames(
   layers: { layer: Layer; from: number; to: number; fx: Key[]; box: Point[]; motion?: VectorLayer['motion'] }[], camera: Key[],
   frames: number, fps: number, w: number, h: number, safe: { l: number; r: number; t: number; b: number },
   band: Point[], pages: { s: number; e: number }[], first: number, report: Report,
+  onVisible?: (tf: number, id: string, screen: Point[]) => void,
 ): void {
   let page = 0;
   for (let f = 0; f < frames; f++) {
@@ -703,6 +747,7 @@ function validateFrames(
       const screen = local.map((p) => transformPoint(p, cam, w, h));
       const within = (pts: Point[], l: number, r: number, t: number, b: number) =>
         pts.every(([x, y]) => x >= l - .01 && x <= r + .01 && y >= t - .01 && y <= b + .01);
+      if (!layer.bleed) onVisible?.(first + f, layer.id, screen);
       if (!layer.bleed && (!within(local, -w / 2, w / 2, -h / 2, h / 2) || !within(screen, safe.l, safe.r, safe.t, safe.b))) {
         report('safe-area', [layer.id], time, `${layer.id}: outside the frame or safe area at ${time.toFixed(3)}s`);
       }

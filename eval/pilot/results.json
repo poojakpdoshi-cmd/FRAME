@@ -1,11 +1,11 @@
 {
   "schema": "frame.pilot/1",
-  "generatedAt": "2026-12-02T04:32:17.690Z",
+  "generatedAt": "2026-12-02T18:00:41.346Z",
   "rubric": "docs/phase-20/CREATIVE_RUBRIC.md",
   "scenarios": {
     "product": {
       "A": {
-        "wallMs": 9548,
+        "wallMs": 14865,
         "out": "eval\\pilot\\out\\product\\arm-A\\final-A.mp4",
         "sheet": "eval\\pilot\\out\\product-A-sheet.jpg",
         "dur": 12.8,
@@ -34,8 +34,8 @@
           "tool": {
             "calls": 8,
             "reqChars": 1657,
-            "resChars": 8701,
-            "ms": 13106,
+            "resChars": 8748,
+            "ms": 24954,
             "byTool": {
               "video_import": 2,
               "video_transcribe": 1,
@@ -48,7 +48,7 @@
         }
       },
       "B": {
-        "wallMs": 15089,
+        "wallMs": 23345,
         "out": "eval\\pilot\\out\\product\\arm-B\\renders\\product-b.mp4",
         "sheet": "eval\\pilot\\out\\product-B-sheet.jpg",
         "dur": 13.8,
@@ -56,8 +56,8 @@
         "qa": {
           "ok": 1,
           "defects": 0,
-          "advisories": 4,
-          "weightedCritique": 6,
+          "advisories": 2,
+          "weightedCritique": 2,
           "audio": null,
           "captions": null,
           "editorial": {
@@ -78,7 +78,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\product\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\product\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 15.885,
               "speechBasis": "transcript",
@@ -228,8 +228,8 @@
           "tool": {
             "calls": 8,
             "reqChars": 1748,
-            "resChars": 17285,
-            "ms": 18933,
+            "resChars": 15856,
+            "ms": 27321,
             "byTool": {
               "video_import": 2,
               "video_transcribe": 1,
@@ -241,21 +241,21 @@
         }
       },
       "C": {
-        "wallMs": 60246,
+        "wallMs": 92179,
         "out": "eval\\pilot\\out\\product\\arm-C\\renders\\product-c.mp4",
         "sheet": "eval\\pilot\\out\\product-C-sheet.jpg",
         "dur": 14.3,
-        "sizeKB": 922,
+        "sizeKB": 933,
         "qa": {
           "ok": 1,
           "defects": 0,
-          "advisories": 8,
-          "weightedCritique": 14.3,
+          "advisories": 6,
+          "weightedCritique": 13,
           "audio": null,
           "captions": null,
           "editorial": {
             "objective": 0,
-            "advisory": 6,
+            "advisory": 4,
             "preference": 1,
             "note": "No objective defects is not proof of creative quality: advisories and human review still apply."
           }
@@ -271,7 +271,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\product\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\product\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 15.885,
               "speechBasis": "transcript",
@@ -427,7 +427,7 @@
             "id": "c1",
             "kind": "compose",
             "ok": true,
-            "note": "unavoidable-overlap: compose layout: no position clears every reserved region (overlap 0.23% of frame)",
+            "note": "unavoidable-overlap: compose layout: no position clears every reserved region (overlap 3.90% of frame)",
             "at": [
               3.87,
               6.47
@@ -450,8 +450,8 @@
           "tool": {
             "calls": 16,
             "reqChars": 5007,
-            "resChars": 48965,
-            "ms": 64125,
+            "resChars": 47679,
+            "ms": 96676,
             "byTool": {
               "video_import": 2,
               "video_transcribe": 1,
@@ -466,7 +466,7 @@
     },
     "cinematic": {
       "A": {
-        "wallMs": 8018,
+        "wallMs": 14424,
         "out": "eval\\pilot\\out\\cinematic\\arm-A\\final-A.mp4",
         "sheet": "eval\\pilot\\out\\cinematic-A-sheet.jpg",
         "dur": 12.8,
@@ -495,8 +495,8 @@
           "tool": {
             "calls": 8,
             "reqChars": 1660,
-            "resChars": 8846,
-            "ms": 11538,
+            "resChars": 8890,
+            "ms": 24097,
             "byTool": {
               "video_import": 2,
               "video_transcribe": 1,
@@ -509,7 +509,7 @@
         }
       },
       "B": {
-        "wallMs": 10618,
+        "wallMs": 18873,
         "out": "eval\\pilot\\out\\cinematic\\arm-B\\renders\\cinematic-b.mp4",
         "sheet": "eval\\pilot\\out\\cinematic-B-sheet.jpg",
         "dur": 14.3,
@@ -539,7 +539,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\cinematic\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\cinematic\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 16.054,
               "speechBasis": "transcript",
@@ -679,8 +679,8 @@
           "tool": {
             "calls": 8,
             "reqChars": 1736,
-            "resChars": 13383,
-            "ms": 13247,
+            "resChars": 13501,
+            "ms": 22207,
             "byTool": {
               "video_import": 2,
               "video_transcribe": 1,
@@ -692,21 +692,21 @@
         }
       },
       "C": {
-        "wallMs": 37361,
+        "wallMs": 62365,
         "out": "eval\\pilot\\out\\cinematic\\arm-C\\renders\\cinematic-c.mp4",
         "sheet": "eval\\pilot\\out\\cinematic-C-sheet.jpg",
         "dur": 14.3,
-        "sizeKB": 3966,
+        "sizeKB": 3960,
         "qa": {
           "ok": 1,
           "defects": 0,
           "advisories": 4,
-          "weightedCritique": 8.4,
+          "weightedCritique": 7.9,
           "audio": null,
           "captions": null,
           "editorial": {
             "objective": 0,
-            "advisory": 2,
+            "advisory": 1,
             "preference": 1,
             "note": "No objective defects is not proof of creative quality: advisories and human review still apply."
           }
@@ -722,7 +722,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\cinematic\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\cinematic\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 16.054,
               "speechBasis": "transcript",
@@ -885,8 +885,8 @@
             "kind": "broll",
             "ok": true,
             "at": [
-              10.46,
-              12.86
+              3.89,
+              6.29
             ],
             "ops": 1
           }
@@ -894,9 +894,9 @@
         "workload": {
           "tool": {
             "calls": 16,
-            "reqChars": 4540,
-            "resChars": 35930,
-            "ms": 40743,
+            "reqChars": 4542,
+            "resChars": 34873,
+            "ms": 66213,
             "byTool": {
               "video_import": 2,
               "video_transcribe": 1,
@@ -911,7 +911,7 @@
     },
     "podcast": {
       "A": {
-        "wallMs": 4140,
+        "wallMs": 4899,
         "out": "eval\\pilot\\out\\podcast\\arm-A\\final-A.mp4",
         "sheet": "eval\\pilot\\out\\podcast-A-sheet.jpg",
         "dur": 15.9,
@@ -941,7 +941,7 @@
             "calls": 8,
             "reqChars": 1595,
             "resChars": 8325,
-            "ms": 7673,
+            "ms": 9551,
             "byTool": {
               "video_import": 1,
               "video_transcribe": 2,
@@ -954,11 +954,11 @@
         }
       },
       "B": {
-        "wallMs": 21705,
+        "wallMs": 36020,
         "out": "eval\\pilot\\out\\podcast\\arm-B\\renders\\podcast-b.mp4",
         "sheet": "eval\\pilot\\out\\podcast-B-sheet.jpg",
         "dur": 17,
-        "sizeKB": 920,
+        "sizeKB": 924,
         "qa": {
           "ok": 1,
           "defects": 0,
@@ -984,7 +984,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\podcast\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\podcast\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 9.563,
               "speechBasis": "transcript",
@@ -1099,7 +1099,7 @@
             "v2": {
               "schema": "frame.audio/1",
               "sourceId": "v2",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\podcast\\sources\\speaker2.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\podcast\\sources\\speaker2.mp4",
               "sampleRate": 48000,
               "duration": 10.816,
               "speechBasis": "transcript",
@@ -1116,18 +1116,22 @@
               "speechFreeSpans": [
                 {
                   "t0": 0,
-                  "t1": 0.459
-                },
-                {
-                  "t0": 0.448,
                   "t1": 0.757
                 },
                 {
-                  "t0": 5.792,
-                  "t1": 6.027
+                  "t0": 5.621,
+                  "t1": 5.792
                 },
                 {
-                  "t0": 9.739,
+                  "t0": 5.781,
+                  "t1": 5.984
+                },
+                {
+                  "t0": 9.835,
+                  "t1": 10.005
+                },
+                {
+                  "t0": 10.005,
                   "t1": 10.816
                 }
               ],
@@ -1137,8 +1141,8 @@
                   "t1": 1.579
                 },
                 {
-                  "t0": 5.749,
-                  "t1": 5.813
+                  "t0": 5.963,
+                  "t1": 6.059
                 }
               ],
               "transientTimes": [
@@ -1156,87 +1160,87 @@
                 8.373
               ],
               "noiseFloor": {
-                "p5Db": -61.5,
-                "p15Db": -61.01,
-                "p50Db": -59.96,
-                "p90Db": -57.34,
-                "spreadDb": 3.67,
-                "stationary": 0.771,
+                "p5Db": -61.76,
+                "p15Db": -61.12,
+                "p50Db": -60.02,
+                "p90Db": -57.61,
+                "spreadDb": 3.51,
+                "stationary": 0.781,
                 "ambienceType": "low-rumble",
                 "humDetected": false,
                 "hissDetected": false,
                 "bandsDb": {
-                  "subDb": -47.7,
-                  "lowDb": -53.48,
-                  "midDb": -57.63,
-                  "presenceDb": -62.99,
-                  "airDb": -69.49
+                  "subDb": -47.67,
+                  "lowDb": -53.63,
+                  "midDb": -57.9,
+                  "presenceDb": -63.08,
+                  "airDb": -69.82
                 },
-                "profileConfidence": 0.943
+                "profileConfidence": 0.945
               },
               "dynamics": {
-                "speechRmsDb": -18.91,
-                "speechPeakDb": -13.19,
-                "dynamicRangeDb": 42.93,
-                "crestDb": 7.92,
+                "speechRmsDb": -18.97,
+                "speechPeakDb": -13.18,
+                "dynamicRangeDb": 44.04,
+                "crestDb": 7.94,
                 "snrDb": 41.05
               },
               "clipping": {
                 "clippedSamples": 0,
                 "clippedEvents": 0,
-                "peakDbfs": -6.67
+                "peakDbfs": -6.71
               },
               "micSignature": {
-                "centroidHz": 353,
-                "tiltDbPerOct": -9.31,
+                "centroidHz": 351,
+                "tiltDbPerOct": -9.3,
                 "bandsDb": {
-                  "subDb": -22.57,
-                  "lowDb": -2.33,
+                  "subDb": -22.58,
+                  "lowDb": -2.34,
                   "midDb": -14.98,
-                  "presenceDb": -29.56,
-                  "airDb": -39.56
+                  "presenceDb": -29.58,
+                  "airDb": -39.55
                 }
               },
               "discontinuities": [],
               "roomTone": {
                 "available": true,
-                "confidence": 0.641,
+                "confidence": 0.581,
                 "best": {
-                  "t0": 9.739,
-                  "t1": 10.816,
-                  "dur": 1.077,
-                  "floorDb": -60.1,
-                  "spreadDb": 3.92,
-                  "flatness": 0.367,
-                  "confidence": 0.641,
-                  "reason": "1.08s stationary speech-free span (-60.1 dBFS, spread 3.92 dB)"
+                  "t0": 0,
+                  "t1": 0.757,
+                  "dur": 0.757,
+                  "floorDb": -59.87,
+                  "spreadDb": 3.58,
+                  "flatness": 0.347,
+                  "confidence": 0.581,
+                  "reason": "0.76s stationary speech-free span (-59.87 dBFS, spread 3.58 dB)"
                 },
                 "candidates": [
                   {
-                    "t0": 9.739,
-                    "t1": 10.816,
-                    "dur": 1.077,
-                    "floorDb": -60.1,
-                    "spreadDb": 3.92,
-                    "flatness": 0.367,
-                    "confidence": 0.641,
-                    "reason": "1.08s stationary speech-free span (-60.1 dBFS, spread 3.92 dB)"
+                    "t0": 0,
+                    "t1": 0.757,
+                    "dur": 0.757,
+                    "floorDb": -59.87,
+                    "spreadDb": 3.58,
+                    "flatness": 0.347,
+                    "confidence": 0.581,
+                    "reason": "0.76s stationary speech-free span (-59.87 dBFS, spread 3.58 dB)"
                   },
                   {
-                    "t0": 0,
-                    "t1": 0.459,
-                    "dur": 0.459,
-                    "floorDb": -59.51,
-                    "spreadDb": 4.72,
-                    "flatness": 0.355,
-                    "confidence": 0.452,
-                    "reason": "0.46s stationary speech-free span (-59.51 dBFS, spread 4.72 dB)"
+                    "t0": 10.005,
+                    "t1": 10.816,
+                    "dur": 0.811,
+                    "floorDb": -60.12,
+                    "spreadDb": 4.46,
+                    "flatness": 0.35,
+                    "confidence": 0.556,
+                    "reason": "0.81s stationary speech-free span (-60.12 dBFS, spread 4.46 dB)"
                   }
                 ]
               },
               "recommendation": {
                 "denoiseStrength": 0,
-                "reason": "clean noise floor (-59.96 dBFS, SNR 41.05 dB): no denoise needed",
+                "reason": "clean noise floor (-60.02 dBFS, SNR 41.05 dB): no denoise needed",
                 "highpassHz": 95
               }
             }
@@ -1251,19 +1255,19 @@
                 "roomToneConfidence": 0
               },
               "v2": {
-                "floorDb": -59.96,
-                "speechRmsDb": -18.91,
-                "centroidHz": 353,
+                "floorDb": -60.02,
+                "speechRmsDb": -18.97,
+                "centroidHz": 351,
                 "snrDb": 41.05,
-                "roomToneConfidence": 0.641
+                "roomToneConfidence": 0.581
               }
             },
             "maxFloorDeltaDb": 0,
-            "maxCentroidRatio": 1.33,
-            "targetFloorDb": -59.96,
+            "maxCentroidRatio": 1.32,
+            "targetFloorDb": -60.02,
             "adjustments": {
               "v1": {
-                "gainMatchDb": 4.41,
+                "gainMatchDb": 4.35,
                 "tiltMatch": "none",
                 "roomToneNeeded": true
               },
@@ -1274,23 +1278,23 @@
               }
             },
             "notes": [
-              "v1: speech level differs by -4.41 dB (match +4.41 dB)"
+              "v1: speech level differs by -4.35 dB (match +4.35 dB)"
             ]
           },
           "roomTone": {
             "mode": "source",
-            "file": "C:\\Users\\Poojak Doshi\\tmep\\eval\\pilot\\out\\podcast\\arm-B\\.tmep\\cache\\audio-intel\\rt-777770d856418e55b17c.wav",
-            "floorDb": -60.59,
-            "periodicityScore": 0.099,
-            "confidence": 0.641
+            "file": "C:\\Users\\Poojak Doshi\\tmep\\eval\\pilot\\out\\podcast\\arm-B\\.tmep\\cache\\audio-intel\\rt-f45be5762ba381da0916.wav",
+            "floorDb": -60.42,
+            "periodicityScore": 0.061,
+            "confidence": 0.581
           }
         },
         "workload": {
           "tool": {
             "calls": 8,
             "reqChars": 1669,
-            "resChars": 17431,
-            "ms": 25460,
+            "resChars": 17608,
+            "ms": 40990,
             "byTool": {
               "video_import": 1,
               "video_transcribe": 2,
@@ -1302,11 +1306,11 @@
         }
       },
       "C": {
-        "wallMs": 75374,
+        "wallMs": 127630,
         "out": "eval\\pilot\\out\\podcast\\arm-C\\renders\\podcast-c.mp4",
         "sheet": "eval\\pilot\\out\\podcast-C-sheet.jpg",
         "dur": 17,
-        "sizeKB": 932,
+        "sizeKB": 936,
         "qa": {
           "ok": 1,
           "defects": 0,
@@ -1332,7 +1336,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\podcast\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\podcast\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 9.563,
               "speechBasis": "transcript",
@@ -1447,7 +1451,7 @@
             "v2": {
               "schema": "frame.audio/1",
               "sourceId": "v2",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\podcast\\sources\\speaker2.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\podcast\\sources\\speaker2.mp4",
               "sampleRate": 48000,
               "duration": 10.816,
               "speechBasis": "transcript",
@@ -1464,18 +1468,22 @@
               "speechFreeSpans": [
                 {
                   "t0": 0,
-                  "t1": 0.459
-                },
-                {
-                  "t0": 0.448,
                   "t1": 0.757
                 },
                 {
-                  "t0": 5.792,
-                  "t1": 6.027
+                  "t0": 5.621,
+                  "t1": 5.792
                 },
                 {
-                  "t0": 9.739,
+                  "t0": 5.781,
+                  "t1": 5.984
+                },
+                {
+                  "t0": 9.835,
+                  "t1": 10.005
+                },
+                {
+                  "t0": 10.005,
                   "t1": 10.816
                 }
               ],
@@ -1485,8 +1493,8 @@
                   "t1": 1.579
                 },
                 {
-                  "t0": 5.749,
-                  "t1": 5.813
+                  "t0": 5.963,
+                  "t1": 6.059
                 }
               ],
               "transientTimes": [
@@ -1504,87 +1512,87 @@
                 8.373
               ],
               "noiseFloor": {
-                "p5Db": -61.5,
-                "p15Db": -61.01,
-                "p50Db": -59.96,
-                "p90Db": -57.34,
-                "spreadDb": 3.67,
-                "stationary": 0.771,
+                "p5Db": -61.76,
+                "p15Db": -61.12,
+                "p50Db": -60.02,
+                "p90Db": -57.61,
+                "spreadDb": 3.51,
+                "stationary": 0.781,
                 "ambienceType": "low-rumble",
                 "humDetected": false,
                 "hissDetected": false,
                 "bandsDb": {
-                  "subDb": -47.7,
-                  "lowDb": -53.48,
-                  "midDb": -57.63,
-                  "presenceDb": -62.99,
-                  "airDb": -69.49
+                  "subDb": -47.67,
+                  "lowDb": -53.63,
+                  "midDb": -57.9,
+                  "presenceDb": -63.08,
+                  "airDb": -69.82
                 },
-                "profileConfidence": 0.943
+                "profileConfidence": 0.945
               },
               "dynamics": {
-                "speechRmsDb": -18.91,
-                "speechPeakDb": -13.19,
-                "dynamicRangeDb": 42.93,
-                "crestDb": 7.92,
+                "speechRmsDb": -18.97,
+                "speechPeakDb": -13.18,
+                "dynamicRangeDb": 44.04,
+                "crestDb": 7.94,
                 "snrDb": 41.05
               },
               "clipping": {
                 "clippedSamples": 0,
                 "clippedEvents": 0,
-                "peakDbfs": -6.67
+                "peakDbfs": -6.71
               },
               "micSignature": {
-                "centroidHz": 353,
-                "tiltDbPerOct": -9.31,
+                "centroidHz": 351,
+                "tiltDbPerOct": -9.3,
                 "bandsDb": {
-                  "subDb": -22.57,
-                  "lowDb": -2.33,
+                  "subDb": -22.58,
+                  "lowDb": -2.34,
                   "midDb": -14.98,
-                  "presenceDb": -29.56,
-                  "airDb": -39.56
+                  "presenceDb": -29.58,
+                  "airDb": -39.55
                 }
               },
               "discontinuities": [],
               "roomTone": {
                 "available": true,
-                "confidence": 0.641,
+                "confidence": 0.581,
                 "best": {
-                  "t0": 9.739,
-                  "t1": 10.816,
-                  "dur": 1.077,
-                  "floorDb": -60.1,
-                  "spreadDb": 3.92,
-                  "flatness": 0.367,
-                  "confidence": 0.641,
-                  "reason": "1.08s stationary speech-free span (-60.1 dBFS, spread 3.92 dB)"
+                  "t0": 0,
+                  "t1": 0.757,
+                  "dur": 0.757,
+                  "floorDb": -59.87,
+                  "spreadDb": 3.58,
+                  "flatness": 0.347,
+                  "confidence": 0.581,
+                  "reason": "0.76s stationary speech-free span (-59.87 dBFS, spread 3.58 dB)"
                 },
                 "candidates": [
                   {
-                    "t0": 9.739,
-                    "t1": 10.816,
-                    "dur": 1.077,
-                    "floorDb": -60.1,
-                    "spreadDb": 3.92,
-                    "flatness": 0.367,
-                    "confidence": 0.641,
-                    "reason": "1.08s stationary speech-free span (-60.1 dBFS, spread 3.92 dB)"
+                    "t0": 0,
+                    "t1": 0.757,
+                    "dur": 0.757,
+                    "floorDb": -59.87,
+                    "spreadDb": 3.58,
+                    "flatness": 0.347,
+                    "confidence": 0.581,
+                    "reason": "0.76s stationary speech-free span (-59.87 dBFS, spread 3.58 dB)"
                   },
                   {
-                    "t0": 0,
-                    "t1": 0.459,
-                    "dur": 0.459,
-                    "floorDb": -59.51,
-                    "spreadDb": 4.72,
-                    "flatness": 0.355,
-                    "confidence": 0.452,
-                    "reason": "0.46s stationary speech-free span (-59.51 dBFS, spread 4.72 dB)"
+                    "t0": 10.005,
+                    "t1": 10.816,
+                    "dur": 0.811,
+                    "floorDb": -60.12,
+                    "spreadDb": 4.46,
+                    "flatness": 0.35,
+                    "confidence": 0.556,
+                    "reason": "0.81s stationary speech-free span (-60.12 dBFS, spread 4.46 dB)"
                   }
                 ]
               },
               "recommendation": {
                 "denoiseStrength": 0,
-                "reason": "clean noise floor (-59.96 dBFS, SNR 41.05 dB): no denoise needed",
+                "reason": "clean noise floor (-60.02 dBFS, SNR 41.05 dB): no denoise needed",
                 "highpassHz": 95
               }
             }
@@ -1599,19 +1607,19 @@
                 "roomToneConfidence": 0
               },
               "v2": {
-                "floorDb": -59.96,
-                "speechRmsDb": -18.91,
-                "centroidHz": 353,
+                "floorDb": -60.02,
+                "speechRmsDb": -18.97,
+                "centroidHz": 351,
                 "snrDb": 41.05,
-                "roomToneConfidence": 0.641
+                "roomToneConfidence": 0.581
               }
             },
             "maxFloorDeltaDb": 0,
-            "maxCentroidRatio": 1.33,
-            "targetFloorDb": -59.96,
+            "maxCentroidRatio": 1.32,
+            "targetFloorDb": -60.02,
             "adjustments": {
               "v1": {
-                "gainMatchDb": 4.41,
+                "gainMatchDb": 4.35,
                 "tiltMatch": "none",
                 "roomToneNeeded": true
               },
@@ -1622,15 +1630,15 @@
               }
             },
             "notes": [
-              "v1: speech level differs by -4.41 dB (match +4.41 dB)"
+              "v1: speech level differs by -4.35 dB (match +4.35 dB)"
             ]
           },
           "roomTone": {
             "mode": "source",
-            "file": "C:\\Users\\Poojak Doshi\\tmep\\eval\\pilot\\out\\podcast\\arm-C\\.tmep\\cache\\audio-intel\\rt-777770d856418e55b17c.wav",
-            "floorDb": -60.59,
-            "periodicityScore": 0.099,
-            "confidence": 0.641
+            "file": "C:\\Users\\Poojak Doshi\\tmep\\eval\\pilot\\out\\podcast\\arm-C\\.tmep\\cache\\audio-intel\\rt-f45be5762ba381da0916.wav",
+            "floorDb": -60.42,
+            "periodicityScore": 0.061,
+            "confidence": 0.581
           }
         },
         "directionResults": [
@@ -1671,8 +1679,8 @@
           "tool": {
             "calls": 16,
             "reqChars": 4493,
-            "resChars": 42086,
-            "ms": 79912,
+            "resChars": 41996,
+            "ms": 132886,
             "byTool": {
               "video_import": 1,
               "video_transcribe": 2,
@@ -1687,7 +1695,7 @@
     },
     "sports": {
       "A": {
-        "wallMs": 8113,
+        "wallMs": 9870,
         "out": "eval\\pilot\\out\\sports\\arm-A\\final-A.mp4",
         "sheet": "eval\\pilot\\out\\sports-A-sheet.jpg",
         "dur": 9.4,
@@ -1717,7 +1725,7 @@
             "calls": 7,
             "reqChars": 1352,
             "resChars": 8943,
-            "ms": 11772,
+            "ms": 13690,
             "byTool": {
               "video_import": 1,
               "video_transcribe": 1,
@@ -1730,7 +1738,7 @@
         }
       },
       "B": {
-        "wallMs": 11920,
+        "wallMs": 20564,
         "out": "eval\\pilot\\out\\sports\\arm-B\\renders\\sports-b.mp4",
         "sheet": "eval\\pilot\\out\\sports-B-sheet.jpg",
         "dur": 10.1,
@@ -1760,7 +1768,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\sports\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\sports\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 11.717,
               "speechBasis": "transcript",
@@ -1894,8 +1902,8 @@
           "tool": {
             "calls": 7,
             "reqChars": 1428,
-            "resChars": 13895,
-            "ms": 14648,
+            "resChars": 13969,
+            "ms": 23804,
             "byTool": {
               "video_import": 1,
               "video_transcribe": 1,
@@ -1907,16 +1915,16 @@
         }
       },
       "C": {
-        "wallMs": 36683,
+        "wallMs": 51154,
         "out": "eval\\pilot\\out\\sports\\arm-C\\renders\\sports-c.mp4",
         "sheet": "eval\\pilot\\out\\sports-C-sheet.jpg",
         "dur": 11.7,
-        "sizeKB": 648,
+        "sizeKB": 649,
         "qa": {
           "ok": 1,
           "defects": 0,
-          "advisories": 7,
-          "weightedCritique": 11.7,
+          "advisories": 5,
+          "weightedCritique": 6.3,
           "audio": null,
           "captions": null,
           "editorial": {
@@ -1937,7 +1945,7 @@
             "v1": {
               "schema": "frame.audio/1",
               "sourceId": "v1",
-              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-DhvPQR\\sports\\sources\\talking_head.mp4",
+              "file": "C:\\Users\\Poojak Doshi\\AppData\\Local\\Temp\\frame-p20-pilot-9H9cDZ\\sports\\sources\\talking_head.mp4",
               "sampleRate": 48000,
               "duration": 11.717,
               "speechBasis": "transcript",
@@ -2104,8 +2112,8 @@
           "tool": {
             "calls": 15,
             "reqChars": 5294,
-            "resChars": 40301,
-            "ms": 40233,
+            "resChars": 37936,
+            "ms": 55612,
             "byTool": {
               "video_import": 1,
               "video_transcribe": 1,

@@ -174,6 +174,13 @@ export function buildPlan(i: PlanInputs): EditPlan {
   if (i.words.length) add({ kind: 'captions', ops: [{ op: 'captions', pos }], reason: `${pos} captions keep clear of the subject`, evidence: [subj || a.observed.faces?.length || inf.presenter ? 'head positions from person tracks, faces and the presenter region' : 'no people detected'], confidence: subj || inf.presenter ? 0.7 : 0.5, deps: ['footage', 'transcript', 'format'] });
 
   // Graphics from what is said (stats and lists only), placed by footage-aware compile later.
+  const tlEnd = r2(ret.ranges.reduce((s, [x, y]) => s + (y - x), 0));
+  const tlSpanOf = (srcT: number, srcEndT: number, minD: number, extra: number) => {
+    const t0 = mapToTimeline(ret.ranges, srcT);
+    const t1 = mapToTimeline(ret.ranges, srcEndT);
+    const span = t0 !== undefined && t1 !== undefined && t1 >= t0 ? t1 - t0 : Math.max(0, srcEndT - srcT);
+    return t0 === undefined ? undefined : { t0, rawD: r2(Math.min(5, Math.max(minD, span + extra))) };
+  };
   if (talky && i.words.length) {
     const tlw = i.words.map((w, k) => ({ ...w, src: i.asset, i: k, k }));
     // #107/#132: compiled to scene compositions in the production's design system, clear of the subject and the
@@ -183,10 +190,32 @@ export function buildPlan(i: PlanInputs): EditPlan {
       const r = autoGraphicOps(preset, props, `tl:${t}`, d, gctx);
       return 'why' in r ? { ops: [{ op: 'gfx', preset, at: `tl:${t}`, props }], note: [`legacy ${preset}: ${r.why}`] } : { ops: r.ops, note: [`composition ${r.kind}`] };
     };
+    const cands: { kind: 'stat' | 'list'; tl0: number; d: number; stat?: ReturnType<typeof detectStat>; list?: ReturnType<typeof detectList> }[] = [];
     for (const sent of splitSentences(tlw as never)) {
       const stat = detectStat(sent), list = detectList(sent);
-      if (stat && mapToTimeline(ret.ranges, stat.t) !== undefined) { const g = graphic('stat', { value: stat.value, ...(stat.label && { label: stat.label }) }, stat.t, 2.5); add({ kind: 'graphic', family: 'stat', at: [r2(stat.t), r2(stat.t + 2.5)], ops: g.ops, reason: 'a spoken figure', evidence: [`"${stat.value}${stat.label ? ` ${stat.label}` : ''}" at ${r2(stat.t)} s`, ...g.note], confidence: 0.6, deps: ['transcript', 'footage'] }); }
-      else if (list && list.length >= 2 && mapToTimeline(ret.ranges, list[0]!.t) !== undefined) { const g = graphic('icons', { items: list.map((l) => ({ label: l.label, at: r2(l.t - list[0]!.t) })) }, list[0]!.t, Math.max(2, list.at(-1)!.t - list[0]!.t + 1.5)); add({ kind: 'graphic', family: 'icons', at: [r2(list[0]!.t), r2(list.at(-1)!.t + 1)], ops: g.ops, reason: 'a spoken list', evidence: [list.map((l) => l.label).join(', '), ...g.note], confidence: 0.55, deps: ['transcript', 'footage'] }); }
+      if (stat) {
+        const sp = tlSpanOf(stat.t, stat.t, 2.5, 0);
+        if (sp) cands.push({ kind: 'stat', tl0: sp.t0, d: sp.rawD, stat });
+      } else if (list && list.length >= 2) {
+        const sp = tlSpanOf(list[0]!.t, list.at(-1)!.t, 2, 1.5);
+        if (sp) cands.push({ kind: 'list', tl0: sp.t0, d: sp.rawD, list });
+      }
+    }
+    for (let ci = 0; ci < cands.length; ci++) {
+      const cur = cands[ci]!;
+      const nextTl = ci + 1 < cands.length ? cands[ci + 1]!.tl0 : tlEnd + 0.1;
+      const room = r2(Math.min(tlEnd - 0.1 - cur.tl0, nextTl - cur.tl0 - 0.25));
+      if (room < 1.8) continue;
+      const d = r2(Math.min(cur.d, room));
+      if (cur.kind === 'stat' && cur.stat) {
+        const st = cur.stat;
+        const g = graphic('stat', { value: st.value, ...(st.label && { label: st.label }) }, st.t, d);
+        add({ kind: 'graphic', family: 'stat', at: [r2(st.t), r2(st.t + d)], ops: g.ops, reason: 'a spoken figure', evidence: [`"${st.value}${st.label ? ` ${st.label}` : ''}" at ${r2(st.t)} s`, ...g.note], confidence: 0.6, deps: ['transcript', 'footage'] });
+      } else if (cur.kind === 'list' && cur.list) {
+        const ls = cur.list;
+        const g = graphic('icons', { items: ls.map((l) => ({ label: l.label, at: r2(l.t - ls[0]!.t) })) }, ls[0]!.t, d);
+        add({ kind: 'graphic', family: 'icons', at: [r2(ls[0]!.t), r2(ls.at(-1)!.t + 1)], ops: g.ops, reason: 'a spoken list', evidence: [ls.map((l) => l.label).join(', '), ...g.note], confidence: 0.55, deps: ['transcript', 'footage'] });
+      }
     }
   }
   if (inf.quietRegions.length) add({ kind: 'graphic-zone', ops: [], reason: 'regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)', evidence: inf.quietRegions.slice(0, 3).map((q) => `(${q.x}, ${q.y}) activity ${q.activity}`), confidence: 0.6, deps: ['footage'] });
@@ -233,7 +262,22 @@ export function buildPlan(i: PlanInputs): EditPlan {
     for (const t of ts.filter((x) => x.ops.length)) {
       const o = inEdit.find((x) => x.id === t.opportunity)!;
       const isAsset = t.kind === 'media-card' || t.kind === 'media-split' || t.kind === 'media-pip' || t.kind === 'full-frame';
-      if (!isAsset) for (let k = items.length - 1; k >= 0; k--) { const it = items[k]!; if (it.kind === 'graphic' && it.at && it.at[0] < t.at[1] && it.at[1] > t.at[0]) items.splice(k, 1); } // replaced by the richer treatment
+      const tlStartOf = (srcT: number) => mapToTimeline(ret.ranges, srcT) ?? srcT;
+      const durOf = (opList: Record<string, unknown>[], fallback: number) => {
+        const sp = opList.find((x) => x.op === 'scene')?.spec as { duration?: number } | undefined;
+        return typeof sp?.duration === 'number' ? sp.duration : fallback;
+      };
+      const tTl0 = tlStartOf(t.at[0]);
+      const tTl1 = tTl0 + durOf(t.ops, t.at[1] - t.at[0]);
+      if (!isAsset) {
+        for (let k = items.length - 1; k >= 0; k--) {
+          const it = items[k]!;
+          if (it.kind !== 'graphic' || !it.at) continue;
+          const itTl0 = tlStartOf(it.at[0]);
+          const itTl1 = itTl0 + durOf(it.ops, it.at[1] - it.at[0]);
+          if (itTl0 < tTl1 + 0.2 && itTl1 > tTl0 - 0.2) items.splice(k, 1);
+        }
+      }
       add({ kind: isAsset ? 'asset' : 'graphic', at: o.at, priority: o.priority, ops: t.ops, reason: `${o.priority}: ${o.purpose} → ${t.kind} (score ${t.score})`, evidence: [...o.evidence.slice(0, 2), ...t.reasons, ...t.alternatives.map((x) => `alternative ${x.kind} ${x.score}: ${x.why}`)], confidence: r2(Math.min(0.9, o.confidence * (0.5 + t.score / 2))), deps: isAsset ? ['library', 'transcript', 'footage'] : ['transcript', 'footage', 'format'] });
     }
     requests = i.opportunities.filter((x) => x.need && !x.need.found && x.priority !== 'optional').map((x) => ({ at: x.at, text: x.purpose, kind: 'screen-recording' as const, seconds: r2(x.at[1] - x.at[0]), need: x.need!.describe, reason: x.evidence.join('; ').slice(0, 200), mustBeGenuine: x.need!.genuine, ...(i.ratio && { aspect: i.ratio }) }));

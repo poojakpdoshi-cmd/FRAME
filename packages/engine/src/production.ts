@@ -1406,7 +1406,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     };
     const attempt = async (f: Finding, ops: Record<string, unknown>[], subjective: boolean) => {
       const log = subjective ? creative : attempts;
-      const conflict = conflicts(ops, pr.constraints) ?? (subjective && pr.profile ? 'approved profile: preserve creative decisions' : undefined)
+      const conflict = conflicts(ops, pr.constraints, pr.direction) ?? (subjective && pr.profile ? 'approved profile: preserve creative decisions' : undefined)
         ?? (subjective && ops.some((o) => o.op === 'punch' || o.op === 'zoom') && !pr.strategy?.zooms.allowed ? 'strategy declines zooms' : undefined)
         ?? (pr.constraints.approvedRegions?.some(([a, b]) => !f.at || f.at[0] < b && f.at[1] > a) ? 'affected region has approved creative decisions' : undefined);
       if (conflict) { log.push({ finding: legacySig(f), evidenceId: sig(f), verdict: 'refused', reason: conflict }); return false; }
@@ -1464,10 +1464,12 @@ function fixFor(f: Finding): Record<string, unknown>[] {
   return [];
 }
 /** A correction may never contradict an explicit instruction (Phase 6 rule, now checked per op). */
-export function conflicts(ops: Record<string, unknown>[], c: Constraints): string | undefined {
+export function conflicts(ops: Record<string, unknown>[], c: Constraints, dir?: Direction): string | undefined {
+  const reqCapPos = dir?.captions?.pos ?? (typeof c.captions === 'object' && c.captions !== null ? c.captions.pos : undefined);
   for (const o of ops) {
     if (o.op === 'captions' && c.captions === false && o.style !== 'none') return 'captions were declined';
     if (o.op === 'captions' && c.captions === true && o.style === 'none') return 'captions were requested';
+    if (o.op === 'captions' && typeof o.pos === 'string' && reqCapPos && o.pos !== reqCapPos) return `caption position ${reqCapPos} was requested`;
     if (o.op === 'color' && !o.clear && !c.allowLook) return 'colour looks need authorization';
     if ((o.op === 'zoom' || o.op === 'punch') && c.zooms === false) return 'zooms were declined';
     if ((o.op === 'gfx' || o.op === 'scene') && c.graphics === false) return 'graphics were declined';
@@ -1653,17 +1655,22 @@ function buildCaptionOp(
   const pos = dirCap?.pos ?? s.captions.position;
   const emphasisWords = dirCap?.emphasisWords ?? s.captions.emphasisWords
     ?? (s.captions.emphasis !== false && autoEmphasis.length ? autoEmphasis : undefined);
+  const color = dirCap?.color ?? s.captions.color;
+  const accent = dirCap?.accent ?? s.captions.accent;
+  const font = dirCap?.font ?? s.captions.font;
+  const size = dirCap?.size ?? s.captions.size;
+  const upper = dirCap?.upper ?? s.captions.upper;
   return {
     op: 'captions',
     ...(style && { style }),
     pos,
     ...(s.captions.emphasis !== undefined && { emphasis: s.captions.emphasis }),
     ...(emphasisWords?.length && { emphasisWords }),
-    ...(s.captions.color && { color: s.captions.color }),
-    ...(s.captions.accent && { accent: s.captions.accent }),
-    ...(s.captions.font && { font: s.captions.font }),
-    ...(s.captions.size !== undefined && { size: s.captions.size }),
-    ...(s.captions.upper !== undefined && { upper: s.captions.upper }),
+    ...(color && { color }),
+    ...(accent && { accent }),
+    ...(font && { font }),
+    ...(size !== undefined && { size }),
+    ...(upper !== undefined && { upper }),
     ...(dirCap?.engine && { engine: dirCap.engine }), ...(dirCap?.motion && { motion: dirCap.motion }), ...(dirCap?.highlight && { highlight: dirCap.highlight }),
   };
 }
