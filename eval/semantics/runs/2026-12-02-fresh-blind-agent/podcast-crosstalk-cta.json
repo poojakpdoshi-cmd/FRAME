@@ -1,0 +1,60 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "proof",
+        "confidence": 0.92,
+        "evidence": [
+          "cites concrete benchmark result (42% p99 latency reduction)",
+          "attributes measured improvement to removing per-frame allocations"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Eliminating per-frame allocations reduced p99 latency by 42% in benchmarks.",
+        "concepts": [
+          {
+            "text": "p99 tail latency",
+            "importance": 0.8
+          },
+          {
+            "text": "per-frame allocations",
+            "importance": 0.78
+          }
+        ],
+        "audience": "familiar",
+        "tone": "confident, technical",
+        "emphasis": [
+          "p99 latency",
+          "forty two percent",
+          "per-frame allocations"
+        ],
+        "confidence": 0.9
+      }
+    },
+    {
+      "id": "g2",
+      "purpose": {
+        "label": "cta",
+        "confidence": 0.96,
+        "evidence": [
+          "direct call to subscribe and download checklist",
+          "outro show-notes prompt"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Subscribe to Compiler Weekly and grab the profiling checklist in the show notes.",
+        "audience": "familiar",
+        "tone": "welcoming, direct",
+        "emphasis": [
+          "Subscribe",
+          "Compiler Weekly",
+          "profiling checklist",
+          "show notes"
+        ],
+        "confidence": 0.94
+      }
+    }
+  ]
+}

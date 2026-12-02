@@ -5,7 +5,19 @@
  */
 import { creativeCritique } from '../../render/src/creative-qa.ts';
 import { loadSkillManifest, recommendSkills } from './skills-router.ts';
+import {
+  PREFERENCE_DOMAINS,
+  loadPreferenceStore,
+  recordPreferenceDecisions,
+  updatePreferences,
+  revertPreferences,
+  resetPreferences,
+  type ActivePreferences,
+  type PreferenceDomain,
+  type PreferenceObservation,
+} from './preferences.ts';
 import path from 'node:path';
+import os from 'node:os';
 import { retryTransient } from '../../core/src/util.ts';
 import { randomUUID } from 'node:crypto';
 import { promises as fsp, statSync } from 'node:fs';
@@ -1328,6 +1340,91 @@ export async function status(ctx: Ctx, inp: { job: string; cancel?: boolean; wai
   return jobView(j, ctx.detail);
 }
 
+export interface PreferencesInput {
+  op?: 'get' | 'approve' | 'reject' | 'update' | 'revert' | 'reset';
+  action?: 'get' | 'approve' | 'reject' | 'update' | 'revert' | 'reset';
+  profile?: string;
+  name?: string;
+  productionId?: string;
+  id?: string;
+  entries?: PreferenceObservation[];
+  patch?: ActivePreferences;
+  domain?: string;
+  key?: string;
+  value?: unknown;
+  reason?: string;
+  promote?: boolean;
+  rev?: number;
+  steps?: number;
+  note?: string;
+}
+
+/** Shared handler for inspectable, editable, reversible 9-domain creative preferences. */
+export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise<Record<string, unknown>> {
+  const p = await openProject(ctx.project, false, ctx.projectRoots);
+  const op = inp.op ?? inp.action ?? 'get';
+  const profile = inp.profile ?? inp.name ?? 'default';
+  if (op === 'get') {
+    const store = await loadPreferenceStore(p.root, profile);
+    return {
+      ok: 1,
+      action: 'preferences',
+      op: 'get',
+      profile: store.name,
+      rev: store.rev,
+      minConfirmations: store.minConfirmations,
+      domains: PREFERENCE_DOMAINS,
+      active: store.active,
+      pending: store.candidates.filter((c) => c.status === 'pending'),
+      rejected: store.rejected,
+      history: store.history.slice(-10),
+    };
+  }
+  if (op === 'approve' || op === 'reject') {
+    const entries: PreferenceObservation[] = inp.entries?.length
+      ? inp.entries
+      : inp.domain && inp.key !== undefined && inp.value !== undefined
+        ? [{ domain: inp.domain as PreferenceDomain, key: inp.key, value: inp.value, ...(inp.reason && { reason: inp.reason }) }]
+        : [];
+    if (!entries.length) {
+      throw new TmepError('E_INPUT', `preferences ${op} needs entries:[{domain,key,value}] or domain+key+value (or production id for signal extraction)`);
+    }
+    const res = await recordPreferenceDecisions(p.root, {
+      name: profile,
+      productionId: inp.productionId ?? inp.id ?? `manual-${Date.now().toString(36)}`,
+      decision: op,
+      entries,
+      promote: inp.promote,
+    });
+    return {
+      ok: 1,
+      action: 'preferences',
+      op,
+      profile: res.store.name,
+      rev: res.store.rev,
+      promoted: res.promoted,
+      pending: res.pending,
+      rejected: res.rejected,
+      active: res.store.active,
+    };
+  }
+  if (op === 'update') {
+    const patch: ActivePreferences = inp.patch ?? (inp.domain && inp.key ? { [inp.domain as PreferenceDomain]: { [inp.key]: inp.value } } : {});
+    if (!Object.keys(patch).length) throw new TmepError('E_INPUT', 'preferences update needs patch:{domain:{key:value}} or domain+key+value');
+    const store = await updatePreferences(p.root, { name: profile, patch, note: inp.note ?? inp.reason });
+    return { ok: 1, action: 'preferences', op: 'update', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
+  }
+  if (op === 'revert') {
+    const store = await revertPreferences(p.root, { name: profile, rev: inp.rev, steps: inp.steps });
+    return { ok: 1, action: 'preferences', op: 'revert', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
+  }
+  if (op === 'reset') {
+    const store = await resetPreferences(p.root, profile);
+    return { ok: 1, action: 'preferences', op: 'reset', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
+  }
+  throw new TmepError('E_INPUT', `unknown preferences op "${op}"`, 'op: get | approve | reject | update | revert | reset');
+}
+
 export { recommendSkills, loadSkillManifest };
 // ---------------------------------------------------------------- help (on-demand docs keep tool schemas tiny)
 export function help(
@@ -1368,14 +1465,15 @@ export function help(
             tokens: ['$panel', '$panelEnd', '$accent', '$accent2', '$text', '$muted', '$head', '$body'],
             example: { op: 'scene', spec: { v: 1, at: '@key phrase', duration: 2.8, ratio: '9:16', styles: [{ id: 'hd', color: '$text', font: '$head', size: 68 }], layers: [{ id: 'bg', kind: 'rrect', x: 0.5, y: 0.28, w: 0.86, h: 0.14, fill: '$panel', overlap: true }, { id: 'tx', kind: 'text', text: 'Ship *Clean* Edits', style: 'hd', accentColor: '$accent', x: 0.5, y: 0.28, w: 0.8, h: 0.11, overlap: true, anim: { by: 'spoken', d: 0.3, from: { o: 0, y: 0.3 } } }] } },
             note: 'pass schema:true for full JSON Schema; use kind:"compose" in direction for automatic layout without coordinates; behind:true draws the scene behind the on-screen person (matte model)',
-            choreography: 'choreography:[{lead, follow:[ids], action enter|exit|emphasis, from below|above|left|right|scale|fade, at, land (contact on "@word"), d, energy gentle|standard|snappy, ease (bezier/spring), distance, anticipate, overshoot, overlap, drag, camera none|nudge|push}] — coordinated keys for un-keyed layers/groups: lead then followers, follow-through, overshoot and settle; exits reverse the order',
+            choreography: 'choreography:[{lead, follow:[ids], action enter|exit|emphasis, from below|above|left|right|scale|fade, at, land (contact on "@word"), d, energy gentle|standard|snappy, ease (bezier/spring), distance, anticipate (s, e.g. 0.08), overshoot (0..0.3, e.g. 0.08), overlap, drag, camera none|nudge|push}] — coordinated keys for un-keyed layers/groups: lead then followers, follow-through, overshoot and settle; exits reverse the order',
             doc: 'docs/VISUAL_SCENE.md',
           };
     case 'workflow':
       return {
-        steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}'],
+        steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, until:"strategy"}', 'video_help {topic:"skills", need:"..."}', 'video_plan {mode:"produce", action:"revise", id, understanding?, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}', 'video_plan {mode:"produce", action:"approve", id, name}'],
         directEdit: ['video_plan {template|script|storyboard|intent}', 'video_render {preview:true}', 'video_edit {ops}', 'video_render {}'],
-        tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end"', 'Inspect selectively: video_inspect {what:"transcript", find:"..."}', 'Ops can be compact strings: "zoom @key phrase to=1.2"'],
+        sections: 'inspect selectively via action:"status" section: script | semantics | visual-plan | camera | audio | requirements | temporal | quality | critique',
+        tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end" | "gesture:kind|N"', 'Inspect selectively: video_inspect {what:"transcript|audio|diarization|matchcut|review", find:"..."}', 'Fetch only needed domain guides via video_help {topic:"skills", need:"..."}'],
       };
     case 'ops':
       return {
@@ -1392,13 +1490,13 @@ export function help(
         schema: DIRECTION_SCHEMA,
         versions: ['frame.direction/1', 'frame.direction/2'],
         beatKinds: BEAT_KINDS,
-        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', '{x,y}'],
+        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', 'gesture-target', '{x,y}'],
         variants: ['auto', 'plate', 'bare', 'band', 'fullscreen', 'zoom'],
         rules: ['auto', 'none', 'underline', 'bar'],
         sizeTiers: ['auto', 'hero', 'headline', 'sub'],
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
         anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"}',
-        note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture". Use beat kind:"matchcut" (or transition type:"matchcut") for feature-aligned cuts; inspect via what:"audio|diarization|matchcut".',
+        note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture". Use beat kind:"compose" (automatic grid/split/stack) or kind:"scene" (help:"scene") for original graphics, kind:"matchcut" for feature-aligned cuts, camera push|pull|drift|punch|none for motivated motion, and inspect what:"audio|diarization|matchcut".',
         section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',
         captions: 'captions {engine:"canvas", motion pop|rise|reveal|phrase|none, highlight color|box|scale|none} for speech-locked animated captions (help topic captions)',
@@ -1429,10 +1527,11 @@ export function help(
       };
     case 'production':
       return {
-        actions: ['start', 'resume', 'status', 'revise', 'report', 'approve', 'fulfill', 'capture', 'critique'],
+        actions: ['start', 'resume', 'status', 'revise', 'report', 'approve', 'variants', 'fulfill', 'capture', 'critique', 'demo', 'preferences'],
         stages: ['ingest', 'intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'preview', 'inspect', 'correct', 'final'],
         genres: GENRES,
-        sections: ['ask', 'decisions', 'quality', 'critique', 'routes', 'timeline', 'opportunities', 'visual-plan', 'requirements', 'temporal', 'chapters', 'selection', 'sources', 'longform', 'script', 'direction', 'stage:<name>'],
+        sections: ['ask', 'decisions', 'quality', 'critique', 'routes', 'timeline', 'opportunities', 'semantics', 'visual-plan', 'camera', 'audio', 'requirements', 'temporal', 'chapters', 'selection', 'sources', 'longform', 'script', 'direction', 'stage:<name>'],
+        preferences: 'action:"preferences" op:get|approve|reject|update|revert|reset across 9 domains (typography,identity,captions,motion,rhythm,music,composition,restraint,reference); auto-promotion requires 2 approved productions',
       };
     case 'templates':
       return { templates: Object.fromEntries(Object.values(TEMPLATES).map((t) => [t.name, t.desc])) };
@@ -1490,6 +1589,9 @@ export async function doctor(inp: { models?: boolean; install?: string[]; confir
   }
   out.speech = await engineStatus();
   out.fonts = discoverFontFamilies();
+  const totalMB = Math.round(os.totalmem() / 1_048_576);
+  const freeMB = Math.round(os.freemem() / 1_048_576);
+  out.memory = { totalMB, freeMB, safeRenderBudgetMB: Math.max(256, Math.floor(freeMB * 0.72)), admissionControl: 'cross-process-leases' };
   if (inp.models) out.semantic = await models();
   return out;
 }

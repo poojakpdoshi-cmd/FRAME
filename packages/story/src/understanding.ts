@@ -323,7 +323,7 @@ export function validateUnderstanding(raw: unknown, dur = Infinity): ExternalUnd
       for (const [j, e] of list(m.emphasis, 12, `${at}.meaning.emphasis`).entries()) txt(e, 40, `${at}.meaning.emphasis[${j}]`);
       for (const [j, e] of list(m.dependsOn, 6, `${at}.meaning.dependsOn`).entries()) txt(e, 40, `${at}.meaning.dependsOn[${j}]`);
       if (m.audience !== undefined && !['novice', 'familiar', 'expert'].includes(m.audience)) bad(`${at}.meaning.audience must be novice|familiar|expert`);
-      txt(m.tone, 24, `${at}.meaning.tone`);
+      txt(m.tone, 48, `${at}.meaning.tone`);
     }
   }
   for (const [k, op] of list(d.opportunities, 100, 'opportunities').entries()) {
@@ -442,7 +442,7 @@ export function semanticRequest(u: Understanding, opts: { id: string; goal?: str
     fields: {
       'segments[].id': 'the segment id below (or t0/t1 in source seconds for a new span)',
       'segments[].purpose': '{label, confidence 0–1, evidence:[short reasons]}',
-      'segments[].meaning': '{takeaway, concepts:[{text, importance}], audience novice|familiar|expert, tone (short text, e.g. serious, wry, reflective), dependsOn:[segment ids], emphasis:[words], restraint:"why to leave it untouched", confidence}',
+      'segments[].meaning': '{takeaway (≤200 chars), concepts:[{text (≤80 chars), importance}], audience novice|familiar|expert, tone (≤48 chars, e.g. serious, wry, reflective), dependsOn:[segment ids], emphasis:[words ≤40 chars], restraint:"why to leave untouched (≤200 chars)", confidence}',
       opportunities: '[{at:[t0,t1], kind, purpose, priority, confidence, need:{describe, query, genuine}}] for treatments the segments do not imply',
     },
     effects: {

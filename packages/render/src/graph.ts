@@ -26,6 +26,8 @@ export interface EncParams {
   preset: string;
   crf: number;
   scale: number;
+  /** Optional deterministic encoder thread limit to bound per-process memory commit on high-core hosts. */
+  threads?: number;
   /** FFmpeg has zscale (zimg): exact colour-space conversion and HDR tone mapping. */
   zscale?: boolean;
   /** Optional relative .trf filenames in `work` for two-pass vidstab stabilization per clip id. */
@@ -486,7 +488,8 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
 
 export function encoderArgs(enc: EncParams, fps: number): string[] {
   const common = ['-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-video_track_timescale', String(fps * 1000)];
-  if (enc.vcodec === 'libx264') return ['-c:v', 'libx264', '-preset', enc.preset, '-crf', String(enc.crf), '-profile:v', 'high', '-g', String(fps * 2), '-bf', '2', ...common];
+  const threads = enc.threads !== undefined && enc.threads > 0 ? ['-threads', String(Math.round(enc.threads))] : [];
+  if (enc.vcodec === 'libx264') return ['-c:v', 'libx264', ...threads, '-preset', enc.preset, '-crf', String(enc.crf), '-profile:v', 'high', '-g', String(fps * 2), '-bf', '2', ...common];
   // hardware encoders: constant-quality where supported
   if (enc.vcodec === 'h264_nvenc') return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', String(enc.crf + 2), '-b:v', '0', '-g', String(fps * 2), ...common];
   if (enc.vcodec === 'h264_qsv') return ['-c:v', 'h264_qsv', '-global_quality', String(enc.crf + 2), '-g', String(fps * 2), ...common];

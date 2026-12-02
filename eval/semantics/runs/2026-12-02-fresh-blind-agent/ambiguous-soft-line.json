@@ -1,0 +1,25 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "statement",
+        "confidence": 0.45,
+        "evidence": [
+          "generalized casual production remark",
+          "insufficient surrounding context to classify narrative or hook intent"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Matching lighting can allow a shoot to work on the first take.",
+        "tone": "casual, reflective",
+        "emphasis": [
+          "first take",
+          "lighting"
+        ],
+        "confidence": 0.45
+      }
+    }
+  ]
+}

@@ -1,52 +1,52 @@
 {
-  "date": "2026-11-08T04:42:14.359Z",
+  "date": "2026-12-02T05:09:36.053Z",
   "tokenizer": "heuristic estimate (bench/tokens.ts, +-20% absolute)",
   "task": "Edit my raw footage talking_head.mp4 into a professional 20-second Instagram reel (9:16) with animated word-by-word subtitles, a title \"AI video in 20s\", motion graphics for key points, punch zooms and sound effects. Then: make the captions boxed and zoom in on the word \"faster\".",
   "fixture": {
-    "dur": 30.394,
+    "dur": 30.524,
     "words": 50,
     "tts": "flite"
   },
-  "machine": "linux x64 2 cpu, node v22.23.4",
+  "machine": "win32 x64 16 cpu, node v24.19.0",
   "results": [
     {
       "workflow": "TMEP (MCP, detail=standard)",
-      "calls": 6,
-      "outputTokens": 217,
-      "toolResultTokens": 482,
-      "staticTokensPerTurn": 1968,
-      "cumulativeInputTokens": 16301,
+      "calls": 7,
+      "outputTokens": 254,
+      "toolResultTokens": 522,
+      "staticTokensPerTurn": 4782,
+      "cumulativeInputTokens": 41536,
       "largestMessage": {
         "label": "tool:video_plan",
-        "tokens": 107
+        "tokens": 118
       },
-      "wallMs": 29503,
-      "correctness": "rendered + ffprobe-verified (1080x1920, 19.667s)"
+      "wallMs": 66566,
+      "correctness": "rendered + ffprobe-verified (1080x1920, 19.767s)"
     },
     {
       "workflow": "TMEP (MCP, detail=minimal)",
-      "calls": 6,
-      "outputTokens": 217,
-      "toolResultTokens": 180,
-      "staticTokensPerTurn": 1968,
-      "cumulativeInputTokens": 15173,
+      "calls": 7,
+      "outputTokens": 255,
+      "toolResultTokens": 212,
+      "staticTokensPerTurn": 4782,
+      "cumulativeInputTokens": 40103,
       "largestMessage": {
         "label": "assistant:video_plan",
         "tokens": 45
       },
-      "wallMs": 28034,
+      "wallMs": 128389,
       "correctness": "rendered + ffprobe-verified (1080x1920, s)"
     },
     {
       "workflow": "Conventional agent (shell + write_file), scripted lower bound",
       "calls": 7,
-      "outputTokens": 17937,
-      "toolResultTokens": 5145,
+      "outputTokens": 12539,
+      "toolResultTokens": 5125,
       "staticTokensPerTurn": 330,
-      "cumulativeInputTokens": 99750,
+      "cumulativeInputTokens": 72761,
       "largestMessage": {
         "label": "assistant:write ass",
-        "tokens": 10449
+        "tokens": 4929
       },
       "correctness": "not executed by an agent; artifacts are the exact commands/ASS TMEP rendered successfully"
     }

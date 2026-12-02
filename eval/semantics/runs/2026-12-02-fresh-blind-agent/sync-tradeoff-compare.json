@@ -1,0 +1,38 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "comparison",
+        "confidence": 0.95,
+        "evidence": [
+          "explicit A-vs-B tradeoff ('versus')",
+          "contrasts instant streaming feedback with 40-second monolithic zip wait"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Streaming HTTP chunks gives immediate feedback instead of forcing a 40-second wait for a monolithic zip archive.",
+        "concepts": [
+          {
+            "text": "HTTP chunked streaming",
+            "importance": 0.8
+          },
+          {
+            "text": "monolithic zip download",
+            "importance": 0.7
+          }
+        ],
+        "audience": "familiar",
+        "tone": "pragmatic, direct",
+        "emphasis": [
+          "Streaming HTTP chunks",
+          "instant feedback",
+          "forty seconds",
+          "monolithic zip"
+        ],
+        "confidence": 0.92
+      }
+    }
+  ]
+}

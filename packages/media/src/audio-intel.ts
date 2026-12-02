@@ -261,7 +261,7 @@ function mergeSpans(spans: { t0: number; t1: number }[], maxGap = 0.12): { t0: n
  */
 export function analyzePcmEvidence(
   mono: Float32Array,
-  opts: { file: string; sourceId?: string; words?: { w?: string; s: number; e: number }[]; includePsd?: boolean } = { file: 'buffer' },
+  opts: { file: string; sourceId?: string; words?: { w?: string; s: number; e: number }[]; includePsd?: boolean; clipChannels?: Float32Array[] } = { file: 'buffer' },
 ): AudioEvidence {
   const dur = mono.length / AUDIO_INTEL_SR;
   const numFrames = Math.max(1, Math.floor((mono.length - FFT_N) / HOP) + 1);
@@ -277,16 +277,20 @@ export function analyzePcmEvidence(
   const speechBandRatio = new Float32Array(numFrames);
   const framePwr = new Array<Float32Array>(numFrames);
 
-  // Sample-level clipping detection (>= 2 consecutive near-full-scale samples).
-  let clippedSamples = 0, clippedEvents = 0, runClip = 0, peakAbs = 0;
-  for (let i = 0; i < mono.length; i++) {
-    const a = Math.abs(mono[i]!);
-    if (a > peakAbs) peakAbs = a;
-    if (a >= 0.988) {
-      clippedSamples++;
-      runClip++;
-      if (runClip === 2) clippedEvents++;
-    } else runClip = 0;
+  // Sample-level clipping detection (>= 2 consecutive near-full-scale samples) on actual channels.
+  const clipBufs = opts.clipChannels?.length ? opts.clipChannels : [mono];
+  let clippedSamples = 0, clippedEvents = 0, peakAbs = 0;
+  for (const ch of clipBufs) {
+    let runClip = 0;
+    for (let i = 0; i < ch.length; i++) {
+      const a = Math.abs(ch[i]!);
+      if (a > peakAbs) peakAbs = a;
+      if (a >= 0.988) {
+        clippedSamples++;
+        runClip++;
+        if (runClip === 2) clippedEvents++;
+      } else runClip = 0;
+    }
   }
 
   for (let f = 0; f < numFrames; f++) {
@@ -597,8 +601,14 @@ export async function analyzeAudioEvidence(
   file: string,
   opts: { sourceId?: string; words?: { w?: string; s: number; e: number }[]; maxSeconds?: number; includePsd?: boolean; signal?: AbortSignal } = {},
 ): Promise<AudioEvidence> {
-  const [mono] = await decodePcm48(ffmpeg, file, { channels: 1, duration: opts.maxSeconds, signal: opts.signal });
-  return analyzePcmEvidence(mono!, { file, sourceId: opts.sourceId, words: opts.words, includePsd: opts.includePsd });
+  // Decode stereo cleanly (`-ac 2` never adds FFmpeg `-ac 1`'s +3.01 dB dual-mono sum boost),
+  // use unity-gain mid average `0.5 * (L + R)` for spectral analysis, and check per-channel clipping.
+  const chs = await decodePcm48(ffmpeg, file, { channels: 2, duration: opts.maxSeconds, signal: opts.signal });
+  const left = chs[0] ?? new Float32Array(0);
+  const right = chs[1] ?? left;
+  const mono = new Float32Array(left.length);
+  for (let i = 0; i < left.length; i++) mono[i] = 0.5 * (left[i]! + (right[i] ?? left[i]!));
+  return analyzePcmEvidence(mono, { file, sourceId: opts.sourceId, words: opts.words, includePsd: opts.includePsd, clipChannels: chs });
 }
 
 /** Compare multiple recordings for noise-floor continuity & microphone timbre differences. */

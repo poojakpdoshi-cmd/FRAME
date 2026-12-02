@@ -61,12 +61,19 @@ async function tmepWorkflow(fixture: Awaited<ReturnType<typeof makeFixture>>, di
     msgs.push({ role: 'tool', text: res.content[0]!.text, label: name });
     return JSON.parse(res.content[0]!.text) as Record<string, unknown>;
   };
+  const renderDone = async (args: Record<string, unknown>) => {
+    let r = await call('video_render', args);
+    while (r.state === 'running' || r.state === 'queued') {
+      r = await call('video_status', { job: r.job, wait: 300 });
+    }
+    return r;
+  };
   await call('video_import', { paths: ['talking_head.mp4'] });
   await call('video_transcribe', { asset: 'v1', file: 'talking_head.words.json' });
   await call('video_plan', { template: 'reel', target: 20, title: 'AI video in 20s' });
-  await call('video_render', { preview: true });
+  await renderDone({ preview: true });
   await call('video_edit', { ops: ['captions boxed', 'zoom @faster to=1.2'] });
-  const fin = await call('video_render', {});
+  const fin = await renderDone({});
   msgs.push({ role: 'assistant', text: `Done: ${String(fin.out)}`, label: 'answer' });
   return {
     name: `TMEP (MCP, detail=${detail})`,
@@ -194,34 +201,41 @@ async function main() {
   const useAnthropic = args.includes('--anthropic');
   const outFile = args.includes('--out') ? args[args.indexOf('--out') + 1]! : path.join('bench', 'results', 'latest.json');
   const count = useAnthropic ? anthropicCounter() : estimateCounter;
-  const fixture = await makeFixture(path.join(os.tmpdir(), 'tmep-bench-fixture'));
-  const results: Score[] = [];
-  let baselineDir = '';
-  for (const detail of ['standard', 'minimal'] as const) {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), `tmep-bench-${detail}-`));
-    await fsp.copyFile(fixture.video, path.join(dir, 'talking_head.mp4'));
-    await fsp.copyFile(fixture.truth, path.join(dir, 'talking_head.words.json'));
-    const w = await tmepWorkflow(fixture, dir, detail);
-    results.push(await score(w, count));
-    if (detail === 'standard') baselineDir = dir;
+  const fixtureDir = path.join(os.tmpdir(), 'tmep-bench-fixture');
+  const tempDirs: string[] = [fixtureDir];
+  try {
+    const fixture = await makeFixture(fixtureDir);
+    const results: Score[] = [];
+    let baselineDir = '';
+    for (const detail of ['standard', 'minimal'] as const) {
+      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), `tmep-bench-${detail}-`));
+      tempDirs.push(dir);
+      await fsp.copyFile(fixture.video, path.join(dir, 'talking_head.mp4'));
+      await fsp.copyFile(fixture.truth, path.join(dir, 'talking_head.words.json'));
+      const w = await tmepWorkflow(fixture, dir, detail);
+      results.push(await score(w, count));
+      if (detail === 'standard') baselineDir = dir;
+    }
+    results.push(await score(await baselineWorkflow(fixture, baselineDir), count));
+    const out = {
+      date: new Date().toISOString(),
+      tokenizer: useAnthropic ? `anthropic count_tokens (${process.env.TMEP_BENCH_MODEL ?? 'claude-sonnet-5-5'})` : 'heuristic estimate (bench/tokens.ts, +-20% absolute)',
+      task: USER_PROMPT,
+      fixture: { dur: fixture.dur, words: fixture.words.length, tts: fixture.tts },
+      machine: `${os.platform()} ${os.arch()} ${os.cpus().length} cpu, node ${process.version}`,
+      results,
+    };
+    await fsp.mkdir(path.dirname(outFile), { recursive: true });
+    await fsp.writeFile(outFile, JSON.stringify(out, null, 2));
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    console.log(`tokenizer: ${out.tokenizer}\n`);
+    console.log('| workflow | tool calls | output tokens | tool-result tokens | static/turn | cumulative input | largest message | wall time |');
+    console.log('|---|---|---|---|---|---|---|---|');
+    for (const r of results) console.log(`| ${r.workflow} | ${r.calls} | ${fmt(r.outputTokens)} | ${fmt(r.toolResultTokens)} | ${fmt(r.staticTokensPerTurn)} | ${fmt(r.cumulativeInputTokens)} | ${r.largestMessage.label} (${fmt(r.largestMessage.tokens)}) | ${r.wallMs ? `${(r.wallMs / 1000).toFixed(1)}s` : 'n/a'} |`);
+    console.log(`\nwritten: ${outFile}`);
+  } finally {
+    await Promise.all(tempDirs.map((d) => fsp.rm(d, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})));
   }
-  results.push(await score(await baselineWorkflow(fixture, baselineDir), count));
-  const out = {
-    date: new Date().toISOString(),
-    tokenizer: useAnthropic ? `anthropic count_tokens (${process.env.TMEP_BENCH_MODEL ?? 'claude-sonnet-5-5'})` : 'heuristic estimate (bench/tokens.ts, +-20% absolute)',
-    task: USER_PROMPT,
-    fixture: { dur: fixture.dur, words: fixture.words.length, tts: fixture.tts },
-    machine: `${os.platform()} ${os.arch()} ${os.cpus().length} cpu, node ${process.version}`,
-    results,
-  };
-  await fsp.mkdir(path.dirname(outFile), { recursive: true });
-  await fsp.writeFile(outFile, JSON.stringify(out, null, 2));
-  const fmt = (n: number) => n.toLocaleString('en-US');
-  console.log(`tokenizer: ${out.tokenizer}\n`);
-  console.log('| workflow | tool calls | output tokens | tool-result tokens | static/turn | cumulative input | largest message | wall time |');
-  console.log('|---|---|---|---|---|---|---|---|');
-  for (const r of results) console.log(`| ${r.workflow} | ${r.calls} | ${fmt(r.outputTokens)} | ${fmt(r.toolResultTokens)} | ${fmt(r.staticTokensPerTurn)} | ${fmt(r.cumulativeInputTokens)} | ${r.largestMessage.label} (${fmt(r.largestMessage.tokens)}) | ${r.wallMs ? `${(r.wallMs / 1000).toFixed(1)}s` : 'n/a'} |`);
-  console.log(`\nwritten: ${outFile}`);
 }
 
 await main();

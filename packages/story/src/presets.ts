@@ -348,9 +348,11 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     case 'kinetic_title': {
       const title = inp.title ?? bad('kinetic_title needs title');
       const scaleFrac = inp.sizeTier === 'hero' ? P.scale.hero : inp.sizeTier === 'label' ? P.scale.label * 1.4 : P.scale.head;
-      // Unbacked type relies on the footage for contrast; when the measured backdrop can't give 4.5:1, set it on a plate.
+      // Unbacked type relies on the footage for contrast; check both headline and muted subtitle so subtitles never drop below 4.5:1 on mid/dark footage.
       const cr = inp.backdrop === undefined ? undefined : contrastOnLuma(pal.text.slice(0, 7), inp.backdrop);
-      const plate = inp.variant === 'bare' ? false : inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' ? true : cr !== undefined && cr < 4.5;
+      const subCr = inp.backdrop === undefined || !inp.subtitle ? undefined : contrastOnLuma(pal.muted.slice(0, 7), inp.backdrop);
+      const minCr = cr === undefined ? undefined : subCr === undefined ? cr : Math.min(cr, subCr);
+      const plate = inp.variant === 'bare' ? false : inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' ? true : minCr !== undefined && minCr < 4.5;
       const padX = plate ? 0.04 : 0, padY = plate ? (0.032 * W) / H : 0;
       const w = Math.min(area.w - padX * 2, portrait ? 0.84 : 0.7);
       const head = fitText(title, P.head, w * W, px(scaleFrac) * 3.2, px(scaleFrac), px(scaleFrac) * 0.55, inp.sizeTier === 'hero' ? 3 : 2);
@@ -387,7 +389,8 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
         layers.push({ id: 'ico', kind: 'icon', name: inp.icon, style: 'ico', x: ix, y: top + hH / 2, w: 0.06, h: (0.06 * W) / H, overlap: true, keys: fade() });
       }
       if (sub) {
-        style('sub', P.body, sub.size, pal.muted);
+        const subCol = !plate && subCr !== undefined && subCr < 4.5 ? pal.text : pal.muted;
+        style('sub', P.body, sub.size, subCol);
         layers.push({ id: 'sub', kind: 'text', text: inp.subtitle!, style: 'sub', accentColor: pal.accent, x: b.x, y: top + hH + (showRule ? 0.02 : 0.008) + sH / 2 + 0.012, w, h: sH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(beat(3), 'line') });
       }
       break;
@@ -1122,19 +1125,28 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
 
     let gap = 0.012;
     let measured = measureBlocks(1);
-    const maxAvailH = (cap === 'lower' ? Math.max(0.4, capTop - (area.y - area.h / 2) - 0.02) : area.h) * 0.88;
+    const topEdge = area.y - area.h / 2;
+    const subjTop = inp.avoid
+      .filter((v) => v.w < 0.95 && v.y > topEdge + 0.14)
+      .reduce((m, v) => Math.min(m, v.y - v.h / 2), Infinity);
+    const clearAbove = Number.isFinite(subjTop) ? subjTop - topEdge - 0.015 : Infinity;
+    const rawCap = (cap === 'lower' ? Math.max(0.4, capTop - topEdge - 0.02) : area.h) * 0.88;
+    const maxAvailH = !isCols && clearAbove >= 0.18 && (!inp.place || inp.place === 'auto' || inp.place === 'top' || isBandTop)
+      ? Math.min(rawCap, clearAbove)
+      : rawCap;
     const rawTotal = (ms: typeof measured, g: number) => ms.reduce((s, x) => s + x.h, 0) + Math.max(0, ms.length - 1) * g + padY * 2;
     if (!isCols && rawTotal(measured, gap) > maxAvailH) {
       gap = 0.006;
-      const ratioFit = Math.max(0.5, Math.min(0.95, (maxAvailH - padY * 2) / Math.max(1e-6, measured.reduce((s, x) => s + x.h, 0))));
+      const ratioFit = Math.max(0.42, Math.min(0.95, (maxAvailH - padY * 2) / Math.max(1e-6, measured.reduce((s, x) => s + x.h, 0))));
       measured = measureBlocks(ratioFit);
     }
     const totalH = isCols
       ? Math.min(maxAvailH, Math.max(0.28, measured.reduce((m, x) => Math.max(m, x.h), 0)) + padY * 2)
       : Math.max(rawTotal(measured, gap), Math.min(maxAvailH, rawTotal(measured, gap)));
-    const defaultPrefer = isBandTop ? { x: area.x, y: area.y - area.h / 2 + totalH / 2 + 0.01 }
+    const defaultPrefer = isBandTop || (!isCols && clearAbove >= 0.18 && maxAvailH <= clearAbove)
+      ? { x: area.x, y: topEdge + totalH / 2 + 0.006 }
       : isBandLower ? { x: area.x, y: capTop - totalH / 2 - 0.01 }
-      : { x: area.x, y: portrait ? Math.min(0.30, area.y - area.h / 2 + totalH / 2 + 0.01) : 0.42 };
+      : { x: area.x, y: portrait ? Math.min(0.30, topEdge + totalH / 2 + 0.01) : 0.42 };
     const b = place(wBox, totalH, defaultPrefer, 'compose layout');
 
     if (inp.variant === 'fullscreen') {

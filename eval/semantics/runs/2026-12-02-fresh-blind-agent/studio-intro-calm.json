@@ -1,0 +1,60 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "identity",
+        "confidence": 0.92,
+        "evidence": [
+          "welcomes viewers to studio and names Harbor Audio",
+          "establishes show identity and episode premise"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Harbor Audio is welcoming viewers to a studio session listening back to raw room mixes.",
+        "audience": "familiar",
+        "tone": "calm, welcoming",
+        "emphasis": [
+          "studio",
+          "raw room mixes",
+          "Harbor Audio"
+        ],
+        "confidence": 0.88
+      }
+    },
+    {
+      "id": "g2",
+      "purpose": {
+        "label": "demonstrate",
+        "confidence": 0.94,
+        "evidence": [
+          "explicit visual pointer ('Watch how...', 'here')",
+          "directs attention to live spectrum analyzer UI behavior when filter engages"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Engaging the filter visibly drops energy across the noise shelf on the spectrum analyzer.",
+        "concepts": [
+          {
+            "text": "spectrum analyzer",
+            "importance": 0.75
+          },
+          {
+            "text": "noise shelf filter",
+            "importance": 0.8
+          }
+        ],
+        "audience": "familiar",
+        "tone": "calm, observational",
+        "emphasis": [
+          "Watch",
+          "spectrum analyzer",
+          "noise shelf",
+          "filter engages"
+        ],
+        "confidence": 0.9
+      }
+    }
+  ]
+}

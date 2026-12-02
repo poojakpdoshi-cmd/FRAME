@@ -1,0 +1,74 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "explain",
+        "confidence": 0.86,
+        "evidence": [
+          "explains execution sequence on workspace open",
+          "establishes pre-queue hashing requirement for g2"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Opening a workspace makes the daemon hash local snapshots before queueing remote workers.",
+        "concepts": [
+          {
+            "text": "snapshot hashing",
+            "importance": 0.85
+          },
+          {
+            "text": "remote worker queue",
+            "importance": 0.75
+          },
+          {
+            "text": "workspace daemon",
+            "importance": 0.6
+          }
+        ],
+        "audience": "familiar",
+        "tone": "technical, matter-of-fact",
+        "emphasis": [
+          "hashes",
+          "local snapshots",
+          "before",
+          "remote workers"
+        ],
+        "confidence": 0.86
+      }
+    },
+    {
+      "id": "g2",
+      "purpose": {
+        "label": "explain",
+        "confidence": 0.86,
+        "evidence": [
+          "causal consequence introduced by 'Otherwise'",
+          "explains race condition prevented by g1"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Without hashing snapshots first, outdated jobs can overwrite newer edits.",
+        "concepts": [
+          {
+            "text": "stale job overwrite",
+            "importance": 0.75
+          }
+        ],
+        "audience": "familiar",
+        "tone": "cautionary, matter-of-fact",
+        "dependsOn": [
+          "g1"
+        ],
+        "emphasis": [
+          "Otherwise",
+          "stale jobs",
+          "overwrite",
+          "newer edits"
+        ],
+        "confidence": 0.88
+      }
+    }
+  ]
+}

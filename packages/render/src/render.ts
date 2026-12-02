@@ -44,6 +44,7 @@ import { renderAudio, clipAudio, AUDIO_VERSION, type AudioStats } from './audio.
 import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 import { sfxFile } from './sfx.ts';
 import { ownerTag } from './recovery.ts';
+import { admitRender, type AdmissionGrant } from './admission.ts';
 
 export { publish };
 
@@ -80,6 +81,8 @@ export interface RenderResult {
   mattes?: number; notes?: string[];
   /** Phase 9: units encoded concurrently and the memory estimate behind that choice. */
   parallel?: { units: number; estUnitMB: number; budgetMB: number };
+  /** Phase 20: cross-process admission & host memory snapshot when render started. */
+  admission?: { budgetMB: number; allocatedMB: number; waitedMs: number; activeAtStart: number; hostFreeMB: number };
   dur: number;
   w: number;
   h: number;
@@ -584,7 +587,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   // Phase 9: unit parallelism is bounded by memory, not only CPU. libx264 already threads across all cores, so
   // two concurrent 1080×1920 'slow' encodes doubled peak memory (1.26 GB vs 0.63 GB) for ~4 % less time.
   const plan = unitParallelism({ w: W, h: H, preset: enc.preset, vcodec: enc.vcodec, cpus: os.cpus().length, budgetMB: opts.memoryBudgetMB });
-  const par = opts.parallel ?? plan.parallel;
+  const requestedPar = opts.parallel ?? plan.parallel;
 
   // One controller for every ffmpeg child of this render: the first failure (or a caller
   // cancel) aborts the siblings. Temporary files are tracked and removed in `finally`.
@@ -594,6 +597,8 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   hooks.signal?.addEventListener('abort', onCallerAbort, { once: true });
   const temps = new Set<string>();
   let audioStats: AudioStats | undefined;
+  let admission: AdmissionGrant | undefined;
+  let par = requestedPar;
   let failure: unknown;
   const isCancel = (e: unknown) => e instanceof TmepError && e.code === 'E_CANCELLED';
   const fail = (e: unknown) => {
@@ -603,6 +608,16 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   };
 
   try {
+    if (todo.length > 0 || !audioCached) {
+      admission = await admitRender({
+        estUnitMB: plan.estUnitMB,
+        requestedPar,
+        budgetMB: plan.budgetMB,
+        signal: ctrl.signal,
+        onQueue: (info) => progress(0.01, `queued (mem ${info.activeRenders} active)`),
+      });
+      par = opts.parallel !== undefined ? Math.min(opts.parallel, admission.admittedPar) : admission.admittedPar;
+    }
     // started first and handled immediately: a failed audio mix can never become an
     // unhandled rejection while video units are still rendering
     const audioTask = (async () => {
@@ -611,7 +626,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       const tmp = tmpFor(audioFile, '.m4a');
       temps.add(tmp);
       // stems in bounded processes, then one final pass: no command grows with the timeline
-      audioStats = await renderAudio({ tl, placed, media, sfx: sfxList, frames, ...(duckEnvelope && { duckEnvelope }), ...(audioRange ? { range: audioRange } : {}), out: tmp, stemDir: project.cachePath('audio', 'stems'), work, signal: ctrl.signal, temps });
+      audioStats = await renderAudio({ tl, placed, media, sfx: sfxList, frames, parallel: Math.max(1, par), ...(duckEnvelope && { duckEnvelope }), ...(audioRange ? { range: audioRange } : {}), out: tmp, stemDir: project.cachePath('audio', 'stems'), work, signal: ctrl.signal, temps });
       await publish(tmp, audioFile, validAudio);
       temps.delete(tmp);
     })().catch(fail);
@@ -668,7 +683,12 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
         }
       }
     }
-    const encUnit: EncParams = { ...enc, ...(vidstabMap.size && { vidstab: vidstabMap }), ...(mattes.size && { mattes }) };
+    const encUnit: EncParams = {
+      ...enc,
+      ...(enc.vcodec === 'libx264' && { threads: Math.min(6, Math.max(1, os.cpus().length)) }),
+      ...(vidstabMap.size && { vidstab: vidstabMap }),
+      ...(mattes.size && { mattes }),
+    };
 
     await pool(
       todo,
@@ -712,6 +732,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     await fsp.rename(tmpOut, outPath);
     temps.delete(tmpOut);
   } finally {
+    await admission?.release();
     hooks.signal?.removeEventListener('abort', onCallerAbort);
     await Promise.all([...temps].map((f) => fsp.rm(f, { force: true }).catch(() => {})));
   }
@@ -734,7 +755,8 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     fps,
     units: units.length,
     unitsCached: cachedUnits,
-    parallel: { units: par, estUnitMB: plan.estUnitMB, budgetMB: plan.budgetMB },
+    parallel: { units: par, estUnitMB: plan.estUnitMB, budgetMB: admission?.budgetMB ?? plan.budgetMB },
+    ...(admission && { admission: { budgetMB: admission.budgetMB, allocatedMB: admission.allocatedMB, waitedMs: admission.waitedMs, activeAtStart: admission.activeAtStart, hostFreeMB: admission.freeMB } }),
     ...(mattes.size && { mattes: mattes.size }), ...(matteNote && { notes: [matteNote] }),
     audioCached,
     ...(audioStats ? { audioStems: audioStats.stems, audioStemsCached: audioStats.stemsCached } : {}),

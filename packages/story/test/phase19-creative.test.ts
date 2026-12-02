@@ -82,7 +82,7 @@ test('Phase 19 visual-research: procedural conceptual compositions replace place
   assert.equal(arch.options[0]!.beat!.kind, 'compose');
 });
 
-test('Phase 19 fresh semantics evaluation achieves 0 false actions & 0 dependency violations', () => {
+test('Phase 19 oracle-to-decision compiler check on fresh suite: 0 false actions & 0 dependency violations (not independent inference)', () => {
   const fresh = JSON.parse(readFileSync(new URL('../../../eval/semantics/fresh.json', import.meta.url), 'utf8')) as HeldoutExample[];
   const res = scoreSemantics(fresh, (ex, base, spans) => {
     const idAt = (i: number) => base.segments.find((g) => g.t0 < spans[i]![1] && g.t1 > spans[i]![0])?.id ?? `seg-${i}`;
