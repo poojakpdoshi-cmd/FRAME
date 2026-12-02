@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { promises as fsp } from 'node:fs';
 import { parseWhisperCppJson, parseSubtitles, parseTranscriptJson, makeTranscript } from '../src/transcript.ts';
+import { findPython } from '../src/engines.ts';
 import { transliterate, transliterateWord } from '../src/hinglish.ts';
 import { sentences, roughCut, searchSentences, speechStats } from '../src/analyze.ts';
 import type { Word } from '../../core/src/index.ts';
@@ -92,4 +96,28 @@ test('sentences, stats, rough cut to target, search', () => {
   assert.ok(rc.est <= 6.5 * 1.1);
   const hits = searchSentences(words, 'artificial intelligence pictures');
   assert.match(hits[0]!.text, /Generative AI/);
+});
+
+test('findPython ignores non-runnable WindowsApps store stub binaries', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-py-stub-'));
+  const fakeWinApps = path.join(tmp, 'WindowsApps');
+  await fsp.mkdir(fakeWinApps, { recursive: true });
+  await fsp.writeFile(path.join(fakeWinApps, process.platform === 'win32' ? 'python.exe' : 'python3'), '');
+  const prevPath = process.env.PATH;
+  const prevPy = process.env.FRAME_PYTHON;
+  const prevTmepPy = process.env.TMEP_PYTHON;
+  const prevHome = process.env.FRAME_HOME;
+  try {
+    delete process.env.FRAME_PYTHON;
+    delete process.env.TMEP_PYTHON;
+    process.env.FRAME_HOME = tmp;
+    process.env.PATH = fakeWinApps;
+    assert.equal(await findPython(), undefined);
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath;
+    if (prevPy === undefined) delete process.env.FRAME_PYTHON; else process.env.FRAME_PYTHON = prevPy;
+    if (prevTmepPy === undefined) delete process.env.TMEP_PYTHON; else process.env.TMEP_PYTHON = prevTmepPy;
+    if (prevHome === undefined) delete process.env.FRAME_HOME; else process.env.FRAME_HOME = prevHome;
+    await fsp.rm(tmp, { recursive: true, force: true });
+  }
 });

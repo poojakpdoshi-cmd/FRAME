@@ -130,7 +130,12 @@ export async function findPython(): Promise<string | undefined> {
   if ((process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON)) return (process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON);
   if (await exists(homePython())) return homePython(); // FRAME's own venv (tmep setup), no global packages
   for (const c of process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']) {
-    if (await which(c)) return c;
+    const resolved = await which(c);
+    if (!resolved || /WindowsApps[\\/]/i.test(resolved)) continue;
+    try {
+      const check = await run(c, ['-c', 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)'], { timeoutMs: 10000 });
+      if (check.code === 0) return c;
+    } catch { /* broken or stub binary */ }
   }
   return undefined;
 }

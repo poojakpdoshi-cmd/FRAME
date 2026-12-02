@@ -16,7 +16,7 @@ import * as api from '../packages/engine/src/api.ts';
 import { ffmpegInfo } from '../packages/media/src/ffmpeg.ts';
 import { run } from '../packages/media/src/exec.ts';
 
-test('#174 gesture detection reliability: multi-class pointing/sweep/palm, flicker & occlusion filtering on held-out sequence', () => {
+test('#174 synthetic landmark sequence contract: pointing/sweep/palm, flicker & occlusion filtering (not real video inference)', () => {
   const presenterHead = { x: 0.5, y: 0.34, w: 0.14, h: 0.22 };
   const obs: HandObs[] = [
     // 1. Pointing gesture (0.8s..1.4s), apex ~1.0s

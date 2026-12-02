@@ -13,7 +13,7 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, hashOf, readJsonOr, writeJson, layout, timelineWords, resolveAnchor, duration, r2 } from '../../core/src/index.ts';
+import { TmepError, exists, hashOf, readJsonOr, writeJson, layout, timelineWords, resolveAnchor, duration, r2 } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
 import { compileDirection, opSpan, script, sentenceSegments, validateDirection, type BeatResult, type Direction } from './direction.ts';
@@ -26,10 +26,21 @@ import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { run as runCmd } from '../../media/src/exec.ts';
 import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
 import { analyzeAudioEvidence, compareAudioSources, extractSourceRoomTone, type AudioEvidence, type MultiSourceAudioReport } from '../../media/src/audio-intel.ts';
+import { diarizeAvailability } from '../../media/src/diarize.ts';
+import { matteAvailability } from '../../media/src/matte.ts';
 import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut.ts';
 import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
+import {
+  loadPreferenceStore,
+  recordPreferenceDecisions,
+  extractPreferenceSignals,
+  applyActivePreferencesToConstraints,
+  type ActivePreferences,
+  type PreferenceDomain,
+  type PreferenceObservation,
+} from './preferences.ts';
 import { route, routeSummary, type Route } from './router.ts';
 import { editingBrief } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
@@ -69,7 +80,7 @@ export interface HouseStyle {
   sfx?: boolean;
 }
 export interface ProductionInput {
-  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique' | 'demo';
+  action?: 'start' | 'resume' | 'status' | 'revise' | 'report' | 'approve' | 'variants' | 'fulfill' | 'capture' | 'critique' | 'demo' | 'preferences';
   /** action:"demo": a frame.demo/1 brief (semantic steps on an authorized page, each tied to a spoken phrase). */
   demo?: unknown;
   /** Profile names to compare for action:"variants" (e.g. ["editorial","bold","minimal"]), with optional preview render. */
@@ -104,6 +115,14 @@ export interface ProductionInput {
   profile?: string;
   /** Phase 9 action 'approve': profile name to save this production's decisions under. */
   name?: string;
+  /** Phase 20 preferences profile name (default: "default"; pass "none" on start to disable auto-applying active defaults). */
+  preferences?: string;
+  /** action:"preferences" op: get | approve | reject | update | revert | reset. */
+  op?: 'get' | 'approve' | 'reject' | 'update' | 'revert' | 'reset';
+  patch?: ActivePreferences;
+  domain?: string; key?: string; value?: unknown; reason?: string;
+  entries?: PreferenceObservation[];
+  promote?: boolean; rev?: number; steps?: number;
 }
 interface StageState { status: 'pending' | 'running' | 'done' | 'skipped' | 'failed' | 'cancelled'; hash?: string; rev?: number; ms?: number; error?: string; out?: Record<string, unknown> }
 export interface Production {
@@ -117,6 +136,8 @@ export interface Production {
   routes?: Route[];
   /** Phase 9: an approved profile this production reused. */
   profile?: { name: string; reused: string[]; stale: string[] };
+  /** Phase 20: confirmed active preferences applied on start. */
+  preferencesApplied?: { profile: string; applied: string[] };
   /** Approved reusable house style palette/typography/captions/audio preferences. */
   house?: HouseStyle;
   /** Phase 13: visual requirements and their acquisition state. */
@@ -245,8 +266,37 @@ export function itemsFor(stage: Stage, plan: EditPlan, s: Strategy, minutes: num
 }
 
 export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: AbortSignal): Promise<Record<string, unknown>> {
-  const action = inp.action ?? (inp.id ? 'resume' : 'start');
-  const p = await api.openProject(ctx.project, action === 'start', ctx.projectRoots);
+  const mayStart = inp.action === 'start' || (!inp.action && (!inp.id || !!(inp.asset || inp.assets?.length)));
+  const p = await api.openProject(ctx.project, mayStart, ctx.projectRoots);
+  const action = inp.action ?? (
+    inp.id
+      ? ((inp.asset || inp.assets?.length) && !(await exists(file(p.root, inp.id))) ? 'start' : 'resume')
+      : 'start'
+  );
+  if (action === 'preferences') {
+    const op = inp.op ?? 'get';
+    let entries = inp.entries;
+    if ((op === 'approve' || op === 'reject') && !entries?.length && inp.domain === undefined && inp.id) {
+      if (!/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
+      const targetPr = await readProduction(file(p.root, inp.id));
+      if (!targetPr) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
+      entries = extractPreferenceSignals(targetPr);
+    }
+    return api.preferences(ctx, {
+      op,
+      profile: inp.preferences ?? inp.name,
+      productionId: inp.id,
+      entries,
+      patch: inp.patch,
+      domain: inp.domain,
+      key: inp.key,
+      value: inp.value,
+      reason: inp.reason,
+      promote: inp.promote,
+      rev: inp.rev,
+      steps: inp.steps,
+    });
+  }
   let pr: Production;
   if (action === 'start') {
     if (inp.assets?.length) {
@@ -267,6 +317,15 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     if (inp.direction) pr.direction = validateDirection(inp.direction);
     if (inp.understanding) pr.externalUnderstanding = validateUnderstanding(inp.understanding);
     if (inp.profile) await applyProfile(p.root, pr, inp.profile, await wordsHash(p, inp.asset));
+    if (inp.preferences !== 'none') {
+      const prefStore = await loadPreferenceStore(p.root, inp.preferences ?? 'default');
+      const merged = applyActivePreferencesToConstraints(prefStore, pr.constraints);
+      if (merged.applied.length) {
+        pr.constraints = merged.constraints;
+        pr.preferencesApplied = { profile: prefStore.name, applied: merged.applied };
+        pr.history.push({ at: now(), event: `applied preferences (${prefStore.name}: ${merged.applied.join(', ')})` });
+      }
+    }
   } else {
     if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
     const prev = await readProduction(file(p.root, inp.id));
@@ -327,8 +386,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       });
       return { ok: 1, id: pr.id, script: rows };
     }
-    if (action === 'status' || action === 'report') return view(pr, ctx.detail, inp.section);
-    if (action === 'approve') return approve(p.root, pr, inp.name);
+    if (action === 'status' || action === 'report') return await view(pr, ctx.detail, inp.section);
+    if (action === 'approve') return approve(p.root, pr, inp.name, inp.preferences, inp.promote);
     if (action === 'fulfill') {
       // Phase 13: an agent (or the user) supplies a capture for an open requirement, or names an authorized URL for
       // FRAME to capture. The file is verified, admitted with provenance, and the production resumes: only the
@@ -387,9 +446,14 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     }
     if (action === 'critique') {
       if (!Array.isArray(inp.findings)) throw new TmepError('E_INPUT', 'critique needs findings:[{code, class, msg, at?, evidence?, fixOps?}]');
+      const rejectedPrefs: PreferenceObservation[] = [];
       const cleaned: Finding[] = inp.findings.map((raw, idx) => {
         const f = raw as Record<string, unknown>;
         if (!f || typeof f.code !== 'string' || typeof f.msg !== 'string') throw new TmepError('E_INPUT', `finding ${idx} needs code and msg`);
+        const rp = f.rejectPreference as { domain?: unknown; key?: unknown; value?: unknown; reason?: unknown } | undefined;
+        if (rp && typeof rp.domain === 'string' && typeof rp.key === 'string' && rp.value !== undefined) {
+          rejectedPrefs.push({ domain: rp.domain as PreferenceDomain, key: rp.key, value: rp.value, ...(typeof rp.reason === 'string' ? { reason: rp.reason } : { reason: f.msg }) });
+        }
         const cls = f.class === 'objective' ? 'objective' : 'advisory';
         return {
           code: f.code,
@@ -401,6 +465,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           ...(Array.isArray(f.fixOps) && { fixOps: f.fixOps as Record<string, unknown>[] }),
         };
       });
+      if (rejectedPrefs.length) {
+        await recordPreferenceDecisions(p.root, { name: inp.preferences ?? 'default', productionId: pr.id, decision: 'reject', entries: rejectedPrefs });
+      }
       pr.externalCritique = cleaned;
       pr.externalCritiqueRev = (await p.manifest()).head;
       if (pr.stages.inspect.out) (pr.stages.inspect.out as Record<string, unknown>).external = cleaned;
@@ -408,7 +475,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       pr.stages.final.status = 'pending';
       pr.history.push({ at: now(), event: `submitted ${cleaned.length} external critique finding(s)` });
       await writeJson(file(p.root, pr.id), pr, false);
-      if (inp.until !== 'correct' && inp.until !== 'final') return { ok: 1, id: pr.id, accepted: cleaned.length, next: 'resume to verify fixOps in correct/final' };
+      if (inp.until !== 'correct' && inp.until !== 'final') return { ok: 1, id: pr.id, accepted: cleaned.length, ...(rejectedPrefs.length && { rejectedPreferences: rejectedPrefs.length }), next: 'resume to verify fixOps in correct/final' };
     }
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
@@ -720,7 +787,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   if (analysis) pr.routes = routesFor(pr, analysis, words.length, { approx, unverified, analysisCached });
   pr.report = report(pr);
   await save();
-  return { ...view(pr, ctx.detail, inp.section), recomputed };
+  return { ...(await view(pr, ctx.detail, inp.section)), recomputed };
   }
 
   async function runStage(st: Stage): Promise<Record<string, unknown>> {
@@ -1339,7 +1406,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     };
     const attempt = async (f: Finding, ops: Record<string, unknown>[], subjective: boolean) => {
       const log = subjective ? creative : attempts;
-      const conflict = conflicts(ops, pr.constraints) ?? (subjective && pr.profile ? 'approved profile: preserve creative decisions' : undefined)
+      const conflict = conflicts(ops, pr.constraints, pr.direction) ?? (subjective && pr.profile ? 'approved profile: preserve creative decisions' : undefined)
         ?? (subjective && ops.some((o) => o.op === 'punch' || o.op === 'zoom') && !pr.strategy?.zooms.allowed ? 'strategy declines zooms' : undefined)
         ?? (pr.constraints.approvedRegions?.some(([a, b]) => !f.at || f.at[0] < b && f.at[1] > a) ? 'affected region has approved creative decisions' : undefined);
       if (conflict) { log.push({ finding: legacySig(f), evidenceId: sig(f), verdict: 'refused', reason: conflict }); return false; }
@@ -1397,10 +1464,12 @@ function fixFor(f: Finding): Record<string, unknown>[] {
   return [];
 }
 /** A correction may never contradict an explicit instruction (Phase 6 rule, now checked per op). */
-export function conflicts(ops: Record<string, unknown>[], c: Constraints): string | undefined {
+export function conflicts(ops: Record<string, unknown>[], c: Constraints, dir?: Direction): string | undefined {
+  const reqCapPos = dir?.captions?.pos ?? (typeof c.captions === 'object' && c.captions !== null ? c.captions.pos : undefined);
   for (const o of ops) {
     if (o.op === 'captions' && c.captions === false && o.style !== 'none') return 'captions were declined';
     if (o.op === 'captions' && c.captions === true && o.style === 'none') return 'captions were requested';
+    if (o.op === 'captions' && typeof o.pos === 'string' && reqCapPos && o.pos !== reqCapPos) return `caption position ${reqCapPos} was requested`;
     if (o.op === 'color' && !o.clear && !c.allowLook) return 'colour looks need authorization';
     if ((o.op === 'zoom' || o.op === 'punch') && c.zooms === false) return 'zooms were declined';
     if ((o.op === 'gfx' || o.op === 'scene') && c.graphics === false) return 'graphics were declined';
@@ -1511,11 +1580,47 @@ async function admitTo(p: Awaited<ReturnType<typeof api.openProject>>, ctx: api.
   return id ? { ok: true, id } : { ok: false, why: ['library refused the file'] };
 }
 
-function view(pr: Production, detail?: string, sec?: string): Record<string, unknown> {
-  if (sec) return { ok: 1, id: pr.id, ...section(pr, sec) };
+function orchestrationFor(pr: Production): { nextActions: Record<string, unknown>[]; skills: { uri: string; why: string[] }[] } {
+  const nextActions: Record<string, unknown>[] = [];
+  const openReqs = (pr.acquisition?.requirements ?? []).filter((r) => r.status === 'open');
+  if (pr.stages.strategy.status === 'done' && !pr.externalUnderstanding) {
+    nextActions.push({ action: 'revise', need: 'optional semantic understanding (frame.understanding/1)', inspect: `video_plan {mode:"produce", action:"status", id:"${pr.id}", section:"semantics"}` });
+  }
+  if ((pr.visualBriefs?.length ?? 0) > 0 && !pr.direction) {
+    nextActions.push({ action: 'revise', need: 'visual direction / original composition (compose or scene beats)', inspect: `video_plan {mode:"produce", action:"status", id:"${pr.id}", section:"visual-plan"}` });
+  }
+  if (openReqs.length) {
+    nextActions.push({ action: 'fulfill', openRequirements: openReqs.length, inspect: `video_plan {mode:"produce", action:"status", id:"${pr.id}", section:"requirements"}` });
+  }
+  if (pr.stages.preview.status === 'done' && !pr.externalCritique) {
+    nextActions.push({ action: 'critique', need: 'multimodal frame & audio inspection before final export', inspect: 'video_inspect {what:"review"}' });
+  }
+  if (pr.stages.correct.status === 'done' && pr.stages.final.status !== 'done') {
+    nextActions.push({ action: 'resume', until: 'final' });
+  }
+  if (pr.stages.final.status === 'done') {
+    nextActions.push({ action: 'approve', need: 'save house profile & teach multi-run preferences' });
+  }
+  const activeStage = STAGES.find((st) => pr.stages[st].status !== 'done' && pr.stages[st].status !== 'skipped') ?? 'final';
+  const needParts: string[] = [pr.genre];
+  if (openReqs.length || (pr.visualBriefs?.length ?? 0) > 0) needParts.push('original composition');
+  if ((pr.stages.intelligence.out as { gestureCues?: unknown[] } | undefined)?.gestureCues?.length) needParts.push('gesture choreography');
+  if (pr.audioEvidence?.multiSource || (pr.assets?.length ?? 0) > 1) needParts.push('diarization audio');
+  if (pr.stages.preview.status === 'done' && !pr.externalCritique) needParts.push('critique review');
+  const rec = api.recommendSkills({ genre: pr.genre, stage: activeStage, need: needParts.join(' '), max: 3 }) as {
+    recommended?: { uri: string; why: string[] }[];
+  };
+  return {
+    nextActions: nextActions.slice(0, 4),
+    skills: (rec.recommended ?? []).map((r) => ({ uri: r.uri, why: r.why })),
+  };
+}
+
+async function view(pr: Production, detail?: string, sec?: string): Promise<Record<string, unknown>> {
+  if (sec) return { ok: 1, id: pr.id, ...(await section(pr, sec)) };
   const rep = pr.report ?? report(pr);
   if (detail === 'minimal') return { ok: 1, id: pr.id, ...(rep.output ? { output: rep.output } : rep.preview ? { preview: rep.preview } : {}), ...(rep.provenance ? { provenance: rep.provenance } : {}), ...(rep.quality ? { objective: (rep.quality as { objectiveRemaining: number }).objectiveRemaining } : {}), ...(rep.structure ? { structure: rep.structure } : {}), ...(pr.headDrift && { headDrift: pr.headDrift }), ...(pr.routes && { routes: routeSummary(pr.routes) }), ...(pr.profile && { profile: pr.profile }), ask: ((rep.ask as unknown[]) ?? []).slice(0, 5), ...(Object.values(pr.stages).some((x) => x.status === 'failed') && { failed: STAGES.filter((st) => pr.stages[st].status === 'failed') }) };
-  return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(pr.headDrift && { headDrift: pr.headDrift }), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
+  return { ok: 1, id: pr.id, genre: pr.genre, report: pr.report ?? report(pr), ...(pr.preferencesApplied && { preferencesApplied: pr.preferencesApplied }), ...(pr.headDrift && { headDrift: pr.headDrift }), orchestration: orchestrationFor(pr), ...(detail !== 'minimal' && { stages: Object.fromEntries(STAGES.map((st) => [st, { status: pr.stages[st].status, ...(pr.stages[st].ms !== undefined && { ms: pr.stages[st].ms }), ...(pr.stages[st].error && { error: pr.stages[st].error }), ...(detail === 'debug' && pr.stages[st].out && { out: pr.stages[st].out }) }])) }), ...(detail === 'debug' && { strategy: pr.strategy, style: pr.style }) };
 }
 
 
@@ -1550,17 +1655,22 @@ function buildCaptionOp(
   const pos = dirCap?.pos ?? s.captions.position;
   const emphasisWords = dirCap?.emphasisWords ?? s.captions.emphasisWords
     ?? (s.captions.emphasis !== false && autoEmphasis.length ? autoEmphasis : undefined);
+  const color = dirCap?.color ?? s.captions.color;
+  const accent = dirCap?.accent ?? s.captions.accent;
+  const font = dirCap?.font ?? s.captions.font;
+  const size = dirCap?.size ?? s.captions.size;
+  const upper = dirCap?.upper ?? s.captions.upper;
   return {
     op: 'captions',
     ...(style && { style }),
     pos,
     ...(s.captions.emphasis !== undefined && { emphasis: s.captions.emphasis }),
     ...(emphasisWords?.length && { emphasisWords }),
-    ...(s.captions.color && { color: s.captions.color }),
-    ...(s.captions.accent && { accent: s.captions.accent }),
-    ...(s.captions.font && { font: s.captions.font }),
-    ...(s.captions.size !== undefined && { size: s.captions.size }),
-    ...(s.captions.upper !== undefined && { upper: s.captions.upper }),
+    ...(color && { color }),
+    ...(accent && { accent }),
+    ...(font && { font }),
+    ...(size !== undefined && { size }),
+    ...(upper !== undefined && { upper }),
     ...(dirCap?.engine && { engine: dirCap.engine }), ...(dirCap?.motion && { motion: dirCap.motion }), ...(dirCap?.highlight && { highlight: dirCap.highlight }),
   };
 }
@@ -1607,7 +1717,7 @@ async function exportThumbnail(
 }
 
 /** Save the user-approved decisions of a production as a reusable profile (style, constraints, structure, house style). */
-async function approve(root: string, pr: Production, name?: string): Promise<Record<string, unknown>> {
+async function approve(root: string, pr: Production, name?: string, prefProfile?: string, promote?: boolean): Promise<Record<string, unknown>> {
   if (!name || !/^[a-z0-9-]{1,40}$/i.test(name)) throw new TmepError('E_INPUT', 'approve needs name (letters, digits, dashes)');
   if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} has no strategy yet; run it first`);
   const p = await api.openProject(root, false);
@@ -1644,7 +1754,17 @@ async function approve(root: string, pr: Production, name?: string): Promise<Rec
     ...(s.story && { story: { structure: s.story.structure, hook: s.story.hook?.text, asset: pr.asset, wordsHash: await wordsHash(p, pr.asset) } }),
   };
   await writeJson(profileFile(root, name), prof, false);
-  return { ok: 1, profile: name, saved: Object.keys(prof).filter((k) => ['constraints', 'style', 'story'].includes(k)), house };
+  const signals = extractPreferenceSignals(pr);
+  const prefRes = prefProfile !== 'none'
+    ? await recordPreferenceDecisions(root, { name: prefProfile ?? 'default', productionId: pr.id, decision: 'approve', entries: signals, promote })
+    : undefined;
+  return {
+    ok: 1,
+    profile: name,
+    saved: Object.keys(prof).filter((k) => ['constraints', 'style', 'story'].includes(k)),
+    house,
+    ...(prefRes && { preferences: { profile: prefRes.store.name, promoted: prefRes.promoted.length, pending: prefRes.pending.length, activeCount: Object.keys(prefRes.store.active).length } }),
+  };
 }
 
 /** Reuse a profile: constraints, style and house defaults always; story structure only when transcript is unchanged. */
@@ -1703,7 +1823,7 @@ function routesFor(pr: Production, a: FootageAnalysis, words: number, q: { appro
 }
 
 /** Per-segment visual planning view connecting transcript segments, opportunities, library matches, capture commands, and framing hints. */
-function buildVisualPlan(pr: Production): Record<string, unknown> {
+async function buildVisualPlan(pr: Production): Promise<Record<string, unknown>> {
   const u = pr.strategy?.understanding;
   const opps = u?.opportunities ?? [];
   const segs = u?.segments ?? [];
@@ -1759,8 +1879,21 @@ function buildVisualPlan(pr: Production): Record<string, unknown> {
   const briefs = pr.visualBriefs ?? [];
   const withBriefs = rows.map((row) => { const b = briefs.find((x) => x.segment === row.segment); return b ? { ...row, takeaway: b.takeaway, shown: b.shown, missing: b.missing, decision: b.decision, why: b.why, options: b.options.slice(0, 3), research: b.research } : row; });
   const apply = directionFromBriefs(briefs);
+  const [matteAv, diarAv] = await Promise.all([
+    matteAvailability().catch(() => ({ ok: false, reason: 'unavailable' })),
+    diarizeAvailability().catch(() => ({ ok: false, reason: 'unavailable' })),
+  ]);
+  const gesturesCount = ((pr.stages.intelligence.out as { gestureCues?: unknown[] } | undefined)?.gestureCues ?? []).length;
+  const capabilityHints = {
+    originalComposition: 'Use beat kind:"compose" for automatic grid/split/stack layout or kind:"scene" (help:"scene") for bespoke layers; behind:true draws behind presenter.',
+    gestures: { detected: gesturesCount, ...(gesturesCount ? { anchorHint: 'anchor beats with "gesture:<kind|N>" or {gesture:"pointing"} and place:"gesture-target"' } : {}) },
+    behindMatte: { available: matteAv.ok, ...('reason' in matteAv && matteAv.reason && { reason: matteAv.reason }), usage: 'behind:true on compose/scene beats' },
+    diarization: { available: diarAv.ok, ...('reason' in diarAv && diarAv.reason && { reason: diarAv.reason }), usage: 'video_inspect {what:"diarization"}' },
+    audioIntelligence: { analyzedSources: Object.keys(pr.audioEvidence?.sources ?? {}).length, roomToneMode: pr.audioEvidence?.roomTone?.mode ?? null, inspectSection: 'audio' },
+  };
   return {
     visualPlan: withBriefs,
+    capabilityHints,
     summary: {
       total: rows.length,
       withVisualNeed: rows.filter((x) => x.visualNeed).length,
@@ -1773,9 +1906,17 @@ function buildVisualPlan(pr: Production): Record<string, unknown> {
 }
 
 /** One section of a production, for progressive retrieval without reloading everything. */
-function section(pr: Production, name: string): Record<string, unknown> {
+async function section(pr: Production, name: string): Promise<Record<string, unknown>> {
   const s = pr.strategy, rep = pr.report ?? report(pr);
-  if (name === 'visual-plan') return buildVisualPlan(pr);
+  if (name === 'visual-plan') return await buildVisualPlan(pr);
+  if (name === 'audio') {
+    return {
+      audio: pr.audioEvidence ?? null,
+      ...(pr.temporal?.cues && { soundCues: pr.temporal.cues }),
+      ...(pr.temporal?.cueSkips && { cueSkips: pr.temporal.cueSkips }),
+      music: pr.strategy?.audio ?? null,
+    };
+  }
   if (name === 'critique') return { critique: pr.stages.final.out?.critique ?? pr.stages.inspect.out?.critique ?? null };
   if (name === 'ask') return { ask: rep.ask ?? [] };
   if (name === 'decisions') return { decisions: s?.decisions ?? [], ...(s?.story && { story: { ...s.story, ranges: undefined } }) };
@@ -1794,7 +1935,7 @@ function section(pr: Production, name: string): Record<string, unknown> {
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
   if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | camera | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
+  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | camera | audio | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };

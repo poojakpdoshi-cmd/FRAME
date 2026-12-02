@@ -69,9 +69,9 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   render [--preview] [--range a,b] [--quality draft|standard|high] [--out file.mp4] [--alpha] [--frames n] [--detach]
   status <job> [--cancel] [--wait s] | jobs
   render --scene id [--range localStart,localEnd]
-  help [workflow|ops|anchors|presets|templates|sfx|icons|captions|scene|storyboard]
+  help [workflow|skills|production|direction|design|motion|ops|anchors|presets|templates|sfx|icons|captions|scene|storyboard] [--need "..."]
   doctor [--models] [--require]      check ffmpeg, filters, speech engines (and semantic models); --require exits 2 if FFmpeg is unusable
-  produce [start|resume|revise|status|report] --asset v1 --genre g [--id id] [--target s] [--ratio r] [--captions b] [--reference v2] [--until stage]
+  produce [start|resume|revise|status|report|approve|variants|preferences|critique|fulfill|capture|demo] --asset v1 --genre g [--id id] [--section s] [--target s] [--ratio r] [--captions b] [--reference v2] [--until stage]
   editplan [build|show|refresh|override|compile] --asset v1 [--task t] [--accept ids] [--drop ids] [--dryRun] [--rebase] [--semantic]
   library [list|add <files>|search <words>|dups|recommend --asset v1|licence <id>] [--kind k --tags a,b --licence ID --attribution s --genuine]
   setup [--only ids|groups] [--confirm]   readiness + install plan (sizes, licences); downloads only with --confirm, into FRAME's home
@@ -100,7 +100,13 @@ export async function main(argv: string[]): Promise<number> {
       case 'help':
       case '--help':
       case '-h':
-        if (args._[0]) print(api.help(args._[0]), true);
+        if (args._[0]) print(api.help(args._[0], !!args.schema, {
+          ...(args.need !== undefined && { need: String(args.need) }),
+          ...(args.genre !== undefined && { genre: String(args.genre) }),
+          ...(args.stage !== undefined && { stage: String(args.stage) }),
+          ...(args.beat !== undefined && { beat: String(args.beat) }),
+          ...(args.max !== undefined && { max: Number(args.max) }),
+        }), true);
         else process.stdout.write(`${HELP}\n`);
         return 0;
       case 'version':
@@ -118,11 +124,42 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       case 'produce': {
         // tmep produce start --asset v1 --genre informative [--target 45] [--ratio 9:16] [--captions false] [--reference v2] [--until final]
-        // tmep produce resume|status|report|revise --id <id> [--target 30 …]
+        // tmep produce resume|status|report|revise|approve|preferences --id <id> [--section visual-plan|audio|camera|semantics]
         const action = (args._[0] as string) ?? 'start';
-        const constraints = Object.fromEntries(['target', 'ratio', 'captions', 'zooms', 'graphics', 'transitions', 'music', 'allowLook', 'maxEffectsPerMinute'].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+        const jsonArg = (k: string) => (args[k] !== undefined ? (typeof args[k] === 'string' ? JSON.parse(String(args[k])) : args[k]) : undefined);
+        const constraints = Object.fromEntries(['target', 'ratio', 'captions', 'zooms', 'graphics', 'transitions', 'music', 'allowLook', 'maxEffectsPerMinute', 'minimal', 'camera', 'sfx', 'product', 'order'].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
         const { produce } = await import('../../engine/src/production.ts');
-        print(await produce(ctx, { action: action as never, id: args.id as string, asset: args.asset as string, genre: args.genre as never, goal: args.goal as string, reference: args.reference as string, until: args.until as never, semantic: !!args.semantic, ...(Object.keys(constraints).length ? { constraints } : {}), ...(args.overrides ? { overrides: JSON.parse(String(args.overrides)) } : {}) }), pretty);
+        print(await produce(ctx, {
+          action: action as never,
+          id: args.id as string,
+          asset: args.asset as string,
+          ...(args.assets ? { assets: String(args.assets).split(',').filter(Boolean) } : {}),
+          genre: args.genre as never,
+          goal: args.goal as string,
+          reference: args.reference as string,
+          until: args.until as never,
+          section: args.section as string,
+          profile: args.profile as string,
+          ...(args.profiles ? { profiles: String(args.profiles).split(',').filter(Boolean) } : {}),
+          ...(args.render !== undefined && { render: !!args.render }),
+          name: args.name as string,
+          preferences: args.preferences as string,
+          op: args.op as never,
+          ...(args.patch !== undefined && { patch: jsonArg('patch') }),
+          domain: args.domain as string,
+          key: args.key as string,
+          ...(args.value !== undefined && { value: args.value }),
+          reason: args.reason as string,
+          ...(args.promote !== undefined && { promote: !!args.promote }),
+          ...(args.rev !== undefined && { rev: Number(args.rev) }),
+          ...(args.steps !== undefined && { steps: Number(args.steps) }),
+          ...(args.direction !== undefined && { direction: jsonArg('direction') }),
+          ...(args.understanding !== undefined && { understanding: jsonArg('understanding') }),
+          ...(args.findings !== undefined && { findings: jsonArg('findings') }),
+          semantic: !!args.semantic,
+          ...(Object.keys(constraints).length ? { constraints } : {}),
+          ...(args.overrides ? { overrides: JSON.parse(String(args.overrides)) } : {}),
+        }), pretty);
         return 0;
       }
       case 'editplan': {

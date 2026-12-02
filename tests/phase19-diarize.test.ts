@@ -91,7 +91,15 @@ test('#173 longform multi-cam interview switches angles on speaker turns & inspe
     await api.transcribe(ctx, { asset: 'v1', engine: 'import', file: srt });
 
     // 1. Inspect diarization without installed ONNX models fails honestly (no pause heuristic spoof)
-    const insp = await api.inspect(ctx, { what: 'diarization', asset: 'v1' }) as { ok: number; diarization: { status: string; abstained: boolean } };
+    const prevFrameHome = process.env.FRAME_HOME;
+    process.env.FRAME_HOME = path.join(tmpDir, 'empty-home');
+    let insp: { ok: number; diarization: { status: string; abstained: boolean } };
+    try {
+      insp = await api.inspect(ctx, { what: 'diarization', asset: 'v1' }) as { ok: number; diarization: { status: string; abstained: boolean } };
+    } finally {
+      if (prevFrameHome === undefined) delete process.env.FRAME_HOME;
+      else process.env.FRAME_HOME = prevFrameHome;
+    }
     assert.equal(insp.ok, 1);
     assert.equal(insp.diarization.status, 'unavailable');
     assert.equal(insp.diarization.abstained, true);

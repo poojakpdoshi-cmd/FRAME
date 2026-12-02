@@ -81,6 +81,7 @@ test('Phase 3 E2E public API: pro ops, concave/bezier masks, colour grade, two-p
   const intent = { kind: 'talking_head_reel', title: 'Phase 3 Test', subtitle: 'Pro pipeline', platform: 'youtube', duration: 2 };
   const c1 = await api.compile(ctx, intent);
   assert.equal(c1.cacheHit, false);
+  await api.edit(ctx, { undo: 1 });
   const c2 = await api.compile(ctx, intent);
   assert.equal(c2.cacheHit, true);
 

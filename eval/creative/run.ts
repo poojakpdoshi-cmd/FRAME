@@ -194,7 +194,8 @@ const results = await Promise.all(SCENARIOS.map(async (sc) => {
 
 console.log(JSON.stringify({
   schema: 'frame.creative-eval/1',
-  note: 'Automated structural/deterministic production metrics across 10 genre/profile scenarios (no fabricated human perceptual ratings).',
+  evidenceTier: 'deterministic-structural-harness',
+  note: 'Automated structural/deterministic compiler metrics across 10 scripted genre/profile scenarios (no independent semantic inference and no human perceptual ratings).',
   scenarios: results.length,
   restraintPassCount: results.filter((r) => r.restrainedRespected).length,
   zeroDefectCount: results.filter((r) => r.inspectorDefects === 0).length,

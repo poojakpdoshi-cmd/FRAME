@@ -44,7 +44,7 @@ test('#173 diarization availability & honest fallback: never fakes pause detecti
   }
 });
 
-test('#173 neural embedding clustering: speaker count, short utterances, overlaps, anonymous labels & DER', () => {
+test('#173 synthetic embedding clustering & DER contract: speaker count, overlaps & anonymous labels (not neural inference)', () => {
   const windows: EmbeddingWindow[] = [
     { t0: 0.2, t1: 2.0, embedding: unitBasis(0, 16, 0.01), snrDb: 22 },
     { t0: 2.1, t1: 2.45, embedding: unitBasis(1, 16, 0.02), snrDb: 18 }, // short utterance 0.35s

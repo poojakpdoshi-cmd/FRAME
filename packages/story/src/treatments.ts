@@ -207,15 +207,24 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
   const out: Treatment[] = [];
   const avoid = subjectBoxes(a, ctx.ratio);
   const backdrop = backdropLuma(a);
-  const used: [number, number][] = [];
+  const srcUsed: [number, number][] = [];
+  const tlUsed: [number, number][] = [];
+  const toTl = (t: number) => (ctx.ranges ? mapToTimeline(ctx.ranges, t) : undefined) ?? t;
+  const recordUsed = (at: [number, number], spanDur: number) => {
+    srcUsed.push(at);
+    const tl0 = toTl(at[0]);
+    tlUsed.push([tl0, tl0 + spanDur]);
+  };
   // Density (#61): adapt minimum breathing cooldown from spoken words/s (fast dense speech gets wider gap).
   const gapFor = (segId: string) => {
     const wps = ctx.segments?.find((s) => s.id === segId)?.density?.wps ?? 2.6;
     return wps > 3.2 ? 2.4 : wps < 2.2 ? 1.1 : 1.5;
   };
-  const budgetOk = (at: [number, number], segId = '') => {
+  const budgetOk = (at: [number, number], segId = '', spanDur = at[1] - at[0]) => {
     const gap = gapFor(segId);
-    return !used.some(([x, y]) => at[0] < y + gap && at[1] + gap > x) && used.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
+    const tl0 = toTl(at[0]), tl1 = tl0 + spanDur;
+    const tlOverlap = ctx.ranges ? tlUsed.some(([x, y]) => tl0 < y + 0.05 && tl1 + 0.05 > x) : false;
+    return !tlOverlap && !srcUsed.some(([x, y]) => at[0] < y + gap && at[1] + gap > x) && srcUsed.filter(([x]) => Math.abs(x - at[0]) < 10).length < design.maxPerTenSeconds;
   };
   // Presets validate asset ids; library references are compiled under a placeholder id and restored afterwards.
   const relib = (ops: Record<string, unknown>[], id: string) => JSON.parse(JSON.stringify(ops).replaceAll(`"LIBREF_${id}"`, JSON.stringify(`library:${id}`))) as Record<string, unknown>[];
@@ -234,12 +243,13 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
     const dur = r2(Math.min(5, room, Math.max(2, o.at[1] - o.at[0] + 0.4)));
     if (dur < 1.5 && o.kind !== 'preserve' && o.kind !== 'emphasis') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: [`only ${r2(Math.max(0, room))} s of the edit remain after this point`], ops: [], alternatives: [] }); continue; }
     if (o.kind === 'preserve' || o.kind === 'emphasis') continue; // nothing is added (preserve) or it stays a creative revision
-    if (!budgetOk(o.at, o.segment) && o.priority !== 'essential') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: ['density budget: another composition within 10 s or speech cadence gap'], ops: [], alternatives: [] }); continue; }
+    if (!budgetOk(o.at, o.segment, dur) && o.priority !== 'essential') { out.push({ opportunity: o.id, at: o.at, kind: 'none', score: 0, reasons: ['density budget: another composition within 10 s or speech cadence gap'], ops: [], alternatives: [] }); continue; }
     if (o.kind === 'cta' && o.cta) {
       try {
-        const r = preset({ kind: 'end_card', at: o.at[0], duration: Math.min(4, Math.max(2, o.at[1] - o.at[0] + 0.5)), title: o.cta.title, ...(o.cta.subtitle && { subtitle: o.cta.subtitle }) });
+        const endDur = Math.min(4, Math.max(2, o.at[1] - o.at[0] + 0.5));
+        const r = preset({ kind: 'end_card', at: o.at[0], duration: endDur, title: o.cta.title, ...(o.cta.subtitle && { subtitle: o.cta.subtitle }) });
         out.push({ opportunity: o.id, at: o.at, kind: 'end-card', score: 0.62, reasons: [`closing CTA extracted from spoken words ("${o.cta.title}")`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'captions', score: 0.4, why: 'captions only without CTA card' }] });
-        used.push(o.at);
+        recordUsed(o.at, endDur);
       } catch { /* skips if unsafe */ }
       continue;
     }
@@ -286,7 +296,7 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
       cands.push({ opportunity: o.id, at: o.at, kind: 'full-frame', score: r2(0.6 + 0.4 * (avoid.length ? 0.35 : 1)), reasons: ['full frame, contained over a blurred fill: maximal legibility', ...(avoid.length ? ['hides the presenter for the cutaway'] : [])], ops: [{ op: 'broll', src: `library:${o.need.found.asset}`, at: `tl:${o.at[0]}`, d: dur, fit: 'blur' }], alternatives: [] });
       cands.sort((x, y) => y.score - x.score);
       const best = { ...cands[0]!, alternatives: cands.slice(1).map((c) => ({ kind: c.kind, score: c.score, why: c.reasons[0]! })) };
-      out.push(best); used.push([o.at[0], o.at[0] + dur]); continue;
+      out.push(best); recordUsed(o.at, dur); continue;
     }
     if (o.kind === 'motion-graphic') {
       const sent = sentences.find((s) => s.s <= o.at[0] + 0.3 && s.e >= o.at[0]) ?? sentences.find((s) => s.s >= o.at[0] && s.s < o.at[1]);
@@ -299,12 +309,13 @@ export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design
         const title = labels[1] === 'after' ? `Before and after${nums[0]!.unit ? ` (${nums[0]!.unit})` : ''}` : text.replace(/[.!?]$/, '').slice(0, 60);
         const r = preset({ kind: 'dynamic_chart', at: o.at[0], duration: dur, title, chart: { chartType: 'bar', data: nums.slice(0, 2).map((n, i) => ({ label: labels[i]!.slice(0, 20), value: n.v })), unit: nums[0]!.unit === '%' ? '%' : '', ...(labels[1] === 'after' && { highlight: 'after' }) } });
         out.push({ opportunity: o.id, at: o.at, kind: 'comparison-chart', score: 0.7, reasons: [...(labels[1] === 'after' ? ['a change over time: the result carries the accent'] : []), `two spoken figures with one unit (${nums.slice(0, 2).map((n) => `${n.v} ${n.unit}`.trim()).join(' vs ')})`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'stat', score: 0.5, why: 'single number card loses the comparison' }] });
-        used.push(o.at); continue;
+        recordUsed(o.at, dur); continue;
       }
       if (list && list.length >= 3) {
-        const r = preset({ kind: 'animated_diagram', at: o.at[0], duration: Math.min(room, Math.max(dur, Math.min(6, o.at[1] - o.at[0] + 0.8))), nodes: list.slice(0, 6).map((l) => l.label.slice(0, 40)), edges: list.slice(0, 6).slice(1).map((_, i) => [i, i + 1]), layout: ctx.ratio === '9:16' ? 'column' : 'row' });
+        const diagDur = Math.min(room, Math.max(dur, Math.min(6, o.at[1] - o.at[0] + 0.8)));
+        const r = preset({ kind: 'animated_diagram', at: o.at[0], duration: diagDur, nodes: list.slice(0, 6).map((l) => l.label.slice(0, 40)), edges: list.slice(0, 6).slice(1).map((_, i) => [i, i + 1]), layout: ctx.ratio === '9:16' ? 'column' : 'row' });
         out.push({ opportunity: o.id, at: o.at, kind: 'steps-diagram', score: 0.68, reasons: [`${list.length} enumerated steps: a connected sequence shows order and progress`], ops: r.ops.map((op) => ({ ...op, spec: { ...(op.spec as object), at: `tl:${o.at[0]}` } })), alternatives: [{ kind: 'icons', score: 0.5, why: 'icon row shows items but not their order' }] });
-        used.push(o.at); continue;
+        recordUsed(o.at, diagDur); continue;
       }
       // A single figure keeps the existing stat graphic from the plan; nothing extra here.
     }
