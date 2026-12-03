@@ -33,7 +33,7 @@ export interface EditorialFinding {
 export interface EditorialOptions {
   constraints?: { target?: number; ratio?: string; captions?: boolean | { burn?: boolean; style?: string; pos?: string; emphasis?: boolean; emphasisWords?: string[] }; zooms?: boolean; graphics?: boolean; minimal?: boolean; transitions?: boolean; music?: string | boolean; product?: string; glossary?: string[]; design?: { profile?: string; plate?: string; rule?: string }; brand?: { colors?: string[]; fonts?: unknown }; keep?: [number, number][]; avoid?: [number, number][]; allowLook?: boolean; allowBackgroundChange?: boolean; maxEffectsPerMinute?: number };
   genre?: string;
-  goal?: string | { audience?: string; objective?: string; takeaway?: string; cta?: string; tone?: string };
+  goal?: string | { audience?: string; objective?: string; outcome?: string; takeaway?: string; product?: string; keyPoints?: string[]; cta?: string; tone?: string };
   direction?: { beats?: { id?: string; kind?: string; title?: string; label?: string }[]; sections?: { id: string; t0?: number; t1?: number }[] };
   glossary?: string[];
   /** Transcript quality of the sources (engine without measured caption-grade accuracy, or approximate timing). */
@@ -125,6 +125,30 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
       if (dur >= 15 && o.genre && ['product', 'informative', 'educational'].includes(o.genre)) {
         out.push({ code: 'caption-style-generic', class: 'preference', severity: 'info', msg: 'captions use bare default style/font without brand accent customization', evidence: [`style=${tl.captions.style}, font=${tl.captions.font ?? 'heavy'}`] });
       }
+    }
+  }
+
+  // ---- literal label card check: repetitive plate+text labels substituting for visual explanations
+  const bareLabelCards = sceneSpans.filter((sc) => {
+    const hasVisual = sc.layers.some((l) => ['path', 'image', 'video', 'icon', 'ellipse', 'polygon'].includes(l.kind));
+    if (hasVisual) return false;
+    const hasPlate = sc.layers.some((l) => l.kind === 'rect' || l.kind === 'rrect');
+    const textLs = sc.layers.filter((l) => l.kind === 'text');
+    const totalWords = textLs.reduce((s, l) => s + ((l as { text?: string }).text ?? '').split(/\s+/).filter(Boolean).length, 0);
+    return hasPlate && textLs.length > 0 && textLs.length <= 2 && totalWords <= 8;
+  });
+  if (!restrained && !['cinematic', 'documentary', 'podcast'].includes(o.genre ?? '') && bareLabelCards.length >= 2) {
+    const conceptHits = bareLabelCards.filter((sc) => (o.opportunities ?? []).some((op) => op.at[0] < sc.b && op.at[1] > sc.a && /explain|concept|mechanism|compare|process|demonstrate|how/i.test(op.purpose)));
+    if (conceptHits.length >= 1 || bareLabelCards.length >= 3) {
+      const hit = conceptHits[0] ?? bareLabelCards[0]!;
+      add({
+        code: 'literal-label-card',
+        class: 'advisory',
+        msg: `${bareLabelCards.length} scene(s) render only static plate+label boxes without visual diagrams, paths, charts, or media; replace repetitive label cards with visual explanations`,
+        evidence: bareLabelCards.slice(0, 4).map((sc) => `${sc.id} (${r2(sc.a)}–${r2(sc.b)}s)`),
+        at: [r2(hit.a), r2(hit.b)],
+        detail: { scene: hit.id, labelCardCount: bareLabelCards.length, reviewRequired: true },
+      });
     }
   }
 
@@ -270,7 +294,7 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     });
   }
   // ---- section differentiation & beat survival checks (#9, #13)
-  if (dur >= 20 && sceneSpans.length >= 3 && !c.design && !restrained && o.genre && ['product', 'informative', 'educational'].includes(o.genre)) {
+  if (dur >= 20 && sceneSpans.length >= 3 && !restrained && !(o.constraints?.brand?.colors?.length)) {
     const secSignatures = sceneSpans.map((s) => {
       const fills = s.layers.map((l) => (l as { fill?: string; bg?: string }).fill ?? (l as { bg?: string }).bg).filter(Boolean).slice(0, 2).join(',');
       return `${s.layers.map((l) => l.kind).slice(0, 3).join('+')}:${fills}`;
@@ -334,18 +358,38 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   if (accents.size > 3) add({ code: 'typography-inconsistent', class: 'advisory', msg: `${accents.size} accent colours`, evidence: [...accents] });
 
   // ---- product demonstration, narrative structure (hook / CTA), and audio bed checks
-  const goalText = typeof o.goal === 'string' ? o.goal : o.goal ? [o.goal.objective, o.goal.takeaway, o.goal.cta].filter(Boolean).join(' ') : '';
+  const goalText = typeof o.goal === 'string'
+    ? o.goal
+    : o.goal
+      ? [o.goal.objective, o.goal.outcome, o.goal.takeaway, o.goal.product, o.goal.cta].filter(Boolean).join(' ')
+      : '';
   const goalProper = [...goalText.matchAll(/\b[A-Z][a-zA-Z0-9]{2,}\b/g)].map((m) => m[0]!).filter((w) => !GOAL_STOP.has(w.toLowerCase()));
-  const prodTerms = [...new Set([...(c.product ? [c.product] : []), ...goalProper])];
+  const prodTerms = [...new Set([...(c.product ? [c.product] : []), ...(typeof o.goal === 'object' && o.goal?.product ? [o.goal.product] : []), ...goalProper])];
   if (prodTerms.length && dur >= 12 && c.graphics !== false && !restrained) {
-    const prodLower = prodTerms.map((x) => x.toLowerCase());
-    const mentions = words.filter((w) => prodLower.some((pt) => norm(w.w).includes(pt))).length;
+    // Normalize joined multi-word ASR variants and apply caption fixes so "agent proof" / "Agent 2" match "AgentProof".
+    const fixPairs = (tl.captions.fix ?? []).map(([find, rep]) => [norm(find), norm(rep)] as const).filter(([f]) => f.length >= 3);
+    const fixToks = words.map((w) => norm(w.w)).filter(Boolean);
+    let correctedSpeech = fixToks.join(' ');
+    for (const [f, rep] of fixPairs) {
+      correctedSpeech = correctedSpeech.replace(new RegExp(`\\b${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), rep);
+    }
+    const compactSpeech = correctedSpeech.replace(/\s+/g, '');
+    const countMatches = (ptRaw: string) => {
+      const ptNorm = norm(ptRaw);
+      const ptCompact = ptNorm.replace(/\s+/g, '');
+      const wordRe = ptNorm ? new RegExp(`\\b${ptNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g') : undefined;
+      const directHits = wordRe ? (correctedSpeech.match(wordRe) ?? []).length : 0;
+      const joinedRe = ptCompact.length >= 6 ? new RegExp(ptCompact.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g') : undefined;
+      const joinedHits = joinedRe ? (compactSpeech.match(joinedRe) ?? []).length : 0;
+      return Math.max(directHits, joinedHits);
+    };
+    const mentions = prodTerms.reduce((m, pt) => Math.max(m, countMatches(pt)), 0);
     const shownAssets = new Set([
       ...tl.broll.map((b) => b.src),
       ...(tl.scenes ?? []).flatMap((sc) => sc.spec.layers.filter((l) => l.kind === 'image' || l.kind === 'video').map((l) => (l as { asset?: string }).asset).filter((x): x is string => !!x)),
     ]);
     const matchedShown = (o.assetTerms?.size ?? 0) > 0
-      ? [...shownAssets].some((id) => (o.assetTerms?.get(id) ?? []).some((t) => prodLower.some((pt) => norm(t).includes(pt))))
+      ? [...shownAssets].some((id) => (o.assetTerms?.get(id) ?? []).some((t) => prodTerms.some((pt) => norm(t).includes(norm(pt)) || norm(t).replace(/\s+/g, '').includes(norm(pt).replace(/\s+/g, '')))))
       : shownAssets.size > 0;
     const hasInteractiveOrVideo = tl.broll.some((b) => shownAssets.has(b.src)) || (tl.scenes ?? []).some((sc) => sc.spec.layers.some((l) => l.kind === 'video' || l.id === 'cursor'));
     const minMentions = c.product ? 2 : 3;

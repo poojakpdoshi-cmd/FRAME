@@ -32,6 +32,7 @@ import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut
 import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
+import type { ReviewEvidence, ReviewerKind, InspectedFrameEvidence } from '../../render/src/creative-qa.ts';
 import {
   loadPreferenceStore,
   recordPreferenceDecisions,
@@ -47,7 +48,7 @@ import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } f
 import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy, type CaptionConstraint } from '../../story/src/director.ts';
 import { presenterBox, type Design } from '../../story/src/treatments.ts';
 import { STYLE_PROFILES } from '../../story/src/presets.ts';
-import { understand, mergeUnderstanding, validateUnderstanding, discoverOpportunities, semanticRequest, type ExternalUnderstanding, type Segment, type StructuredGoal } from '../../story/src/understanding.ts';
+import { understand, mergeUnderstanding, validateUnderstanding, discoverOpportunities, semanticRequest, type ExternalUnderstanding, type Opportunity, type Segment, type StructuredGoal } from '../../story/src/understanding.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { computeShotMatch } from '../../render/src/color.ts';
 import { grayFrame } from '../../render/src/design-qa.ts';
@@ -117,12 +118,16 @@ export interface ProductionInput {
   name?: string;
   /** Phase 20 preferences profile name (default: "default"; pass "none" on start to disable auto-applying active defaults). */
   preferences?: string;
-  /** action:"preferences" op: get | approve | reject | update | revert | reset. */
-  op?: 'get' | 'approve' | 'reject' | 'update' | 'revert' | 'reset';
+  /** action:"preferences" op: get | approve | confirm | reject | update | revert | reset | quarantine | restore-quarantine. */
+  op?: 'get' | 'approve' | 'confirm' | 'reject' | 'update' | 'revert' | 'reset' | 'quarantine' | 'restore-quarantine';
   patch?: ActivePreferences;
   domain?: string; key?: string; value?: unknown; reason?: string;
   entries?: PreferenceObservation[];
-  promote?: boolean; rev?: number; steps?: number;
+  promote?: boolean; humanConfirmed?: boolean; allReady?: boolean; batchId?: string; rev?: number; steps?: number;
+  reviewerKind?: ReviewerKind;
+  inspectedFrames?: (string | { path: string; time?: number; observation?: string })[];
+  reviewSummary?: string;
+  verdict?: ReviewEvidence['verdict'];
 }
 interface StageState { status: 'pending' | 'running' | 'done' | 'skipped' | 'failed' | 'cancelled'; hash?: string; rev?: number; ms?: number; error?: string; out?: Record<string, unknown> }
 export interface Production {
@@ -152,6 +157,7 @@ export interface Production {
   visualBriefs?: VisualBrief[];
   externalCritique?: Finding[];
   externalCritiqueRev?: number;
+  reviewEvidence?: ReviewEvidence & { verifiedFramesCount?: number };
   headDrift?: { at: string; stage: Stage; manualRev: number; baseRev: number; note: string };
   assets?: string[]; longform?: LongformPlan; longformOps?: { keep: Record<string, unknown>[] };
   sourceUnderstanding?: Record<string, ReturnType<typeof understand>>;
@@ -192,7 +198,7 @@ function stageHash(pr: Production, st: Stage, upstream: string, lib = '', trSig 
   const dir = pr.direction ? hashOf(pr.direction) : null;
   const extU = pr.externalUnderstanding ? hashOf(pr.externalUnderstanding) : null;
   const rel: Partial<Record<Stage, unknown>> = {
-    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, typeof pr.direction?.structure === 'string' ? pr.direction.structure : null, 'creative-sources-v1'],
+    ingest: [pr.asset, pr.assets, trSig], intelligence: [pr.asset, pr.assets, trSig], brief: [pr.genre], strategy: [pr.genre, pr.goal, c, pr.reference, lib, extU, typeof pr.direction?.structure === 'string' ? pr.direction.structure : null, pr.direction?.artDirection ? hashOf(pr.direction.artDirection) : null, 'creative-sources-v1'],
     // Phase 13: the library is an input of the understanding (strategy), the plan (roughcut) and the asset stage, so
     // an acquired asset recomputes exactly these and what depends on them — never ingest or analysis.
     // Phase 15: a multi-source rough cut depends on the long-form plan's operations (a chapter revision changes them).
@@ -202,11 +208,22 @@ function stageHash(pr: Production, st: Stage, upstream: string, lib = '', trSig 
   return hashOf({ st, upstream, rel: rel[st] ?? null, o: o ?? null });
 }
 
-/** Shorten retained ranges to a target length: drop the least informative sentences first; honour keep/avoid. */
+/** Shorten retained ranges to a target length: drop the least informative sentences first; honour keep/avoid and trim non-speech spans down to target. */
 export function fitRanges(ranges: [number, number][], words: { w: string; s: number; e: number }[], c: Constraints, momentsIn: (number | { t: number; t0?: number; t1?: number; confidence?: number })[]): { ranges: [number, number][]; dropped: number; beats?: [number, number][] } {
   const moments = momentsIn.map((m) => (typeof m === 'number' ? m : m.t));
   let rs = ranges.map((r) => [...r] as [number, number]);
   for (const [a, b] of c.avoid ?? []) rs = rs.flatMap(([s, e]) => (e <= a || s >= b ? [[s, e]] : [...(s < a ? [[s, a]] : []), ...(e > b ? [[b, e]] : [])]) as [number, number][]);
+  // Without speech words, an explicit `constraints.keep` scopes what part of the source stays in the edit.
+  if (!words.length && c.keep?.length) {
+    const clipped: [number, number][] = [];
+    for (const [ka, kb] of c.keep) {
+      for (const [ra, rb] of rs) {
+        const s = Math.max(ra, ka), e = Math.min(rb, kb);
+        if (e - s > 0.2) clipped.push([s, e]);
+      }
+    }
+    if (clipped.length) rs = clipped;
+  }
   const len = () => rs.reduce((s, [a, b]) => s + b - a, 0);
   if (c.min && len() < c.min) return extendWithBeats(rs, c, momentsIn);
   if (!c.target || len() <= c.target) return { ranges: rs.filter(([a, b]) => b - a > 0.2), dropped: 0 };
@@ -219,6 +236,17 @@ export function fitRanges(ranges: [number, number][], words: { w: string; s: num
     if (len() <= c.target) break;
     rs = rs.flatMap(([s, e]) => (e <= x.s - 0.05 || s >= x.e + 0.05 ? [[s, e]] : [...(s < x.s - 0.05 ? [[s, x.s - 0.05]] : []), ...(e > x.e + 0.05 ? [[x.e + 0.05, e]] : [])]) as [number, number][]);
     dropped++;
+  }
+  // When speech segments are absent or exhausted and duration still exceeds `constraints.target`, trim spans cleanly from tail.
+  if (len() > c.target) {
+    let over = len() - c.target;
+    for (let i = rs.length - 1; i >= 0 && over > 0.05; i--) {
+      const [s, e] = rs[i]!;
+      if (kept(s, e)) continue;
+      const trim = Math.min(over, Math.max(0, e - s - 0.3));
+      rs[i] = [s, Math.round((e - trim) * 100) / 100];
+      over -= trim;
+    }
   }
   return { ranges: rs.filter(([a, b]) => b - a > 0.2).map(([a, b]) => [Math.round(a * 100) / 100, Math.round(b * 100) / 100]), dropped };
 }
@@ -293,6 +321,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       value: inp.value,
       reason: inp.reason,
       promote: inp.promote,
+      humanConfirmed: inp.humanConfirmed,
+      allReady: inp.allReady,
+      batchId: inp.batchId,
       rev: inp.rev,
       steps: inp.steps,
     });
@@ -387,7 +418,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       return { ok: 1, id: pr.id, script: rows };
     }
     if (action === 'status' || action === 'report') return await view(pr, ctx.detail, inp.section);
-    if (action === 'approve') return approve(p.root, pr, inp.name, inp.preferences, inp.promote);
+    if (action === 'approve') return approve(p.root, pr, inp.name, inp.preferences, inp.promote, inp.humanConfirmed, ctx.actor ?? 'agent');
     if (action === 'fulfill') {
       // Phase 13: an agent (or the user) supplies a capture for an open requirement, or names an authorized URL for
       // FRAME to capture. The file is verified, admitted with provenance, and the production resumes: only the
@@ -446,6 +477,13 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     }
     if (action === 'critique') {
       if (!Array.isArray(inp.findings)) throw new TmepError('E_INPUT', 'critique needs findings:[{code, class, msg, at?, evidence?, fixOps?}]');
+      const actor = ctx.actor ?? 'agent';
+      const rKind: ReviewerKind = inp.reviewerKind === 'human' || inp.reviewerKind === 'independent-critic'
+        ? inp.reviewerKind
+        : (actor === 'human' && !inp.reviewerKind ? 'human' : 'agent-self-review');
+      if (actor === 'agent' && rKind === 'human') {
+        throw new TmepError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
+      }
       const rejectedPrefs: PreferenceObservation[] = [];
       const cleaned: Finding[] = inp.findings.map((raw, idx) => {
         const f = raw as Record<string, unknown>;
@@ -466,16 +504,65 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         };
       });
       if (rejectedPrefs.length) {
-        await recordPreferenceDecisions(p.root, { name: inp.preferences ?? 'default', productionId: pr.id, decision: 'reject', entries: rejectedPrefs });
+        await recordPreferenceDecisions(p.root, { name: inp.preferences ?? 'default', productionId: pr.id, decision: 'reject', entries: rejectedPrefs, actor });
       }
+      const headRev = (await p.manifest()).head;
+      const defaultObs = inp.reviewSummary ?? cleaned.map((f) => f.msg).filter(Boolean).join('; ').slice(0, 200);
+      const rawFrames: InspectedFrameEvidence[] = Array.isArray(inp.inspectedFrames)
+        ? inp.inspectedFrames.map((item) => typeof item === 'string'
+          ? { path: item, observation: defaultObs }
+          : { path: String(item?.path ?? ''), ...(typeof item?.time === 'number' && { time: item.time }), observation: String(item?.observation ?? defaultObs) })
+        : [];
+      const verifiedEv: ReviewEvidence & { verifiedFramesCount: number } = rawFrames.length
+        ? (await api.verifyReviewEvidence(p, ctx, {
+            reviewerKind: rKind,
+            inspectedFrames: rawFrames,
+            findingsCount: cleaned.length,
+            ...(inp.verdict && { verdict: inp.verdict }),
+            ...(inp.reviewSummary && { summary: inp.reviewSummary }),
+            recordedAt: now(),
+            rev: headRev,
+            reviewSource: actor === 'human' ? 'cli-human' : 'mcp-critique',
+          }))!
+        : {
+            reviewerKind: rKind,
+            inspectedFrames: [],
+            verifiedFramesCount: 0,
+            findingsCount: cleaned.length,
+            ...(inp.verdict && { verdict: inp.verdict }),
+            ...(inp.reviewSummary && { summary: inp.reviewSummary }),
+            recordedAt: now(),
+            rev: headRev,
+            reviewSource: actor === 'human' ? 'cli-human' : 'mcp-critique',
+          };
       pr.externalCritique = cleaned;
-      pr.externalCritiqueRev = (await p.manifest()).head;
-      if (pr.stages.inspect.out) (pr.stages.inspect.out as Record<string, unknown>).external = cleaned;
+      pr.externalCritiqueRev = headRev;
+      pr.reviewEvidence = verifiedEv;
+      if (pr.stages.inspect.out) {
+        (pr.stages.inspect.out as Record<string, unknown>).external = cleaned;
+        (pr.stages.inspect.out as Record<string, unknown>).reviewEvidence = verifiedEv;
+      }
       pr.stages.correct.status = 'pending';
       pr.stages.final.status = 'pending';
-      pr.history.push({ at: now(), event: `submitted ${cleaned.length} external critique finding(s)` });
+      pr.history.push({ at: now(), event: `submitted ${cleaned.length} external critique finding(s) (${rKind}, ${verifiedEv.verifiedFramesCount} verified frame(s))` });
       await writeJson(file(p.root, pr.id), pr, false);
-      if (inp.until !== 'correct' && inp.until !== 'final') return { ok: 1, id: pr.id, accepted: cleaned.length, ...(rejectedPrefs.length && { rejectedPreferences: rejectedPrefs.length }), next: 'resume to verify fixOps in correct/final' };
+      const reviewVerification = {
+        status: verifiedEv.verifiedFramesCount > 0
+          ? (rKind === 'human' ? 'human-accepted' : rKind === 'independent-critic' ? 'independently-reviewed' : 'agent-self-reviewed')
+          : 'unverified-claim',
+        reviewerKind: rKind,
+        verifiedFramesCount: verifiedEv.verifiedFramesCount,
+      };
+      if (inp.until !== 'correct' && inp.until !== 'final') {
+        return {
+          ok: 1,
+          id: pr.id,
+          accepted: cleaned.length,
+          reviewVerification,
+          ...(rejectedPrefs.length && { rejectedPreferences: rejectedPrefs.length }),
+          next: 'resume to verify fixOps in correct/final',
+        };
+      }
     }
     // Recovery: a stage left "running" by a crashed or cancelled process is simply re-run.
     for (const st of STAGES) if (pr.stages[st].status === 'running') { pr.stages[st] = { status: 'pending' }; pr.history.push({ at: now(), event: `recovered ${st}` }); }
@@ -831,8 +918,31 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             : undefined;
         const understandingOpts = { product: pr.constraints.product, captions: capFlag, genre: pr.genre, ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }), ...(pr.goal && { goal: pr.goal }) };
         pr.sourceUnderstanding = understandSources(analyses, wordsBy, lib, understandingOpts);
-        // Model conclusions re-derive the opportunities (single source: from the merged segments and this footage).
-        const rederive = (lib0: typeof lib) => pr.assets ? undefined : (segs: Segment[]) => discoverOpportunities(segs, a, lib0, { products: understand(words, a, lib0, understandingOpts).products, ...(capFlag !== undefined && { captions: capFlag }), genre: pr.genre }).opportunities;
+        // Model conclusions re-derive opportunities cleanly per source so multi-source edits stay source-scoped.
+        const rederive = (lib0: typeof lib) => {
+          const fallbackProducts = understand(words, a, lib0, understandingOpts).products;
+          return (segs: Segment[]): Opportunity[] => {
+            if (!pr.assets?.length) {
+              return discoverOpportunities(segs, a, lib0, { products: fallbackProducts, ...(capFlag !== undefined && { captions: capFlag }), genre: pr.genre }).opportunities;
+            }
+            const bySrc = new Map<string, Segment[]>();
+            for (const g of segs) {
+              const sid = g.source ?? pr.asset;
+              const arr = bySrc.get(sid) ?? [];
+              arr.push(g);
+              bySrc.set(sid, arr);
+            }
+            const out: Opportunity[] = [];
+            for (const [sid, sSegs] of bySrc) {
+              const sa = analyses.get(sid) ?? a;
+              const sWords = wordsBy[sid] ?? [];
+              const prods = understand(sWords, sa, lib0, understandingOpts).products;
+              const ops = discoverOpportunities(sSegs, sa, lib0, { products: prods, ...(capFlag !== undefined && { captions: capFlag }), genre: pr.genre }).opportunities;
+              for (const op of ops) out.push({ ...op, source: op.source ?? sid });
+            }
+            return out;
+          };
+        };
         let understanding = mergeUnderstanding(pr.assets ? combinedUnderstanding(pr.sourceUnderstanding) : understand(words, a, lib, understandingOpts), pr.externalUnderstanding, rederive(lib));
         // Phase 13: visual requirements; authorized browser capture fills open genuine needs automatically.
         const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
@@ -863,9 +973,28 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           const lf = await buildLongform(p, { assets: pr.assets, analyses, words: wordsBy, ...(ch.drop && { drop: ch.drop }), ...(ch.order && { order: ch.order }) });
           pr.longform = lf.plan; pr.longformOps = { keep: lf.keep };
         }
-        // A director's named structure (e.g. "cold-open") selects among the story candidates like an approved one.
+        // A director's named structure (e.g. "cold-open") selects among the story candidates; top-level artDirection merges cleanly over defaults.
         const dirNamed = typeof pr.direction?.structure === 'string' ? { structure: pr.direction.structure } : {};
-        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: { ...pr.constraints, ...dirNamed } }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
+        const dirArt = pr.direction?.artDirection;
+        const mergedDesign = (pr.constraints.design || dirArt)
+          ? {
+              ...pr.constraints.design,
+              ...(dirArt?.profile && { profile: dirArt.profile }),
+              ...(dirArt?.accent && { accent: dirArt.accent }),
+              ...(dirArt?.accent2 && { accent2: dirArt.accent2 }),
+              ...(dirArt?.panel && { panel: dirArt.panel }),
+              ...(dirArt?.panelEnd && { panelEnd: dirArt.panelEnd }),
+              ...(dirArt?.text && { text: dirArt.text }),
+              ...(dirArt?.muted && { muted: dirArt.muted }),
+              ...(dirArt?.plate && { plate: dirArt.plate }),
+              ...(dirArt?.rule && { rule: dirArt.rule }),
+              ...(dirArt?.captionStyle && { captionStyle: dirArt.captionStyle }),
+              ...(dirArt?.surfacePreference && { surfacePreference: dirArt.surfacePreference }),
+              ...(dirArt?.actRhythm && { actRhythm: dirArt.actRhythm }),
+              ...((pr.constraints.design?.fonts || dirArt?.fonts) && { fonts: { ...pr.constraints.design?.fonts, ...dirArt?.fonts } }),
+            }
+          : undefined;
+        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: { ...pr.constraints, ...dirNamed, ...(mergedDesign && { design: mergedDesign }) } }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
         // Duration-weighted multi-source captionBand vote when multiple video sources exist.
         if (pr.assets && pr.assets.length > 1) {
           let upperSec = 0, lowerSec = 0;
@@ -927,12 +1056,50 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           return { ...res, sentences: dirStruct.length, ranges: keepOps.length, seconds: Math.round(total * 10) / 10, structure: 'director' };
         }
         if (pr.longform && pr.longformOps) {
-          // Phase 15: the multi-source rough cut — chapters in narrative order, each paced by its own strategy, then
-          // cutaways from synced angles placed on the timeline where their sentence landed.
+          // Phase 15: the multi-source rough cut — chapters in narrative order, honouring constraints.keep (non-speech)
+          // and scaling chapter durations down proportionally when constraints.target is smaller than combined source length.
           const prevTl0 = await p.timeline().catch(() => undefined);
           const clear0 = prevTl0 ? [...prevTl0.broll, ...prevTl0.gfx, ...prevTl0.sfx, ...(prevTl0.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id })) : [];
           if (!pr.longformOps.keep.length) throw new TmepError('E_STATE', 'the long-form plan keeps nothing', 'check section:"chapters" and constraints.chapters');
-          let res = await applyOps([{ op: 'format', ratio: s.ratio }, ...pr.longformOps.keep, ...clear0, captionSetup, ...fixOpsList], 'multi-source rough cut');
+          const hasAnyWords = Object.values(wordsBy).some((ws) => ws.length > 0);
+          let opsKeep = pr.longformOps.keep.map((k) => ({
+            ...k,
+            ranges: ((k.ranges as [number, number][]) ?? []).map(([a, b]) => [a, b] as [number, number]),
+          }));
+          if (!hasAnyWords && pr.constraints.keep?.length) {
+            opsKeep = opsKeep.map((op) => {
+              const clipped: [number, number][] = [];
+              for (const [ka, kb] of pr.constraints.keep!) {
+                for (const [ra, rb] of op.ranges) {
+                  const s0 = Math.max(ra, ka), e0 = Math.min(rb, kb);
+                  if (e0 - s0 > 0.2) clipped.push([r2(s0), r2(e0)]);
+                }
+              }
+              return { ...op, ranges: clipped.length ? clipped : op.ranges };
+            });
+          }
+          const spanSum = (rs: [number, number][]) => rs.reduce((acc, [a, b]) => acc + Math.max(0, b - a), 0);
+          const totalKeepDur = opsKeep.reduce((acc, op) => acc + spanSum(op.ranges), 0);
+          if (pr.constraints.target && pr.constraints.target > 0 && totalKeepDur > pr.constraints.target + 0.05) {
+            const targetTotal = pr.constraints.target;
+            const scale = targetTotal / totalKeepDur;
+            opsKeep = opsKeep.map((op) => {
+              const want = Math.max(0.5, spanSum(op.ranges) * scale);
+              let left = want;
+              const nextRanges: [number, number][] = [];
+              for (const [ra, rb] of op.ranges) {
+                if (left <= 0.1) break;
+                const take = Math.min(rb - ra, left);
+                if (take > 0.2) {
+                  nextRanges.push([r2(ra), r2(ra + take)]);
+                  left -= take;
+                }
+              }
+              return { ...op, ranges: nextRanges.length ? nextRanges : [[op.ranges[0]![0], r2(op.ranges[0]![0] + Math.min(want, 0.5))]] };
+            });
+          }
+          opsKeep = opsKeep.map((op, idx) => ({ ...op, append: idx > 0 }));
+          let res = await applyOps([{ op: 'format', ratio: s.ratio }, ...opsKeep, ...clear0, captionSetup, ...fixOpsList], 'multi-source rough cut');
           const tl1 = await p.timeline();
           const cut = pr.longform.cutaways.flatMap((c) => { const t = srcTimeOnTimeline(tl1, c.at.src, c.at.t); return t === undefined ? [] : [{ op: 'broll', src: c.from, at: Math.round(t * 1000) / 1000, d: c.d, in: c.in, fit: 'cover' }]; });
           if (cut.length) res = await applyOps(cut, 'synced cutaways');
@@ -947,6 +1114,32 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
         const story = s.story?.ranges.length ? s.story : undefined;
         const fit = story ? ((REORDERED as readonly string[]).includes(story.structure) ? { ranges: story.ranges, dropped: 0 } : fitRanges(story.ranges, words, pr.constraints, a.inferred.moments)) : fitRanges(retain.ops[0]!.ranges as [number, number][], words, pr.constraints, a.inferred.moments);
+        let finalRanges: [number, number][] = fit.ranges.map(([a0, b0]) => [a0, b0]);
+        if (pr.constraints.keep?.length) {
+          const clipped: [number, number][] = [];
+          for (const [ka, kb] of pr.constraints.keep) {
+            for (const [ra, rb] of finalRanges) {
+              const s0 = Math.max(ra, ka), e0 = Math.min(rb, kb);
+              if (e0 - s0 > 0.2) clipped.push([r2(s0), r2(e0)]);
+            }
+          }
+          if (clipped.length) finalRanges = clipped;
+        }
+        const fitSum = (rs: [number, number][]) => rs.reduce((acc, [u, v]) => acc + Math.max(0, v - u), 0);
+        if (pr.constraints.target && pr.constraints.target > 0 && fitSum(finalRanges) > pr.constraints.target + 0.05) {
+          let left = pr.constraints.target;
+          const capped: [number, number][] = [];
+          for (const [ra, rb] of finalRanges) {
+            if (left <= 0.1) break;
+            let e0 = Math.min(rb, ra + left);
+            const midWord = words.find((w) => w.s > ra + 0.2 && w.s < e0 - 0.02 && w.e > e0 + 0.02);
+            if (midWord && midWord.s - ra >= 0.5) e0 = midWord.s - 0.01;
+            const take = e0 - ra;
+            if (take > 0.2) { capped.push([r2(ra), r2(e0)]); left -= take; }
+          }
+          if (capped.length) finalRanges = capped;
+        }
+        fit.ranges = finalRanges;
         retain.ops[0]!.ranges = fit.ranges;
         // A production starts from its own rough cut: overlays left by an earlier production in this project are removed.
         const prevTl = await p.timeline().catch(() => undefined);
@@ -1133,7 +1326,19 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           for (const d of ds) if (pr.direction?.transitions !== 'director' && !d.ops.some((o) => mine.has(String(o.clip)))) ops.push(...d.ops);
           pr.temporal = { ...(pr.temporal ?? { cues: [], cueSkips: [] }), boundaries: bs, transitions: ds };
         }
-        if (st === 'fine' && s.zooms.allowed && (pr.direction?.camera ?? pr.constraints.camera) === 'motivated') {
+        const cameraMode = pr.direction?.camera ?? pr.constraints.camera;
+        if (st === 'fine' && cameraMode === 'fixed') {
+          for (let k = ops.length - 1; k >= 0; k--) {
+            const o = ops[k]!;
+            if (o.op === 'punch' || o.op === 'zoom' || (o.op === 'frame' && Number(o.base ?? 1) > 1.001)) ops.splice(k, 1);
+          }
+        } else if (st === 'motion' && cameraMode === 'fixed') {
+          for (let k = ops.length - 1; k >= 0; k--) {
+            const o = ops[k]!;
+            if (o.op === 'frame' && Number(o.base ?? 1) > 1.001) ops.splice(k, 1);
+          }
+        }
+        if (st === 'fine' && s.zooms.allowed && cameraMode === 'motivated') {
           // #102: motivated camera moves replace the punch-in schedule.
           for (let k = ops.length - 1; k >= 0; k--) if (ops[k]!.op === 'punch') ops.splice(k, 1);
           const tl0 = await p.timeline();
@@ -1366,15 +1571,19 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
 
   async function qaReport(file?: string | null, renderedRange?: [number, number]): Promise<Record<string, unknown>> {
     const prev = file === null ? undefined : file ?? (pr.stages.preview.out?.file as string | undefined);
+    const curHead = (await p.manifest()).head;
+    const ext = pr.externalCritique ?? [];
+    const reviewHeadOk = curHead <= (pr.externalCritiqueRev ?? -1);
+    const extFresh = ext.length > 0 && reviewHeadOk;
+    const revEv = pr.reviewEvidence && reviewHeadOk ? pr.reviewEvidence : undefined;
     const r = await api.inspect(ctx, {
       what: 'qa', ...(prev && { file: path.join(p.root, prev) }), ...(renderedRange && { renderedRange }),
       constraints: pr.constraints, genre: pr.genre, ...(pr.goal && { goal: pr.goal }), ...(pr.direction && { direction: pr.direction }),
       ...(pr.constraints.glossary && { glossary: pr.constraints.glossary }),
       transcript: { approx, ...(unverified && { unverified }) }, ...(pr.strategy?.understanding && { opportunities: pr.strategy.understanding.opportunities }),
+      ...(revEv && { reviewEvidence: revEv }),
     }) as { findings: Finding[]; defects?: number };
-    const ext = pr.externalCritique ?? [];
-    const curHead = (await p.manifest()).head;
-    if (ext.length && curHead <= (pr.externalCritiqueRev ?? -1)) {
+    if (extFresh) {
       r.findings = [...r.findings, ...ext.filter((e) => !renderedRange || !e.at || (e.at[0] < renderedRange[1] && e.at[1] > renderedRange[0]))];
     }
     return r as unknown as Record<string, unknown>;
@@ -1445,11 +1654,55 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     }
     for (const f of findings.filter((x) => x.class === 'advisory' && x.fixOps?.length && !tried.has(sig(x))).slice(0, MAX_CREATIVE)) await attempt(f, f.fixOps!, true);
     if ((await p.manifest()).head !== base) await api.edit(ctx, { checkout: base });
+    const escalations = buildEscalations(findings, attempts, [...refusedStringsToEscalationRecords(attempts), ...creative]);
     return { cycles, attempts, applied: attempts.filter((x) => x.verdict === 'accepted').map((x) => x.finding), refused: attempts.filter((x) => x.verdict === 'refused').map((x) => `${x.finding}: ${x.reason}`), creative,
+      ...(escalations.length && { escalations }),
       unresolved: findings.filter((f) => f.severity !== 'info').map((f) => `${f.code}${f.class ? ` [${f.class}]` : ''}: ${f.msg}`.slice(0, 200)), objectiveRemaining: findings.filter(objective).length, previewMs, rev: base,
       note: 'Encoded candidate verification is selective; no objective findings is not proof of creative quality. Subjective acceptance still needs human review.' };
   }
 
+}
+
+type EscalationLevel = 'parameter' | 'layout' | 'treatment' | 'art-direction';
+function refusedStringsToEscalationRecords(attempts: Record<string, unknown>[]) { return attempts.filter((x) => x.verdict === 'refused'); }
+/** Map unresolved or refused shallow fixes to the structural layer that can resolve them. */
+function buildEscalations(
+  findings: Finding[],
+  attempts: Record<string, unknown>[],
+  creative: Record<string, unknown>[],
+): { level: EscalationLevel; code: string; why: string; suggestion: string }[] {
+  const esc: { level: EscalationLevel; code: string; why: string; suggestion: string }[] = [];
+  const seen = new Set<string>();
+  const failedCodes = new Set(
+    [...attempts, ...creative]
+      .filter((a) => a.verdict === 'rejected' || a.verdict === 'refused')
+      .map((a) => String(a.finding ?? '').split(':')[0]),
+  );
+  for (const f of findings) {
+    if (f.severity === 'info' && !['literal-label-card', 'undifferentiated-sections', 'template-repetition', 'unreadable-screenshot'].includes(f.code)) continue;
+    let level: EscalationLevel | undefined;
+    let suggestion = '';
+    if (f.code === 'unreadable-screenshot' || f.code === 'composition-covers-subject' || f.code === 'graphics-over-subject') {
+      level = failedCodes.has(f.code) ? 'treatment' : 'layout';
+      suggestion = 'promote overlapping media cards to full-canvas focus/ui_demo with explicit regions or pause/hold timing';
+    } else if (['literal-label-card', 'template-repetition', 'undifferentiated-sections', 'collapsed-comparison-graphic', 'under-designed'].includes(f.code)) {
+      level = failedCodes.has(f.code) || f.code === 'undifferentiated-sections' || f.code === 'under-designed' ? 'art-direction' : 'treatment';
+      suggestion = f.code === 'under-designed'
+        ? 'author intentional visual concepts/sections or declare minimal/fixed restraint when uncluttered footage is desired'
+        : 'replace repetitive plates with causal diagrams (steps), structured compose blocks, bare kinetic typography, or varied section accents';
+    } else if (failedCodes.has(f.code) || (f.class === 'objective' && !f.fixOps?.length)) {
+      level = f.code === 'crop-cuts-subject' ? 'layout' : f.code === 'unverified-captions' ? 'art-direction' : 'parameter';
+      suggestion = f.code === 'unverified-captions'
+        ? 'provide glossary/fixes or verified subtitles and inspect transcript words before final render'
+        : `escalate ${f.code} up to direction/roughcut/layout instead of repeating shallow parameter edits`;
+    }
+    if (!level) continue;
+    const key = `${level}:${f.code}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    esc.push({ level, code: f.code, why: f.msg.slice(0, 180), suggestion });
+  }
+  return esc.slice(0, 8);
 }
 
 interface Finding { code: string; severity: string; msg: string; fix?: string; class?: string; at?: [number, number]; fixOps?: Record<string, unknown>[]; detail?: Record<string, unknown>; evidence?: string[] }
@@ -1593,13 +1846,13 @@ function orchestrationFor(pr: Production): { nextActions: Record<string, unknown
     nextActions.push({ action: 'fulfill', openRequirements: openReqs.length, inspect: `video_plan {mode:"produce", action:"status", id:"${pr.id}", section:"requirements"}` });
   }
   if (pr.stages.preview.status === 'done' && !pr.externalCritique) {
-    nextActions.push({ action: 'critique', need: 'multimodal frame & audio inspection before final export', inspect: 'video_inspect {what:"review"}' });
+    nextActions.push({ action: 'critique', need: 'multimodal frame & audio inspection before final export (pass inspectedFrames[{path,observation}])', inspect: 'video_inspect {what:"review"}' });
   }
   if (pr.stages.correct.status === 'done' && pr.stages.final.status !== 'done') {
     nextActions.push({ action: 'resume', until: 'final' });
   }
   if (pr.stages.final.status === 'done') {
-    nextActions.push({ action: 'approve', need: 'save house profile & teach multi-run preferences' });
+    nextActions.push({ action: 'approve', need: 'save house profile & record pending agent recommendations (human CLI confirms active promotion)' });
   }
   const activeStage = STAGES.find((st) => pr.stages[st].status !== 'done' && pr.stages[st].status !== 'skipped') ?? 'final';
   const needParts: string[] = [pr.genre];
@@ -1716,8 +1969,8 @@ async function exportThumbnail(
   };
 }
 
-/** Save the user-approved decisions of a production as a reusable profile (style, constraints, structure, house style). */
-async function approve(root: string, pr: Production, name?: string, prefProfile?: string, promote?: boolean): Promise<Record<string, unknown>> {
+/** Save the user-approved decisions of a production as a reusable profile; records pending agent-recommendations unless confirmed by an authenticated human session. */
+async function approve(root: string, pr: Production, name?: string, prefProfile?: string, promote?: boolean, humanConfirmed?: boolean, actor: 'agent' | 'human' = 'agent'): Promise<Record<string, unknown>> {
   if (!name || !/^[a-z0-9-]{1,40}$/i.test(name)) throw new TmepError('E_INPUT', 'approve needs name (letters, digits, dashes)');
   if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} has no strategy yet; run it first`);
   const p = await api.openProject(root, false);
@@ -1756,14 +2009,31 @@ async function approve(root: string, pr: Production, name?: string, prefProfile?
   await writeJson(profileFile(root, name), prof, false);
   const signals = extractPreferenceSignals(pr);
   const prefRes = prefProfile !== 'none'
-    ? await recordPreferenceDecisions(root, { name: prefProfile ?? 'default', productionId: pr.id, decision: 'approve', entries: signals, promote })
+    ? await recordPreferenceDecisions(root, {
+        name: prefProfile ?? 'default',
+        productionId: pr.id,
+        decision: 'approve',
+        entries: signals,
+        promote,
+        humanConfirmed,
+        actor,
+        method: actor === 'human' ? 'cli' : 'api-human',
+      })
     : undefined;
   return {
     ok: 1,
     profile: name,
     saved: Object.keys(prof).filter((k) => ['constraints', 'style', 'story'].includes(k)),
     house,
-    ...(prefRes && { preferences: { profile: prefRes.store.name, promoted: prefRes.promoted.length, pending: prefRes.pending.length, activeCount: Object.keys(prefRes.store.active).length } }),
+    ...(prefRes && {
+      preferences: {
+        profile: prefRes.store.name,
+        promoted: prefRes.promoted.length,
+        pending: prefRes.pending.length,
+        awaitingHumanConfirmation: prefRes.awaitingHumanConfirmation.length,
+        activeCount: Object.keys(prefRes.store.active).length,
+      },
+    }),
   };
 }
 
@@ -1877,7 +2147,10 @@ async function buildVisualPlan(pr: Production): Promise<Record<string, unknown>>
       });
   // Research per segment: takeaway, what is shown, what is missing, the decision and its ranked options (with beats).
   const briefs = pr.visualBriefs ?? [];
-  const withBriefs = rows.map((row) => { const b = briefs.find((x) => x.segment === row.segment); return b ? { ...row, takeaway: b.takeaway, shown: b.shown, missing: b.missing, decision: b.decision, why: b.why, options: b.options.slice(0, 3), research: b.research } : row; });
+  const withBriefs = rows.map((row) => {
+    const b = briefs.find((x) => x.segment === row.segment);
+    return b ? { ...row, takeaway: b.takeaway, shown: b.shown, missing: b.missing, decision: b.decision, why: b.why, ...(b.concept && { concept: b.concept }), options: b.options.slice(0, 3), research: b.research } : row;
+  });
   const apply = directionFromBriefs(briefs);
   const [matteAv, diarAv] = await Promise.all([
     matteAvailability().catch(() => ({ ok: false, reason: 'unavailable' })),

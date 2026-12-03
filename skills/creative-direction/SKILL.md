@@ -26,9 +26,12 @@ Use `direction` inside `video_plan { mode: "produce" }` whenever editorial taste
 - **Beat anchors & snapping**: `at` accepts `@phrase`, `{ sentence: "v1:3" }`, `w:N`, `c:clip`, seconds, or music beats `"b:4"` / `"downbeat:1"`, plus `snap: true` to lock non-speech graphic/SFX/transition entrances to nearest beat within ±80 ms.
 
 ## Craft Rules & Prohibitions
-- Vary `variant` (`bare`, `band`, `plate`), `place` (`free` quiet space, `top`, `upper`), `energy`, and section accents across narrative acts unless locked by `house` profile (`action: "approve"`).
-- Use `compose` or `VisualScene` `$tokens` whenever existing single presets feel restrictive; use `pin: { track, offset }` when graphics should follow a moving subject rather than sitting statically.
+- Formulate a `concept` (`whatViewerSees`, `temporalEvolution`, `communicates`, `metaphorOrMechanism`, `restraintAlternative`) for each substantial segment before choosing `beat.kind` — avoid reducing conceptual ideas to bare keyword/label cards.
+- Vary `variant` (`bare`, `band`, `plate`, `fullscreen`), `place` (`free` quiet space, `top`, `upper`), `energy`, and light/warm/editorial surfaces across narrative acts unless locked by `house` profile (`action: "approve"`).
+- Respect stillness and emotional weight: pass `camera: "fixed"` or `preserve` beats where uncluttered speaker emotion should hold uninterrupted; do not force camera movement or graphics onto every beat.
+- Use `compose` (`clean full-canvas promotion when headroom is tight`), `steps`, or `VisualScene` `$tokens` whenever single presets feel restrictive; use `pin: { track, offset }` when graphics should follow a moving subject rather than sitting statically.
 - Place CTAs strictly in the closing 15–20% (`end_card` / `early-cta`); open cleanly within the first 2 seconds.
+- When `correct()` emits `escalations`, step up to `layout`, `treatment`, or `art-direction` fixes instead of repeating shallow coordinate retries.
 
 ## Required Validation
-Run `video_inspect { what: "review" }`, visually evaluate rendered beat stills against the 6-point rubric, submit verified adjustments via `action: "critique"`, and check `section: "direction"` plus `thumbnail` / `thumbnailQa` in `until: "final"`.
+Run `video_inspect { what: "review" }`, visually inspect rendered beat PNG frames directly against `evaluationLayers.visualReview`, submit verified findings via `action: "critique"` (passing `reviewerKind: "agent-self-review" | "independent-critic"` and `inspectedFrames: [{ path, observation }]` for the rendered PNG files inspected), and check `section: "direction"` plus `thumbnail` / `thumbnailQa` in `until: "final"`.

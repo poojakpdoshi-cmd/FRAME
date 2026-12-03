@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { emptyTimeline, newClip, type TlWord } from '../../core/src/index.ts';
+import { applyOps } from '../../core/src/ops.ts';
+import { diagnoseScenes } from '../../motion/src/scene.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { estimateGlyphHeightPx, recommend, type LibraryEntry } from '../../media/src/library.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
@@ -282,4 +284,60 @@ test('#33, #35, #82, #87, #91: production visual-plan, director requirements, ma
   await api.transcribe(ctx, { asset: 'v1', engine: 'import', file: srt2, force: true });
   const trRecomp = await produce(ctx, { action: 'resume', id: 'p1', until: 'roughcut' }) as { recomputed: string[] };
   assert.ok(trRecomp.recomputed.includes('ingest') && trRecomp.recomputed.includes('intelligence') && trRecomp.recomputed.includes('roughcut'));
+});
+
+test('real-footage regressions: compose explicit panel, logo non-screenshot gate, stat label timing, and scene id replace', async () => {
+  const plateDarkBackdrop = compilePreset({
+    kind: 'compose',
+    profile: 'editorial',
+    panel: '#1E3A8AE8',
+    backdrop: 25,
+    blocks: [
+      { kind: 'kicker', text: 'RAJGURU SELECTION' },
+      { kind: 'headline', text: 'Premium Formal Combo' },
+    ],
+    at: 1,
+    duration: 2.8,
+    ratio: '9:16',
+  });
+  assert.ok(plateDarkBackdrop.spec.layers.some((l) => l.id === 'cpanel'), 'explicit panel on compose is preserved even on dark high-contrast backdrop');
+
+  const logoCard = compilePreset({
+    kind: 'compose',
+    profile: 'editorial',
+    panel: '#F7F3EAEB',
+    panelEnd: '#EFE8D8F5',
+    blocks: [
+      { kind: 'media', asset: 'logo1', aspect: 550 / 560 },
+      { kind: 'kicker', text: 'RAJGURU SELECTION' },
+      { kind: 'headline', text: 'Visit Store' },
+    ],
+    at: 2,
+    duration: 3,
+    ratio: '9:16',
+  });
+  const tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 6));
+  tl.scenes = [{ id: 'scene1', spec: logoCard.spec }];
+  const sceneDiags = diagnoseScenes(tl, [], new Map([['v1', { kind: 'video', dur: 6 }], ['logo1', { kind: 'image', dur: 0 }]]));
+  assert.equal(sceneDiags.issues.filter((d) => d.code === 'collision' || d.code === 'clipping').length, 0, 'compose logo + text stack has zero collision or clipping');
+  const dFindings = await designFindings(tl, [], new Map(), { assets: new Map([['logo1', { w: 550, h: 560 }]]) });
+  assert.equal(dFindings.some((f) => f.code === 'unreadable-screenshot'), false, 'small square brand logo is not misclassified as an unreadable UI screenshot');
+
+  const shortStat = compilePreset({
+    kind: 'stat_counter',
+    profile: 'tech',
+    stat: { value: 2027, unit: '', label: 'Orbital Launch Window' },
+    at: 0.5,
+    duration: 0.9,
+    ratio: '9:16',
+  });
+  const slab = shortStat.spec.layers.find((l) => l.id === 'slab') as { anim?: { at?: number; out?: { at?: number } } } | undefined;
+  assert.ok(slab?.anim?.at !== undefined && slab.anim.out?.at !== undefined && slab.anim.at < slab.anim.out.at - 0.35, 'short stat_counter label starts before exit');
+
+  const updatedSpec = { ...logoCard.spec, duration: 2.5 };
+  const { tl: replaced } = applyOps(tl, [{ op: 'scene', id: 'scene1', spec: updatedSpec }], { assets: { v1: { kind: 'video', dur: 6 }, logo1: { kind: 'image', dur: 0 } }, transcripts: {}, presets: [] });
+  assert.equal(replaced.scenes?.length, 1);
+  assert.equal(replaced.scenes?.[0]?.id, 'scene1');
+  assert.equal(replaced.scenes?.[0]?.spec.duration, 2.5);
 });

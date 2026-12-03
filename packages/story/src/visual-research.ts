@@ -8,17 +8,26 @@
  */
 import type { LibraryEntry } from '../../media/src/library.ts';
 import { search } from '../../media/src/library.ts';
-import type { Opportunity, Segment, Understanding } from './understanding.ts';
+import { segmentSourceId, type Opportunity, type Segment, type Understanding } from './understanding.ts';
 import { parseFigure } from './autographics.ts';
 
 export type Approach = 'keep-footage' | 'genuine-capture' | 'request-genuine' | 'library-media' | 'procedural' | 'metaphor' | 'caption-emphasis';
 export interface VisualOption { approach: Approach; fit: number; why: string; beat?: Record<string, unknown>; needs?: { describe: string; query: string; genuine: boolean } }
 export interface LibraryCandidate { asset: string; score: number; matched: string[]; relevant: boolean; why: string }
+export interface VisualConcept {
+  whatViewerSees: string;
+  temporalEvolution: string;
+  communicates: string;
+  metaphorOrMechanism: string;
+  whyThisFits: string;
+  restraintAlternative: string;
+}
 export interface VisualBrief {
   segment: string; at: [number, number]; text: string;
   takeaway: { text: string; origin: 'model' | 'heuristic' };
   shown: string[]; missing: string | null;
   decision: Approach | 'none'; why: string;
+  concept?: VisualConcept;
   options: VisualOption[];
   research: { queries: string[]; genuine: boolean; candidates: LibraryCandidate[] };
 }
@@ -137,14 +146,124 @@ function procedural(g: Segment, concepts: string[], takeaway: string): VisualOpt
       beat: { at, kind: 'steps', layout: isCausal && concepts.length >= 3 ? 'timeline' : 'row', nodes: concepts.slice(0, 5).map((c) => c.slice(0, 40)), why: takeaway },
     };
   }
-  if ((g.purpose.label === 'concept' || g.purpose.label === 'explain') && concepts.length === 1) return { approach: 'procedural', fit: 0.6, why: 'one idea to anchor: a keyword card', beat: { at: anchorFor(text, concepts[0]!.split(/\s+/)[0]), kind: 'keyword', title: concepts[0]!.slice(0, 40), why: takeaway } };
+  if ((g.purpose.label === 'concept' || g.purpose.label === 'explain') && concepts.length === 1) {
+    const c0 = concepts[0]!;
+    const highLoad = g.meaning?.cognitiveLoad === 'high' || !!g.meaning?.implicitMeaning
+      || (text.split(/\s+/).filter(Boolean).length >= 10 && /\b(because|instead|rather|prevents?|blocks?|filters?|stops?|isolates?|routes?|causes?|triggers?|without|before)\b/i.test(text));
+    if (highLoad) {
+      const subText = (g.meaning?.implicitMeaning ?? takeaway).slice(0, 72);
+      return {
+        approach: 'procedural',
+        fit: 0.66,
+        why: 'complex single-concept mechanism rendered as structured composition rather than a bare label',
+        beat: {
+          at: anchorFor(text, c0.split(/\s+/)[0]),
+          kind: 'compose',
+          layout: g.visible.presenter ? 'band-top' : 'stack',
+          blocks: [
+            { kind: 'kicker', text: g.purpose.label === 'explain' ? 'HOW IT WORKS' : 'CORE IDEA' },
+            { kind: 'headline', text: c0.slice(0, 56) },
+            ...(subText && subText.toLowerCase() !== c0.toLowerCase() ? [{ kind: 'body', text: subText }] : []),
+          ],
+          why: takeaway,
+        },
+      };
+    }
+    return { approach: 'procedural', fit: 0.6, why: 'one idea to anchor: a keyword card', beat: { at: anchorFor(text, c0.split(/\s+/)[0]), kind: 'keyword', title: c0.slice(0, 40), why: takeaway } };
+  }
   return undefined;
+}
+
+function buildVisualConcept(
+  g: Segment,
+  u: Understanding,
+  concepts: string[],
+  takeaway: string,
+  top: VisualOption | undefined,
+  shown: string[],
+): VisualConcept {
+  const m = g.meaning;
+  const rel = u.production?.relations?.find((r) => r.from === g.id || r.to === g.id);
+  const contrastNote = u.production?.contradictions?.find((c) => c.segment === g.id || c.vs === g.id);
+  const restrainedValence = m?.restraint || m?.emotionalValence === 'tense' || m?.emotionalValence === 'reflective';
+  const kind = top?.beat && typeof (top.beat as { kind?: unknown }).kind === 'string' ? (top.beat as { kind: string }).kind : top?.approach ?? 'none';
+
+  const whatViewerSees = m?.restraint
+    ? `Unobstructed source framing (${shown.join(', ') || 'clean footage'}) with zero competing overlays.`
+    : top?.approach === 'request-genuine'
+      ? `Full-clarity real product/subject view (${top.needs?.describe ?? concepts[0] ?? takeaway}) replacing indirect talking-head coverage.`
+      : kind === 'steps'
+        ? `Sequential spatial progression (${concepts.slice(0, 4).join(' -> ')}) keeping the primary causal chain legible.`
+        : kind === 'compare'
+          ? `Two-column visual opposition separating contrasting forces side-by-side instead of sequential prose.`
+          : kind === 'compose'
+            ? `Hierarchical multi-block layout pairing core idea with mechanism/context away from the subject.`
+            : kind === 'stat'
+              ? `Highlighted numerical focal point anchored at the exact spoken figure.`
+              : top?.approach === 'metaphor'
+                ? `Bespoke multi-layer visual scene translating "${concepts[0] ?? takeaway}" into spatial motion.`
+                : g.text.trim() || g.visible.presenter
+                  ? `Clean ${shown.join(' + ') || 'source framing'} foregrounding ${concepts[0] ?? 'the speaker\'s delivery'}.`
+                  : `Full-bleed ${shown.join(' + ') || 'visual scene'} preserving texture, motion, and ambient sound.`;
+
+  const temporalEvolution = m?.restraint || restrainedValence
+    ? 'Holds cadence steadily at sentence boundaries so vocal rhythm and pause carry the weight.'
+    : kind === 'steps' || kind === 'list'
+      ? 'Reveals nodes/items progressively in spoken order (0.3–0.6s stagger) and settles during the payoff.'
+      : kind === 'compare'
+        ? 'Establishes baseline side first, then introduces contrasting side on pivot words.'
+        : kind === 'stat'
+          ? 'Enters crisp on the spoken number, peaks briefly, and clears cleanly before the next sentence.'
+          : 'Enters on causal verb or phrase onset and clears with breathing room before transition.';
+
+  const communicates = m?.implicitMeaning
+    ? `${takeaway} (implicit: ${m.implicitMeaning})`
+    : rel
+      ? `${takeaway} (${rel.kind} -> ${rel.to})`
+      : contrastNote
+        ? `${takeaway} (contrast tension: ${contrastNote.description})`
+        : takeaway;
+
+  const metaphorOrMechanism = top?.approach === 'metaphor' && top.needs?.describe
+    ? top.needs.describe
+    : contrastNote
+      ? `Tension contrast: ${contrastNote.description}`
+      : rel
+        ? `${rel.kind} relation (${rel.evidence ?? rel.to})`
+        : concepts.length >= 2
+          ? `Causal/structural relationship across ${concepts.slice(0, 3).join(' / ')}`
+          : `Single focal anchor on ${concepts[0] ?? g.purpose.label}`;
+
+  const whyThisFits = [
+    g.purpose.label,
+    m?.audience ? `audience:${m.audience}` : undefined,
+    m?.cognitiveLoad ? `load:${m.cognitiveLoad}` : undefined,
+    m?.emotionalValence ? `valence:${m.emotionalValence}` : undefined,
+    top?.why,
+  ].filter(Boolean).join('; ');
+
+  const restraintAlternative = m?.restraint
+    ? 'Chosen path: preserve footage completely uncovered.'
+    : 'Leave source clean with gentle shot scale shift and timed captions only if rendered frame feels busy.';
+
+  return {
+    whatViewerSees: whatViewerSees.slice(0, 260),
+    temporalEvolution: temporalEvolution.slice(0, 260),
+    communicates: communicates.slice(0, 260),
+    metaphorOrMechanism: metaphorOrMechanism.slice(0, 260),
+    whyThisFits: whyThisFits.slice(0, 260),
+    restraintAlternative: restraintAlternative.slice(0, 260),
+  };
 }
 
 /** Visual briefs for every segment of an understanding (decisions are advisory; beats are ready to submit). */
 export function visualStory(u: Understanding, library: LibraryEntry[]): VisualBrief[] {
   return u.segments.map((g): VisualBrief => {
-    const ops = u.opportunities.filter((o) => o.segment === g.id || (o.at[0] < g.t1 && o.at[1] > g.t0));
+    const gSrc = g.source ?? segmentSourceId(g.id);
+    const ops = u.opportunities.filter((o) => {
+      const oSrc = o.source ?? segmentSourceId(o.segment);
+      return (!gSrc || !oSrc || gSrc === oSrc) && (o.segment === g.id || (o.at[0] < g.t1 && o.at[1] > g.t0));
+    });
     const m = g.meaning;
     const model = m?.origin === 'model';
     const concepts = (m?.concepts?.filter((c) => c.importance >= 0.6).sort((x, y) => y.importance - x.importance).map((c) => c.text)) ?? [];
@@ -155,8 +274,13 @@ export function visualStory(u: Understanding, library: LibraryEntry[]): VisualBr
     ];
     const base = { segment: g.id, at: [g.t0, g.t1] as [number, number], text: g.text, takeaway, shown };
     const preserve = ops.find((o) => o.kind === 'preserve');
-    if (m?.restraint || preserve) return { ...base, missing: null, decision: 'keep-footage', why: m?.restraint ? `model: ${m.restraint}` : preserve!.purpose, options: [{ approach: 'keep-footage', fit: 0.9, why: 'leave the moment uncovered' }], research: { queries: [], genuine: false, candidates: [] } };
-    if (!g.text) return { ...base, missing: null, decision: 'none', why: 'no speech: the footage carries this moment', options: [], research: { queries: [], genuine: false, candidates: [] } };
+    if (m?.restraint || preserve) {
+      const keepOpt: VisualOption = { approach: 'keep-footage', fit: 0.9, why: 'leave the moment uncovered' };
+      return { ...base, missing: null, decision: 'keep-footage', why: m?.restraint ? `model: ${m.restraint}` : preserve!.purpose, concept: buildVisualConcept(g, u, concepts, takeaway.text, keepOpt, shown), options: [keepOpt], research: { queries: [], genuine: false, candidates: [] } };
+    }
+    if (!g.text) {
+      return { ...base, missing: null, decision: 'none', why: 'no speech: the footage carries this moment', concept: buildVisualConcept(g, u, concepts, takeaway.text, undefined, shown), options: [], research: { queries: [], genuine: false, candidates: [] } };
+    }
     const need = ops.find((o) => o.need)?.need as Opportunity['need'] | undefined;
     const genuineNeeded = !!need?.genuine || g.purpose.label === 'demonstrate';
     const product = g.referents.find((r) => r.kind === 'product')?.text ?? u.products[0];
@@ -181,7 +305,19 @@ export function visualStory(u: Understanding, library: LibraryEntry[]): VisualBr
     const proc = procedural(g, spoken, takeaway.text);
     if (proc) options.push(proc);
     if (!genuineNeeded && best) options.push({ approach: 'library-media', fit: 0.7, why: `relevant media in the library (${best.why})`, beat: { at: anchorFor(g.text, head[0]), kind: 'broll', asset: `library:${best.asset}`, why: takeaway.text } });
-    if (/\b(like|as if|think of it as|imagine)\b/i.test(g.text) && concepts.length) options.push({ approach: 'metaphor', fit: 0.55, why: `the speaker uses an image ("${g.text.match(/\b(?:like|as if|think of it as|imagine)\b[^.,;]*/i)?.[0] ?? ''}"): compose it as an original scene (compose / scene beat) rather than searching for stock`, needs: { describe: `an original illustration of the metaphor for ${concepts[0]}`, query: concepts.join(' '), genuine: false } });
+    const hasFigurativeOrMechanism = /\b(like|as if|think of it as|imagine|beneath|under the hood|behind the scenes|invisible|silent(?:ly)?|shield|filter|gate|bottleneck|bridge)\b/i.test(g.text)
+      || (!!m?.implicitMeaning && ['concept', 'explain', 'hook'].includes(g.purpose.label));
+    if (hasFigurativeOrMechanism && concepts.length) {
+      const cuePhrase = g.text.match(/\b(?:like|as if|think of it as|imagine)\b[^.,;]*/i)?.[0];
+      options.push({
+        approach: 'metaphor',
+        fit: 0.55,
+        why: cuePhrase
+          ? `the speaker uses an image ("${cuePhrase}"): compose it as an original scene (compose / scene beat) rather than searching for stock`
+          : `implicit mechanism (${concepts[0]}): compose as an original visual scene (steps / compose / scene) rather than generic stock`,
+        needs: { describe: `an original visual illustration/mechanism for ${concepts[0]}`, query: concepts.join(' '), genuine: false },
+      });
+    }
     if (m?.emphasis?.length) options.push({ approach: 'caption-emphasis', fit: 0.45, why: `emphasize ${m.emphasis.join(', ')} in the captions only` });
     options.sort((x, y) => y.fit - x.fit);
     // Act only where something is missing and the conclusion is confident; otherwise leave the footage.
@@ -192,11 +328,12 @@ export function visualStory(u: Understanding, library: LibraryEntry[]): VisualBr
       : !missing ? 'nothing the audience needs is missing from the footage'
       : !confident ? `the reading of this segment is uncertain (${g.purpose.label} at ${g.purpose.confidence}); not acted on`
       : 'no suitable treatment';
-    return { ...base, missing, decision, why, options, research: { queries, genuine: genuineNeeded, candidates } };
+    const concept = buildVisualConcept(g, u, concepts, takeaway.text, top, shown);
+    return { ...base, missing, decision, why, concept, options, research: { queries, genuine: genuineNeeded, candidates } };
   });
 }
 
 /** A frame.direction/2 document of the decided, executable beats (ready to submit with revise {direction}). */
 export function directionFromBriefs(briefs: VisualBrief[]): { schema: 'frame.direction/2'; beats: Record<string, unknown>[] } {
-  return { schema: 'frame.direction/2', beats: briefs.flatMap((b) => { const o = b.options.find((x) => x.approach === b.decision && x.beat); return o ? [{ ...o.beat!, id: `vis-${b.segment}` }] : []; }) };
+  return { schema: 'frame.direction/2', beats: briefs.flatMap((b) => { const o = b.options.find((x) => x.approach === b.decision && x.beat); return o ? [{ ...o.beat!, id: `vis-${b.segment}`, ...(b.concept && { concept: b.concept }) }] : []; }) };
 }

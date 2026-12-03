@@ -71,7 +71,8 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   render --scene id [--range localStart,localEnd]
   help [workflow|skills|production|direction|design|motion|ops|anchors|presets|templates|sfx|icons|captions|scene|storyboard] [--need "..."]
   doctor [--models] [--require]      check ffmpeg, filters, speech engines (and semantic models); --require exits 2 if FFmpeg is unusable
-  produce [start|resume|revise|status|report|approve|variants|preferences|critique|fulfill|capture|demo] --asset v1 --genre g [--id id] [--section s] [--target s] [--ratio r] [--captions b] [--reference v2] [--until stage]
+  produce [start|resume|revise|status|report|approve|variants|preferences|critique|fulfill|capture|demo] --asset v1 --genre g [--id id] [--section s] [--target s] [--ratio r] [--captions b] [--reference v2] [--until stage] [--promote --yes]
+  preferences [get|confirm|reject|update|revert|reset|quarantine|restore-quarantine] [--id prodId] [--all-ready] [--yes]
   editplan [build|show|refresh|override|compile] --asset v1 [--task t] [--accept ids] [--drop ids] [--dryRun] [--rebase] [--semantic]
   library [list|add <files>|search <words>|dups|recommend --asset v1|licence <id>] [--kind k --tags a,b --licence ID --attribution s --genuine]
   setup [--only ids|groups] [--confirm]   readiness + install plan (sizes, licences); downloads only with --confirm, into FRAME's home
@@ -94,7 +95,7 @@ export async function main(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   const cmd = args._.shift() ?? 'help';
   const pretty = !!args.pretty;
-  const ctx: api.Ctx = { project: path.resolve(String(args.project ?? (process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT) ?? '.')), detail: (args.detail as Detail) ?? 'standard' };
+  const ctx: api.Ctx = { project: path.resolve(String(args.project ?? (process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT) ?? '.')), detail: (args.detail as Detail) ?? 'standard', actor: 'human' };
   try {
     switch (cmd) {
       case 'help':
@@ -151,6 +152,8 @@ export async function main(argv: string[]): Promise<number> {
           ...(args.value !== undefined && { value: args.value }),
           reason: args.reason as string,
           ...(args.promote !== undefined && { promote: !!args.promote }),
+          ...(args.yes !== undefined && { humanConfirmed: !!args.yes }),
+          ...(args['all-ready'] !== undefined && { allReady: !!args['all-ready'] }),
           ...(args.rev !== undefined && { rev: Number(args.rev) }),
           ...(args.steps !== undefined && { steps: Number(args.steps) }),
           ...(args.direction !== undefined && { direction: jsonArg('direction') }),
@@ -159,6 +162,26 @@ export async function main(argv: string[]): Promise<number> {
           semantic: !!args.semantic,
           ...(Object.keys(constraints).length ? { constraints } : {}),
           ...(args.overrides ? { overrides: JSON.parse(String(args.overrides)) } : {}),
+        }), pretty);
+        return 0;
+      }
+      case 'preferences': {
+        const op = (args._[0] as string) ?? 'get';
+        print(await api.preferences(ctx, {
+          op: op as never,
+          profile: (args.profile ?? args.preferences ?? args.name) as string | undefined,
+          productionId: args.id as string | undefined,
+          domain: args.domain as string | undefined,
+          key: args.key as string | undefined,
+          ...(args.value !== undefined && { value: args.value }),
+          ...(args.patch !== undefined && { patch: typeof args.patch === 'string' ? JSON.parse(String(args.patch)) : args.patch as never }),
+          reason: args.reason as string | undefined,
+          batchId: args.batchId as string | undefined,
+          ...(args.rev !== undefined && { rev: Number(args.rev) }),
+          ...(args.steps !== undefined && { steps: Number(args.steps) }),
+          ...(args['all-ready'] !== undefined && { allReady: !!args['all-ready'] }),
+          ...(args.promote !== undefined && { promote: !!args.promote }),
+          ...(args.yes !== undefined && { humanConfirmed: !!args.yes }),
         }), pretty);
         return 0;
       }

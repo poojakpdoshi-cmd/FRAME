@@ -77,7 +77,7 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
       const belowLimit = opts.avoidZones?.length && c.pos === 'lower' ? Math.max(h - safeBottom - halfH, h * 0.84 - halfH) : h - safeBottom - halfH;
       const belowOk = below <= belowLimit && !hitsZone(below);
       if (c.pos === 'lower') {
-        if (belowOk && (!aboveOk || opts.avoidZones?.length)) y = below;
+        if (belowOk) y = below;
         else if (aboveOk) y = above;
       } else {
         if (aboveOk) y = above;

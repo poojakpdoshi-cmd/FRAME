@@ -71,6 +71,7 @@ export function recommendSkills(opts: {
   query: Record<string, unknown>;
   recommended: RankedSkill[];
   totalAvailable: number;
+  applyWorkflow: string;
   hint: string;
 } {
   const entries = loadSkillManifest();
@@ -157,6 +158,7 @@ export function recommendSkills(opts: {
     },
     recommended: top,
     totalAvailable: entries.length,
+    applyWorkflow: 'Form concept (whatViewerSees/temporal/restraint) before choosing beats; vary surfaces and visually inspect PNG frames.',
     hint: `Read selected URIs via MCP resources/read (${top.map((x) => x.uri).join(', ')}); pass schema:true on topic="skills" only to view category index without full docs.`,
   };
 }

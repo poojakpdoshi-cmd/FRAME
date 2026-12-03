@@ -76,7 +76,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     exit: oneOf(['fade', 'slide-down', 'slide-right', 'scale', 'wipe'] as const).optional(),
   }),
   gfx: obj({ op: str(), preset: str(), at: anchor, d: num({ min: 0.2, max: 600 }).default(2.5), props: record(any()).default({}), z: num({ int: true, min: -100, max: 100 }).optional() }),
-  scene: obj({ op: str(), spec: visualSceneSchema }),
+  scene: obj({ op: str(), id: str().optional(), spec: visualSceneSchema }),
   set: obj({ op: str(), id: str(), at: anchor.optional(), d: num({ min: 0.1, max: 600 }).optional(), props: record(any()).optional(), vol: num({ min: -60, max: 12 }).optional(), gain: num({ min: 0, max: 4 }).optional(), mute: bool().optional(), z: num({ int: true, min: -100, max: 100 }).optional() }),
   captions: obj({
     op: str(),
@@ -763,7 +763,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'scene': {
       const spec = op.spec as VisualScene;
-      const id = nextId(tl, 'scene');
+      const reqId = typeof op.id === 'string' && op.id.length > 0 ? op.id : undefined;
+      const idx = reqId ? (tl.scenes ?? []).findIndex((s) => s.id === reqId) : -1;
+      if (idx >= 0) {
+        tl.scenes![idx] = { id: reqId!, spec };
+        created.push(reqId!);
+        return `scene ${reqId} (replaced)`;
+      }
+      const id = reqId ?? nextId(tl, 'scene');
       (tl.scenes ??= []).push({ id, spec });
       created.push(id);
       return `scene ${id}`;

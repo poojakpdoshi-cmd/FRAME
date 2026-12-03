@@ -65,6 +65,12 @@ export function footageFindings(tl: Timeline, analyses: Map<string, FootageAnaly
     for (const sc of tl.scenes ?? []) {
       const at = typeof sc.spec.at === 'number' ? sc.spec.at : NaN;
       if (!(at < t1 && at + sc.spec.duration > t0)) continue;
+      if ((sc.spec as { behind?: boolean }).behind) continue;
+      const hasFullCutaway = sc.spec.layers.some((l) => l.bleed && l.kind === 'rect' && l.w >= 0.95 && l.h >= 0.95);
+      const hasSyncedReshow = sc.spec.layers.some((l) => l.kind === 'video' && (l as { asset?: string }).asset === p.clip.src);
+      const hasShowcaseMedia = sc.spec.layers.some((l) => (l.kind === 'image' || l.kind === 'video') && l.w >= 0.65);
+      const isDiagramCutaway = hasFullCutaway && (hasSyncedReshow || hasShowcaseMedia || sc.spec.layers.some((l) => l.kind === 'path' || l.kind === 'chart'));
+      if (isDiagramCutaway) continue;
       for (const l of sc.spec.layers) {
         if (l.kind === 'video' || l.kind === 'image' && (l.w > 0.9 && l.h > 0.9)) continue;
         // Overlap relative to the smaller box: a small graphic sitting on the presenter matters as much

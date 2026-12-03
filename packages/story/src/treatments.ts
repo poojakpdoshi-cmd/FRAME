@@ -21,6 +21,7 @@ export interface Design {
   accent?: string;
   accent2?: string;
   panel?: string;
+  panelEnd?: string;
   text?: string;
   muted?: string;
   headFamily?: string;
@@ -30,6 +31,8 @@ export interface Design {
   plate?: 'auto' | 'always' | 'never';
   rule?: 'auto' | 'none' | 'underline' | 'bar';
   brand?: { logo?: string; colors?: string[]; fonts?: { head?: string; body?: string } };
+  surfacePreference?: 'paper-light' | 'editorial-ink' | 'bare-type' | 'studio-dark' | 'restrained';
+  actRhythm?: string;
   reason: string;
   maxPerTenSeconds: number;
 }
@@ -52,9 +55,11 @@ export interface DesignOptions {
   tone?: string;
   referenceAccent?: string;
   designOverride?: {
-    profile?: string; accent?: string; accent2?: string; panel?: string;
+    profile?: string; accent?: string; accent2?: string; panel?: string; panelEnd?: string;
+    text?: string; muted?: string;
     rule?: 'auto' | 'none' | 'underline' | 'bar'; plate?: 'auto' | 'always' | 'never';
     fonts?: { head?: string; body?: string }; captionStyle?: string;
+    surfacePreference?: Design['surfacePreference']; actRhythm?: string;
   };
   brand?: { logo?: string; colors?: string[]; fonts?: { head?: string; body?: string } };
 }
@@ -68,28 +73,54 @@ export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: Desi
   const product = opps.some((o) => o.kind === 'supporting-visual');
   const ov = opts.designOverride;
   let profile: Design['profile'] = 'editorial', why = 'neutral editorial palette';
+  const warmCalmTone = !!opts.tone && /^(calm|minimal|restrained|warm|gentle|intimate|soft|reflective)$/i.test(opts.tone.trim());
   if (ov?.profile && STYLE_PROFILES[ov.profile]) { profile = ov.profile; why = `user-selected ${profile} profile`; }
   else if (opts.genre === 'sports') { profile = 'sports'; why = 'sports content'; }
   else if (opts.tone === 'energetic' || opts.tone === 'playful') { profile = 'bold'; why = `${opts.tone} tone: bold display contrast`; }
-  else if (opts.tone === 'calm' && luma > 150) { profile = 'minimal'; why = `calm bright footage (luma ${Math.round(luma)}): light minimal panels`; }
-  else if (product && luma <= 165) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
-  else if (luma > 150) { profile = 'minimal'; why = `bright footage (mean luma ${Math.round(luma)}): light panels`; }
   else if (opts.genre === 'cinematic') { profile = 'documentary'; why = 'cinematic footage: muted, low-saturation graphics'; }
+  else if (warmCalmTone && (!product || luma > 135)) { profile = 'minimal'; why = `${opts.tone} tone: light paper / minimal surface without heavy dark boxes`; }
+  else if (product && luma <= 165) { profile = 'tech'; why = 'interfaces are discussed: cool technical palette that frames screenshots without competing'; }
+  else if (luma > 138) { profile = 'minimal'; why = `bright footage (mean luma ${Math.round(luma)}): light panels and open negative space`; }
+  else if (opts.genre === 'documentary') { profile = 'documentary'; why = 'documentary framing: restrained low-saturation surfaces'; }
   const P = STYLE_PROFILES[profile]!;
   const pal = P.palette;
+  const resolvedPanel = ov?.panel ?? pal.panel;
+  const resolvedPanelEnd = ov?.panelEnd ?? (ov?.panel ? ov.panel : pal.panelEnd);
+  const autoTextForPanel = lum(resolvedPanel.slice(0, 7)) > 0.36 ? '#0F172A' : '#F8FAFC';
+  const autoMutedForPanel = lum(resolvedPanel.slice(0, 7)) > 0.36 ? '#475569' : '#CBD5E1';
+  const resolvedText = ov?.text ?? (ov?.panel ? autoTextForPanel : pal.text);
+  const resolvedMuted = ov?.muted ?? (ov?.panel ? autoMutedForPanel : pal.muted);
+  if (!ov?.panel && !ov?.text && contrast(resolvedText.slice(0, 7), resolvedPanel.slice(0, 7)) < 4.5) profile = 'editorial';
   const candAccent = ov?.accent ?? opts.brand?.colors?.[0] ?? opts.referenceAccent;
-  const accent = candAccent && contrast(candAccent.slice(0, 7), pal.accentText.slice(0, 7)) >= 3.5 ? candAccent : undefined;
-  const accent2 = ov?.accent2 ?? opts.brand?.colors?.[1] ?? pal.accent2;
-  if (contrast(pal.text.slice(0, 7), pal.panel.slice(0, 7)) < 4.5) profile = 'editorial';
+  const accent = candAccent && contrast(candAccent.slice(0, 7), STYLE_PROFILES[profile]!.palette.accentText.slice(0, 7)) >= 3.5
+    ? candAccent
+    : candAccent && ov?.accent
+      ? candAccent
+      : undefined;
+  const accent2 = ov?.accent2 ?? opts.brand?.colors?.[1] ?? STYLE_PROFILES[profile]!.palette.accent2;
   const headFamily = ov?.fonts?.head ?? opts.brand?.fonts?.head ?? STYLE_PROFILES[profile]!.head;
   const bodyFamily = ov?.fonts?.body ?? opts.brand?.fonts?.body ?? STYLE_PROFILES[profile]!.body;
+  const inferredSurface: Design['surfacePreference'] = ov?.plate === 'never' || warmCalmTone
+    ? (profile === 'minimal' ? 'paper-light' : 'bare-type')
+    : profile === 'minimal' || lum(resolvedPanel.slice(0, 7)) > 0.45 ? 'paper-light'
+    : profile === 'documentary' ? 'bare-type'
+    : profile === 'tech' ? 'studio-dark'
+    : luma >= 120 ? 'bare-type' : 'editorial-ink';
+  const surfacePreference: Design['surfacePreference'] = ov?.surfacePreference ?? inferredSurface;
+  const inferredRhythm = warmCalmTone || profile === 'documentary'
+    ? 'prefer bare kinetic typography or unobstructed footage; hold frames calmly across emotional pauses'
+    : profile === 'minimal'
+      ? 'pair light paper panels cleanly with full-frame media or open negative space; vary bare headlines and structured layouts across acts'
+      : 'alternate full-canvas explanations/focus cutaways, bare kinetic emphasis, and structured compose panels rather than repeating identical dark cards';
+  const actRhythm = ov?.actRhythm ?? inferredRhythm;
   return {
     profile,
     ...(accent && { accent }),
     accent2,
-    panel: ov?.panel ?? pal.panel,
-    text: pal.text,
-    muted: pal.muted,
+    panel: resolvedPanel,
+    panelEnd: resolvedPanelEnd,
+    text: resolvedText,
+    muted: resolvedMuted,
     headFamily,
     bodyFamily,
     textMotion: STYLE_PROFILES[profile]!.textMotion,
@@ -97,7 +128,9 @@ export function designSystem(a: FootageAnalysis, opps: Opportunity[], opts: Desi
     ...(ov?.plate && { plate: ov.plate }),
     ...(ov?.rule && { rule: ov.rule }),
     ...(opts.brand && { brand: opts.brand }),
-    reason: `${why}${accent ? `; accent ${accent}` : ''}`,
+    surfacePreference,
+    actRhythm,
+    reason: `${why}${ov?.panel ? `; custom panel ${resolvedPanel}` : ''}${accent ? `; accent ${accent}` : ''}`,
     maxPerTenSeconds: 2,
   };
 }
@@ -162,9 +195,12 @@ export function shotFraming(subject: Box | undefined, size: ShotSize, srcW?: num
   if (!subject && eyeline === undefined || z === 1) return { base: z, focus: { x: 0.5, y: 0.45 }, ...(clamped && { clamped: true }) };
   const clamp = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
   const fx = subject ? clamp(subject.x) : 0.5;
-  const fy = eyeline !== undefined
+  const subjTop = subject ? subject.y - subject.h / 2 : 0.3;
+  const targetTop = Math.min(subjTop, 0.18);
+  const rawFy = eyeline !== undefined
     ? clamp((eyeline * z - 0.33) / (z - 1))
-    : clamp(((subject!.y - subject!.h / 2) * z - 0.12) / (z - 1));
+    : Math.min(0.68, Math.max(0.15, clamp((subjTop * z - targetTop) / (z - 1))));
+  const fy = eyeline !== undefined ? rawFy : clamp(rawFy);
   return { base: z, focus: { x: fx, y: fy }, ...(clamped && { clamped: true }) };
 }
 

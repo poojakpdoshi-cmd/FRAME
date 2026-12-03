@@ -94,19 +94,27 @@ test('phase20 orchestration: skills discovery, audio/visual-plan sections, multi
     const p2State = await produce(ctx, { action: 'status', id: 'p2' }) as Record<string, any>;
     assert.equal(p2State.preferencesApplied, undefined);
 
-    // Second approval promotes shared signals into active defaults
+    // Second autonomous approval keeps suggestions in awaitingHumanConfirmation instead of self-promoting
     const saved2 = await produce(ctx, { action: 'approve', id: 'p2', name: 'house-b' }) as Record<string, any>;
-    assert.ok(saved2.preferences.promoted > 0);
+    assert.equal(saved2.preferences.promoted, 0);
+    assert.ok(saved2.preferences.awaitingHumanConfirmation > 0);
 
-    // Production 3 inherits active preferences without re-specifying constraints
-    const p3 = await produce(ctx, { action: 'start', id: 'p3', asset: 'v1', genre: 'informative', until: 'strategy' }) as Record<string, any>;
-    assert.ok(p3.preferencesApplied?.applied?.includes('identity.accent'));
-    assert.ok(p3.preferencesApplied?.applied?.includes('restraint.minimal'));
+    // Production 3 before human confirmation does NOT inherit unconfirmed recommendations
+    const p3Before = await produce(ctx, { action: 'start', id: 'p3', asset: 'v1', genre: 'informative', until: 'strategy' }) as Record<string, any>;
+    assert.equal(p3Before.preferencesApplied, undefined);
+
+    // Authenticated human operator confirms ready recommendations -> Production 4 inherits active defaults
+    const humanCtx: api.Ctx = { ...ctx, actor: 'human' };
+    const humanConf = await api.preferences(humanCtx, { op: 'confirm', allReady: true, humanConfirmed: true }) as Record<string, any>;
+    assert.ok(humanConf.confirmed.includes('identity.accent'));
+    const p4 = await produce(ctx, { action: 'start', id: 'p4', asset: 'v1', genre: 'informative', until: 'strategy' }) as Record<string, any>;
+    assert.ok(p4.preferencesApplied?.applied?.includes('identity.accent'));
+    assert.ok(p4.preferencesApplied?.applied?.includes('restraint.minimal'));
 
     // Rejecting via critique removes the rejected preference cleanly
     await produce(ctx, {
       action: 'critique',
-      id: 'p3',
+      id: 'p4',
       findings: [{
         code: 'accent-too-cool',
         class: 'advisory',
@@ -115,22 +123,30 @@ test('phase20 orchestration: skills discovery, audio/visual-plan sections, multi
       }],
     });
 
-    // MCP video_plan action:"preferences" round-trip (get / update / revert / reset)
+    // MCP video_plan action:"preferences" blocks agent self-promotion/update while allowing get; human ctx updates/reverts cleanly
     const srv = new McpServer({ cwd: projDir, allowedRoots: [projDir], mediaRoots: [mediaDir, projDir] });
     const rpc = async (args: Record<string, unknown>) => {
-      const resp = (await srv.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'video_plan', arguments: args } })) as { result: { content: { text: string }[] } };
-      return JSON.parse(resp.result.content[0]!.text);
+      const resp = (await srv.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'video_plan', arguments: args } })) as { result: { isError?: boolean; content: { text: string }[] } };
+      return { isError: !!resp.result.isError, body: JSON.parse(resp.result.content[0]!.text) };
     };
     const mcpGet = await rpc({ project: projDir, mode: 'produce', action: 'preferences', op: 'get' });
-    assert.equal(mcpGet.ok, 1);
-    assert.equal(mcpGet.active.identity?.accent, undefined);
-    assert.equal(mcpGet.rejected.length, 1);
+    assert.equal(mcpGet.body.ok, 1);
+    assert.equal(mcpGet.body.active.identity?.accent, undefined);
+    assert.equal(mcpGet.body.rejected.length, 1);
 
-    const mcpUpd = await rpc({ project: projDir, mode: 'produce', action: 'preferences', op: 'update', patch: { captions: { style: 'clean', pos: 'lower' } }, reason: 'manual caption rule' });
-    assert.equal(mcpUpd.active.captions.style, 'clean');
+    const mcpSelfPromote = await rpc({ project: projDir, mode: 'produce', action: 'approve', id: 'p4', name: 'house-forge', promote: true, humanConfirmed: true });
+    assert.equal(mcpSelfPromote.isError, true);
+    assert.equal(mcpSelfPromote.body.err?.code, 'E_SECURITY');
 
-    const mcpRev = await rpc({ project: projDir, mode: 'produce', action: 'preferences', op: 'revert', steps: 1 });
-    assert.equal(mcpRev.active.captions?.style, undefined);
+    const mcpUpd = await rpc({ project: projDir, mode: 'produce', action: 'preferences', op: 'update', patch: { captions: { style: 'clean', pos: 'lower' } }, reason: 'manual caption rule', humanConfirmed: true });
+    assert.equal(mcpUpd.isError, true);
+    assert.equal(mcpUpd.body.err?.code, 'E_SECURITY');
+
+    const humanUpd = await api.preferences(humanCtx, { op: 'update', patch: { captions: { style: 'clean', pos: 'lower' } }, reason: 'manual caption rule', humanConfirmed: true }) as Record<string, any>;
+    assert.equal(humanUpd.active.captions.style, 'clean');
+
+    const humanRev = await api.preferences(humanCtx, { op: 'revert', steps: 1, humanConfirmed: true }) as Record<string, any>;
+    assert.equal(humanRev.active.captions?.style, undefined);
 
     // Custom id + asset passed to produce without action:"start" starts a new production instead of E_NOT_FOUND
     const autoStart = await produce(ctx, { id: 'p-custom-id', asset: 'v1', genre: 'informative', until: 'strategy' }) as Record<string, any>;

@@ -84,6 +84,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
   }
   if (!scenes.length) return out;
   const [OW, OH] = RATIOS[tl.settings.ratio];
+  const portrait = OH > OW;
   // Frames are decoded at full output size: thin small type loses its contrast when downscaled.
   const FW = OW, FH = OH;
 
@@ -118,17 +119,27 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         if (c < 3) add({ code: 'low-contrast-chart-label', class: 'objective', msg: `scene ${e.id}/${l.id}: chart ${role} (${col}) against panel ${panelHex} measures ${c}:1 (< 3:1)`, evidence: [`chart ${role} contrast ${c}:1`], at, detail: { scene: e.id, layer: l.id, role, ratio: c } });
       }
     }
-    // ---- screenshot legibility at its displayed size (advisory, with automatic zoom-card fixOps)
+    // ---- screenshot legibility at its displayed size (advisory or objective when central product UI is unreadable)
     for (const l of layers.filter((x) => x.kind === 'image' && x.asset)) {
       const src = o.assets?.get(l.asset!);
       if (!src?.w || !src.h) continue;
       const [srcW, srcH] = [src.w, src.h];
       const shown = l.fit === 'cover' ? l.w * OW : Math.min(l.w * OW, l.h * OH * (srcW / srcH));
       const shownH = l.fit === 'cover' ? l.h * OH : shown * (srcH / srcW);
-      const cropH = (l as { crop?: { h?: number } }).crop?.h;
-      const glyphPx = estimateGlyphHeightPx(shown, shownH, 120, cropH);
-      const k = shown / srcW;
-      if ((k < 0.45 && shown < 700 && (!cropH || cropH >= 0.75 || glyphPx < 22)) || (glyphPx < 14 && k < 0.65 && shown < 950)) {
+      const crop = (l as { crop?: { w?: number; h?: number } }).crop;
+      const cropW = crop?.w, cropH = crop?.h;
+      const effSrcW = Math.round(srcW * (cropW ?? 1));
+      const effSrcH = Math.round(srcH * (cropH ?? 1));
+      // Small square badges/brand logos (< 750px on both axes) are not dense multi-column UI screenshots.
+      if (effSrcW < 750 && effSrcH < 750) continue;
+      const denseDesktopUi = effSrcW >= 1200 && effSrcH >= 750;
+      const charsEst = denseDesktopUi ? 165 : effSrcW >= 950 && effSrcH >= 900 ? 145 : 120;
+      const glyphPx = estimateGlyphHeightPx(shown, shownH, charsEst, cropH);
+      const k = shown / effSrcW;
+      const severelyShrunk = (k < 0.45 && shown < 760) || (denseDesktopUi && k < 0.56 && shown < 900);
+      const tinyPortraitText = portrait && l.w < 0.72 && effSrcW >= 800 && shown / OW < 0.72;
+      const hasSiblingComposeStack = layers.some((sl) => sl.id !== l.id && (sl.id === 'cpanel' || sl.id.startsWith('ct')));
+      if ((severelyShrunk && (!cropH || cropH >= 0.75 || glyphPx < 22)) || (glyphPx < 15 && k < 0.65 && shown < 950) || tinyPortraitText) {
         const sf = e.spec.safe ?? { left: 0.05, top: 0.08, right: 0.11, bottom: 0.21 };
         const safeW = Math.max(0.4, 1 - sf.left - sf.right);
         const safeH = Math.max(0.3, 1 - sf.top - sf.bottom);
@@ -138,13 +149,14 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         const cy = Math.round(Math.min(1 - sf.bottom - newH / 2, Math.max(sf.top + newH / 2, l.y)) * 1000) / 1000;
         add({
           code: 'unreadable-screenshot',
-          class: 'advisory',
-          msg: `scene ${e.id}: ${l.asset} (${srcW} px wide) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)} %, est glyph ${glyphPx} px); interface text will be hard to read`,
+          class: (k < 0.35 || glyphPx < 12) ? 'objective' : 'advisory',
+          msg: `scene ${e.id}: ${l.asset} (${effSrcW}×${effSrcH} px) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)}%, est glyph ${glyphPx} px); interface text will be hard to read`,
           evidence: ['displayed width / source width', `estimated glyph height ${glyphPx}px`],
           at,
-          ...(widerW > l.w + 0.08 && {
+          ...(!hasSiblingComposeStack && widerW > l.w + 0.08 && {
             fixOps: [{
               op: 'scene',
+              id: e.id,
               spec: {
                 ...e.spec,
                 layers: e.spec.layers.map((sl) => (sl.id === l.id ? { ...sl, x: cx, y: cy, w: Math.round(widerW * 100) / 100, h: newH } : sl)),
@@ -156,15 +168,18 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       }
       if (l.fit === 'cover' && Math.abs(l.w * OW / (l.h * OH) - srcW / srcH) > 0.15) add({ code: 'cropped-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} is cover-cropped; parts of the interface are cut`, evidence: [`box aspect ${r2((l.w * OW) / (l.h * OH))} vs source ${r2(srcW / srcH)}`], at });
     }
-    // ---- obstruction of the presenter / subject (advisory). A full-bleed panel that re-shows the same footage in
-    // its own card (split composition) does not hide the presenter.
+    // ---- obstruction of the presenter / subject (advisory). Full-bleed cutaways (split/pip/focus or full-canvas diagrams)
+    // and behind-subject compositions intentionally replace or frame the presenter rather than crashing into them.
     const p = placed.find((q) => t0 + d / 2 >= q.start && t0 + d / 2 < q.start + q.dur);
     const an = p && analyses.get(p.clip.src), pr = an?.inferred.presenter;
-    if (p && an && pr && pr.confidence >= 0.4) {
+    const isBehindSubject = Boolean((e.spec as { behind?: boolean }).behind);
+    const hasFullCutawayBg = layers.some((l) => l.bleed && l.kind === 'rect' && l.w >= 0.95 && l.h >= 0.95);
+    const reshown = layers.some((l) => l.kind === 'video' && l.asset === p?.clip.src);
+    const hasIntentionalShowcase = hasFullCutawayBg && (reshown || layers.some((l) => (l.kind === 'image' && l.w >= 0.6) || l.kind === 'path' || l.kind === 'chart' || l.id === 'fbg' || l.id === 'cbg'));
+    if (p && an && pr && pr.confidence >= 0.4 && !isBehindSubject && !hasIntentionalShowcase) {
       const srcT = p.clip.in + (t0 + d / 2 - p.start) * p.clip.speed;
       const [cx, cy] = cropCentre(p.clip, srcT);
       const box = sourceToOutput(pr, { w: an.asset.w, h: an.asset.h }, { w: OW, h: OH }, cx, cy);
-      const reshown = layers.some((l) => l.kind === 'video' && l.asset === p.clip.src);
       const cover = layers.filter((l) => l.kind !== 'text' && !(reshown && l.bleed)).filter((l) => !(reshown && l.kind === 'video'));
       const f = Math.min(1, cover.reduce((s, l) => s + overlapFrac(l, box), 0));
       if (f > 0.25) {
@@ -175,7 +190,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
           msg: `scene ${e.id} covers ${Math.round(f * 100)} % of the presenter`,
           evidence: [`presenter box ${r2(box.x)},${r2(box.y)} ${r2(box.w)}×${r2(box.h)} (analysis)`],
           at,
-          fixOps: [{ op: 'scene', spec: { ...e.spec, layers: e.spec.layers.map((sl) => (cover.includes(sl as never) ? { ...sl, y: Math.round(altY * 100) / 100 } : sl)) } }],
+          fixOps: [{ op: 'scene', id: e.id, spec: { ...e.spec, layers: e.spec.layers.map((sl) => (cover.includes(sl as never) ? { ...sl, y: Math.round(altY * 100) / 100 } : sl)) } }],
         });
       }
     }
@@ -197,8 +212,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
   const plateFills = new Set<string>();
   const textSizes: number[] = [];
   const signatures: string[] = [];
-  const portrait = OH > OW;
-  const lockedBrandDesign = Boolean(o.constraints?.design || o.constraints?.brand?.colors?.length || o.constraints?.minimal);
+  const lockedBrandDesign = Boolean(o.constraints?.brand?.colors?.length || o.constraints?.brand?.fonts || o.constraints?.minimal);
   for (const x of when) {
     const fills: string[] = [];
     for (const l of x.layers as (L & { fill?: string; bg?: string; gradient?: { stops?: { color: string }[] }; style?: string })[]) {
@@ -231,6 +245,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         const swapScene = when[i + 1]?.e;
         const fixOps = swapScene ? [{
           op: 'scene',
+          id: swapScene.id,
           spec: {
             ...swapScene.spec,
             layers: swapScene.spec.layers.map((sl, li) => (li === 0 && (sl.kind === 'rect' || sl.kind === 'rrect')

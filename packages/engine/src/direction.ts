@@ -76,7 +76,8 @@ export const BEAT_KINDS = [
 ] as const;
 export type BeatKind = (typeof BEAT_KINDS)[number];
 export interface BeatStyle {
-  profile?: string; accent?: string; accent2?: string; panel?: string; headFamily?: string; bodyFamily?: string;
+  profile?: string; accent?: string; accent2?: string; panel?: string; panelEnd?: string; text?: string; muted?: string;
+  headFamily?: string; bodyFamily?: string;
   energy?: 'calm' | 'balanced' | 'energetic';
   textMotion?: Beat['textMotion'];
 }
@@ -142,19 +143,34 @@ export interface Beat {
   rate?: number; ramp?: number; duck?: number; loop?: boolean; bpm?: number; swellAt?: number[]; resolveEnd?: boolean; roomTone?: number;
   /** list: rows, each anchored to when it is spoken (default: staggered from the beat); optional colour swatch. */
   items?: { text: string; at?: string | number | { sentence: string }; swatch?: string[] }[]; mark?: 'x' | 'check' | 'num' | 'dot'; strike?: boolean;
+  /** Expressive visual storytelling concept before compilation (what viewers see, motion over time, mechanism). */
+  concept?: { whatViewerSees?: string; temporalEvolution?: string; communicates?: string; metaphorOrMechanism?: string; whyThisFits?: string; restraintAlternative?: string };
 }
 export interface DirectionSection {
   id: string; title?: string; startSentence?: string; endSentence?: string; t0?: number; t1?: number;
-  profile?: string; accent?: string; accent2?: string; panel?: string;
+  profile?: string; accent?: string; accent2?: string; panel?: string; panelEnd?: string; text?: string; muted?: string;
   energy?: 'calm' | 'balanced' | 'energetic';
   variant?: Beat['variant']; rule?: Beat['rule']; textMotion?: Beat['textMotion']; shot?: Beat['shot'];
+  captionStyle?: 'kinetic' | 'clean' | 'boxed' | 'none';
+}
+export interface DirectionArt {
+  profile?: string; accent?: string; accent2?: string;
+  panel?: string; panelEnd?: string; text?: string; muted?: string;
+  fonts?: { head?: string; body?: string };
+  plate?: 'auto' | 'always' | 'never';
+  rule?: 'auto' | 'none' | 'underline' | 'bar';
+  captionStyle?: 'kinetic' | 'clean' | 'boxed' | 'none';
+  surfacePreference?: 'paper-light' | 'editorial-ink' | 'bare-type' | 'studio-dark' | 'restrained';
+  actRhythm?: string;
+  concept?: string;
 }
 export interface Direction {
   schema?: (typeof DIRECTION_VERSIONS)[number];
   mode?: 'augment' | 'replace';
   transitions?: 'auto' | 'director';
-  /** Camera on the footage: "motivated" plans pushes/pull-outs/drift/holds from meaning (#102); "punch" (default) keeps the punch-in schedule. */
-  camera?: 'motivated' | 'punch';
+  /** Camera on the footage: "motivated" plans pushes/pull-outs/drift/holds from meaning (#102); "fixed" locks static camera; "punch" (default) keeps the punch-in schedule. */
+  camera?: 'motivated' | 'punch' | 'fixed';
+  artDirection?: DirectionArt;
   structure?: StructureId | { chapters: string[] } | ({ sentence: string; hold?: number } | string)[];
   captions?: { style?: 'kinetic' | 'clean' | 'boxed' | 'none'; pos?: 'lower' | 'upper' | 'middle'; emphasisWords?: string[];
     font?: string; accent?: string; color?: string; size?: number; upper?: boolean;
@@ -176,7 +192,24 @@ export function validateDirection(raw: unknown): Direction {
   if (d.schema && !(DIRECTION_VERSIONS as readonly string[]).includes(d.schema)) throw new TmepError('E_INPUT', `direction schema must be ${DIRECTION_VERSIONS.join(' or ')}`);
   if (d.beats.length > 200) throw new TmepError('E_INPUT', 'at most 200 beats per direction');
   if (d.mode && !['augment', 'replace'].includes(d.mode)) throw new TmepError('E_INPUT', 'direction.mode: augment | replace');
-  if (d.camera !== undefined && !['motivated', 'punch'].includes(d.camera)) throw new TmepError('E_INPUT', 'direction.camera: motivated | punch');
+  if (d.camera !== undefined && !['motivated', 'punch', 'fixed'].includes(d.camera)) throw new TmepError('E_INPUT', 'direction.camera: motivated | punch | fixed');
+  if (d.artDirection !== undefined) {
+    if (!d.artDirection || typeof d.artDirection !== 'object') throw new TmepError('E_INPUT', 'direction.artDirection must be an object');
+    for (const ck of ['accent', 'accent2', 'panel', 'panelEnd', 'text', 'muted'] as const) {
+      const cv = d.artDirection[ck];
+      if (cv !== undefined && (typeof cv !== 'string' || !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(cv))) {
+        throw new TmepError('E_INPUT', `direction.artDirection.${ck} must be hex color #RRGGBB or #RRGGBBAA`);
+      }
+    }
+    if (d.artDirection.plate !== undefined && !['auto', 'always', 'never'].includes(d.artDirection.plate)) throw new TmepError('E_INPUT', 'direction.artDirection.plate: auto | always | never');
+    if (d.artDirection.rule !== undefined && !['auto', 'none', 'underline', 'bar'].includes(d.artDirection.rule)) throw new TmepError('E_INPUT', 'direction.artDirection.rule: auto | none | underline | bar');
+    if (d.artDirection.surfacePreference !== undefined && !['paper-light', 'editorial-ink', 'bare-type', 'studio-dark', 'restrained'].includes(d.artDirection.surfacePreference)) {
+      throw new TmepError('E_INPUT', 'direction.artDirection.surfacePreference: paper-light | editorial-ink | bare-type | studio-dark | restrained');
+    }
+    if (d.artDirection.concept !== undefined && (typeof d.artDirection.concept !== 'string' || d.artDirection.concept.length > 500)) {
+      throw new TmepError('E_INPUT', 'direction.artDirection.concept must be text <= 500 characters');
+    }
+  }
   if (typeof d.structure === 'string' && !(STRUCTURES as readonly string[]).includes(d.structure)) throw new TmepError('E_INPUT', `direction.structure must be one of ${STRUCTURES.join('|')}, {chapters}, or a sentence list`);
   if (Array.isArray(d.structure)) {
     if (!d.structure.length || d.structure.length > 200) throw new TmepError('E_INPUT', 'direction.structure sentence list must have 1–200 items');
@@ -198,6 +231,13 @@ export function validateDirection(raw: unknown): Direction {
     if (b.kind === 'compose' && (!Array.isArray(b.blocks) || !b.blocks.length || b.blocks.length > 8)) throw new TmepError('E_INPUT', `beat ${i}: compose needs blocks:[1..8]`);
     if (b.kind === 'scene' && (!b.spec || typeof b.spec !== 'object')) throw new TmepError('E_INPUT', `beat ${i}: scene needs spec`);
     if (b.kind === 'compare' && !b.compare) throw new TmepError('E_INPUT', `beat ${i}: compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}`);
+    if (b.concept !== undefined) {
+      if (!b.concept || typeof b.concept !== 'object') throw new TmepError('E_INPUT', `beat ${i}: concept must be an object`);
+      for (const ck of ['whatViewerSees', 'temporalEvolution', 'communicates', 'metaphorOrMechanism', 'whyThisFits', 'restraintAlternative'] as const) {
+        const cv = b.concept[ck];
+        if (cv !== undefined && (typeof cv !== 'string' || cv.length > 400)) throw new TmepError('E_INPUT', `beat ${i}: concept.${ck} must be text ≤ 400 characters`);
+      }
+    }
     const id = b.id ?? `b${i + 1}`; if (ids.has(id)) throw new TmepError('E_INPUT', `duplicate beat id ${id}`); ids.add(id);
   });
   const cap = d.captions;
@@ -256,7 +296,7 @@ function resolveSceneTokens(spec: Record<string, unknown>, design?: Design, prof
   const P = STYLE_PROFILES[profileName ?? design?.profile ?? 'editorial'] ?? STYLE_PROFILES.editorial!;
   const tokens: Record<string, string> = {
     $panel: (design?.panel ?? P.palette.panel).slice(0, 9),
-    $panelEnd: P.palette.panelEnd,
+    $panelEnd: (design?.panelEnd ?? P.palette.panelEnd).slice(0, 9),
     $accent: (design?.accent ?? P.palette.accent).slice(0, 7),
     $accent2: (design?.accent2 ?? P.palette.accent2).slice(0, 7),
     $text: (design?.text ?? P.palette.text).slice(0, 7),
@@ -422,18 +462,30 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       const actTextMotion = b.textMotion ?? bStyle.textMotion ?? secStyle?.textMotion
         ?? (secStyle && secAutoCycle % 2 === 1 && !secStyle.profile ? autoTextMotions[secAutoCycle % autoTextMotions.length] : undefined);
       const actVariant = b.variant ?? secStyle?.variant ?? (secStyle && secAutoCycle % 2 === 1 && !secStyle.profile ? 'band' : undefined);
+      const panelOwner = bStyle.panel !== undefined ? 'beat' : secStyle?.panel !== undefined ? 'section' : 'design';
       const actAccent = bStyle.accent ?? secStyle?.accent
         ?? (secStyle && secAutoCycle % 2 === 1 ? c.design?.accent2 : undefined)
         ?? c.design?.accent;
-      const actPanel = bStyle.panel ?? secStyle?.panel;
+      const actAccent2 = bStyle.accent2 ?? secStyle?.accent2 ?? c.design?.accent2;
+      const actPanel = bStyle.panel ?? secStyle?.panel ?? c.design?.panel;
+      // Never inherit an opposite-polarity panelEnd / text / muted from artDirection when a beat or section overrides `panel`.
+      const actPanelEnd = bStyle.panelEnd ?? (panelOwner === 'beat' ? actPanel : secStyle?.panelEnd ?? (panelOwner === 'section' ? actPanel : c.design?.panelEnd));
+      const actText = bStyle.text ?? (panelOwner === 'beat' ? undefined : secStyle?.text ?? (panelOwner === 'section' ? undefined : c.design?.text));
+      const actMuted = bStyle.muted ?? (panelOwner === 'beat' ? undefined : secStyle?.muted ?? (panelOwner === 'section' ? undefined : c.design?.muted));
+      const actHead = bStyle.headFamily ?? c.design?.headFamily;
+      const actBody = bStyle.bodyFamily ?? c.design?.bodyFamily;
       const actEnergy = bStyle.energy ?? secStyle?.energy;
       const compile = (intent: Record<string, unknown>) => {
         const resC = compilePreset({
           profile: actProfile,
           ...(actAccent && { accent: actAccent }),
+          ...(actAccent2 && { accent2: actAccent2 }),
           ...(actPanel && { panel: actPanel }),
-          ...(bStyle.headFamily && { headFamily: bStyle.headFamily }),
-          ...(bStyle.bodyFamily && { bodyFamily: bStyle.bodyFamily }),
+          ...(actPanelEnd && { panelEnd: actPanelEnd }),
+          ...(actText && { textColor: actText }),
+          ...(actMuted && { mutedColor: actMuted }),
+          ...(actHead && { headFamily: actHead }),
+          ...(actBody && { bodyFamily: actBody }),
           ...(actEnergy && { energy: actEnergy }),
           platform: c.ratio === '9:16' ? 'reels' : c.ratio === '16:9' ? 'youtube' : 'default',
           avoid, quiet,
@@ -649,14 +701,17 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             duration: b.d !== undefined ? Math.max(0.2, d0) : (specObj.duration ?? Math.max(0.2, d0)),
             ratio: c.ratio,
           };
-          const tokenDesign = (c.design || actAccent || actPanel || bStyle.accent2 || secStyle?.accent2 || bStyle.headFamily || bStyle.bodyFamily)
+          const tokenDesign = (c.design || actAccent || actAccent2 || actPanel || actPanelEnd || actText || actMuted || actHead || actBody)
             ? {
                 ...(c.design ?? { profile: actProfile, reason: 'section', maxPerTenSeconds: 2 }),
                 ...(actAccent && { accent: actAccent }),
+                ...(actAccent2 && { accent2: actAccent2 }),
                 ...(actPanel && { panel: actPanel }),
-                ...((bStyle.accent2 ?? secStyle?.accent2) && { accent2: bStyle.accent2 ?? secStyle?.accent2 }),
-                ...(bStyle.headFamily && { headFamily: bStyle.headFamily }),
-                ...(bStyle.bodyFamily && { bodyFamily: bStyle.bodyFamily }),
+                ...(actPanelEnd && { panelEnd: actPanelEnd }),
+                ...(actText && { text: actText }),
+                ...(actMuted && { muted: actMuted }),
+                ...(actHead && { headFamily: actHead }),
+                ...(actBody && { bodyFamily: actBody }),
               }
             : undefined;
           const tokenResolved = resolveSceneTokens(baseSpec, tokenDesign, actProfile);
@@ -733,6 +788,14 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           const prevClip = placed[placed.indexOf(next) - 1]!;
           if (b.type === 'matchcut') {
             out = [{ op: 'matchcut', fromClip: prevClip.clip.id, toClip: next.clip.id, mode: 'feature', d: b.d ?? 0.12 }];
+          } else if (b.type === 'jcut') {
+            const jd = Math.min(5, Math.max(0.05, b.d ?? 0.35));
+            out = [{ op: 'jcut', clip: next.clip.id, d: jd }];
+            appendNote(res, `J-cut audio bridge ${jd}s into ${next.clip.id}`);
+          } else if (b.type === 'lcut') {
+            const ld = Math.min(5, Math.max(0.05, b.d ?? 0.35));
+            out = [{ op: 'lcut', clip: prevClip.clip.id, d: ld }];
+            appendNote(res, `L-cut audio tail ${ld}s from ${prevClip.clip.id}`);
           } else {
             out = [{ op: 'transition', clip: next.clip.id, type: b.type ?? 'fade', ...(b.d && { d: b.d }), ...(b.ease && { ease: b.ease }), ...(b.feather !== undefined && { feather: b.feather }), ...(b.bumperColor && { bumperColor: b.bumperColor }) }];
           }

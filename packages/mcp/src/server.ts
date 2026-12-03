@@ -244,10 +244,21 @@ export class McpServer {
         const result = await api.doctor({ models: args.models as boolean, install: args.install as string[], confirm: args.confirm as boolean });
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       }
+      if (name === 'video_help') {
+        const result = api.help((args.topic as string) ?? 'workflow', Boolean(args.schema), {
+          ...(typeof args.need === 'string' && { need: args.need }),
+          ...(typeof args.genre === 'string' && { genre: args.genre }),
+          ...(typeof args.stage === 'string' && { stage: args.stage }),
+          ...(typeof args.beat === 'string' && { beat: args.beat }),
+          ...(typeof args.max === 'number' && { max: args.max }),
+        });
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      }
       const projectDir = await resolveContainedPath((args.project as string) ?? '.', this.allowedRoots, 'project');
       const ctx: api.Ctx = {
         project: projectDir,
         detail,
+        actor: 'agent',
         projectRoots: this.allowedRoots,
         mediaRoots: [projectDir, ...this.allowedRoots, ...this.mediaRoots],
         outRoots: [projectDir],

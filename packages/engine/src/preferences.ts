@@ -1,16 +1,16 @@
 /**
- * Phase 20 — Transparent, user-controlled creative preference learning & customization.
+ * Phase 20 — Transparent, human-governed creative preference learning & customization.
  *
  * Builds cleanly on top of FRAME's house profiles:
  *  - Covers 9 explicit editorial domains: typography, identity, captions, motion, rhythm,
  *    music, composition, restraint, and reference styling.
- *  - Learns from BOTH approved AND rejected creative decisions.
- *  - Never permanently promotes a preference from a single production unless explicitly
- *    edited/confirmed (`promote: true` or `updatePreferences`); automatic promotion requires
- *    `MIN_CONFIRMATIONS` (2) independent productions without rejection conflicts.
- *  - Every active setting, pending candidate, and rejection record stays inspectable,
- *    editable, and losslessly reversible via revision snapshots (`revertPreferences` / `resetPreferences`).
- *  - Zero telemetry or external uploads.
+ *  - Strictly separates autonomous agent recommendations from authenticated human decisions.
+ *  - NEVER auto-promotes agent recommendations into permanent active defaults — even after multiple
+ *    autonomous runs reaching `MIN_CONFIRMATIONS`. Active preference mutation, promotion, direct
+ *    updates, reverts, resets, and quarantine restoration require `actor: 'human'` + `humanConfirmed: true`
+ *    (e.g. CLI operator approval outside MCP tool calls).
+ *  - Every active setting, pending recommendation, rejection record, and human decision stays inspectable,
+ *    editable, and losslessly reversible via revision snapshots.
  */
 import path from 'node:path';
 import { assertSafeId, readJsonOr, writeJson, TmepError } from '../../core/src/index.ts';
@@ -18,6 +18,7 @@ import type { Constraints, CaptionConstraint } from '../../story/src/director.ts
 
 export const PREFERENCES_SCHEMA = 'frame.preferences/1';
 export const MIN_CONFIRMATIONS = 2;
+export type PreferenceActor = 'agent' | 'human';
 
 export const PREFERENCE_DOMAINS = [
   'typography',
@@ -46,6 +47,8 @@ export interface PreferenceCandidate {
   approvals: string[];
   rejections: string[];
   status: 'pending' | 'active' | 'rejected';
+  origin?: 'agent-recommendation' | 'human-decision';
+  readyForHumanReview?: boolean;
   updatedAt: string;
 }
 
@@ -58,6 +61,15 @@ export interface RejectedPreference {
   at: string;
 }
 
+export interface HumanPreferenceDecision {
+  id: string;
+  at: string;
+  method: 'cli' | 'api-human';
+  keys: string[];
+  productionId?: string;
+  note?: string;
+}
+
 export type ActivePreferences = Partial<Record<PreferenceDomain, Record<string, unknown>>>;
 
 export interface PreferenceHistoryEntry {
@@ -66,6 +78,14 @@ export interface PreferenceHistoryEntry {
   event: string;
   active: ActivePreferences;
   rejected: RejectedPreference[];
+}
+
+export interface QuarantinedPreferencesBatch {
+  id: string;
+  productionId: string;
+  at: string;
+  reason: string;
+  entries: PreferenceCandidate[];
 }
 
 export interface PreferenceStore {
@@ -77,6 +97,8 @@ export interface PreferenceStore {
   active: ActivePreferences;
   candidates: PreferenceCandidate[];
   rejected: RejectedPreference[];
+  humanDecisions?: HumanPreferenceDecision[];
+  quarantined?: QuarantinedPreferencesBatch[];
   history: PreferenceHistoryEntry[];
 }
 
@@ -85,6 +107,16 @@ const prefPath = (root: string, name = 'default') => {
   assertSafeId(name, 'preference profile name');
   return path.join(root, '.tmep', 'preferences', `${name}.json`);
 };
+
+function assertHumanAuthority(actor: PreferenceActor | undefined, humanConfirmed: boolean | undefined, actionDesc: string): void {
+  if (actor !== 'human' || humanConfirmed !== true) {
+    throw new TmepError(
+      'E_SECURITY',
+      `${actionDesc} requires an authenticated human confirmation (CLI or human session); autonomous agents cannot self-confirm preference promotion or alter active defaults`,
+      'inspect pending recommendations first, then confirm explicitly outside MCP via CLI (`frame preferences confirm --yes`) or an authenticated human session',
+    );
+  }
+}
 
 function emptyStore(name: string): PreferenceStore {
   return {
@@ -96,6 +128,7 @@ function emptyStore(name: string): PreferenceStore {
     active: {},
     candidates: [],
     rejected: [],
+    humanDecisions: [],
     history: [],
   };
 }
@@ -118,7 +151,11 @@ export async function loadPreferenceStore(root: string, name = 'default'): Promi
   return loaded && loaded.schema === PREFERENCES_SCHEMA ? loaded : emptyStore(name);
 }
 
-/** Record approved or rejected creative decisions cleanly. Single-production approvals stay `pending` until confirmed across `minConfirmations` productions unless `promote: true`. */
+/**
+ * Record creative preference decisions.
+ * Agent approvals ONLY create or reinforce pending `agent-recommendation` candidates (even across multiple runs).
+ * Promoting any preference to `active` requires explicit authenticated `actor: 'human'` + `humanConfirmed: true`.
+ */
 export async function recordPreferenceDecisions(
   root: string,
   inp: {
@@ -127,18 +164,28 @@ export async function recordPreferenceDecisions(
     decision: 'approve' | 'reject';
     entries: PreferenceObservation[];
     promote?: boolean;
+    humanConfirmed?: boolean;
+    actor?: PreferenceActor;
+    method?: 'cli' | 'api-human';
   },
 ): Promise<{
   store: PreferenceStore;
   promoted: PreferenceObservation[];
   pending: PreferenceObservation[];
+  awaitingHumanConfirmation: PreferenceObservation[];
   rejected: PreferenceObservation[];
 }> {
+  const actor: PreferenceActor = inp.actor ?? 'agent';
+  if (inp.promote || inp.humanConfirmed) {
+    assertHumanAuthority(actor, inp.humanConfirmed, 'preference promotion');
+  }
+  const canPromote = Boolean(inp.promote && actor === 'human' && inp.humanConfirmed === true);
   const name = inp.name ?? 'default';
   const store = await loadPreferenceStore(root, name);
   const now = new Date().toISOString();
   const promoted: PreferenceObservation[] = [];
   const pending: PreferenceObservation[] = [];
+  const awaitingHumanConfirmation: PreferenceObservation[] = [];
   const rejectedOut: PreferenceObservation[] = [];
 
   for (const item of inp.entries) {
@@ -148,17 +195,16 @@ export async function recordPreferenceDecisions(
     if (!item.key || item.value === undefined) continue;
 
     if (inp.decision === 'reject') {
-      // Remove from active if matching this value
       const dom = store.active[item.domain];
       if (dom && sameValue(dom[item.key], item.value)) {
         delete dom[item.key];
         if (!Object.keys(dom).length) delete store.active[item.domain];
       }
-      // Update or add candidate rejection state
       for (const c of store.candidates) {
         if (c.domain === item.domain && c.key === item.key && sameValue(c.value, item.value)) {
           if (!c.rejections.includes(inp.productionId)) c.rejections.push(inp.productionId);
           c.status = 'rejected';
+          c.readyForHumanReview = false;
           c.updatedAt = now;
         }
       }
@@ -178,13 +224,12 @@ export async function recordPreferenceDecisions(
     }
 
     // decision === 'approve'
-    // Respect explicit prior rejections unless explicitly promoted by the user
     const priorRejected = store.rejected.some((r) => r.domain === item.domain && r.key === item.key && sameValue(r.value, item.value));
-    if (priorRejected && !inp.promote) {
+    if (priorRejected && !canPromote) {
       pending.push(item);
       continue;
     }
-    if (priorRejected && inp.promote) {
+    if (priorRejected && canPromote) {
       store.rejected = store.rejected.filter((r) => !(r.domain === item.domain && r.key === item.key && sameValue(r.value, item.value)));
     }
 
@@ -197,39 +242,117 @@ export async function recordPreferenceDecisions(
         approvals: [inp.productionId],
         rejections: [],
         status: 'pending',
+        origin: canPromote ? 'human-decision' : 'agent-recommendation',
+        readyForHumanReview: false,
         updatedAt: now,
       };
       store.candidates.push(cand);
     } else {
       if (!cand.approvals.includes(inp.productionId)) cand.approvals.push(inp.productionId);
+      if (cand.status !== 'active') cand.origin = canPromote ? 'human-decision' : (cand.origin ?? 'agent-recommendation');
       cand.updatedAt = now;
     }
 
-    if (inp.promote || cand.approvals.length >= store.minConfirmations) {
+    if (canPromote) {
       cand.status = 'active';
+      cand.origin = 'human-decision';
+      cand.readyForHumanReview = false;
       const dom = (store.active[item.domain] ??= {});
       dom[item.key] = item.value;
       promoted.push(item);
     } else {
+      cand.status = cand.status === 'active' && actor === 'human' ? 'active' : 'pending';
+      cand.origin = 'agent-recommendation';
+      cand.readyForHumanReview = cand.approvals.length >= store.minConfirmations;
       pending.push(item);
+      if (cand.readyForHumanReview) awaitingHumanConfirmation.push(item);
     }
+  }
+
+  if (canPromote && promoted.length) {
+    store.humanDecisions = [
+      ...(store.humanDecisions ?? []),
+      {
+        id: `hd-${Date.now().toString(36)}`,
+        at: now,
+        method: inp.method ?? 'api-human',
+        keys: promoted.map((x) => `${x.domain}.${x.key}`),
+        productionId: inp.productionId,
+        note: 'authenticated human promotion',
+      },
+    ].slice(-50);
   }
 
   pushHistory(
     store,
-    `${inp.decision} (${inp.productionId}): ${promoted.length} promoted, ${pending.length} pending, ${rejectedOut.length} rejected`,
+    `${inp.decision} (${inp.productionId}, ${actor}): ${promoted.length} promoted, ${pending.length} pending, ${rejectedOut.length} rejected`,
   );
   await writeJson(prefPath(root, name), store, false);
-  return { store, promoted, pending, rejected: rejectedOut };
+  return { store, promoted, pending, awaitingHumanConfirmation, rejected: rejectedOut };
 }
 
-/** Directly edit active preferences (always creates a reversible history checkpoint). */
-export async function updatePreferences(
+/** Explicitly confirm and promote pending agent recommendations under authenticated human authority. */
+export async function confirmHumanPreferences(
   root: string,
-  inp: { name?: string; patch: ActivePreferences; note?: string },
-): Promise<PreferenceStore> {
+  inp: {
+    name?: string;
+    entries?: { domain: PreferenceDomain; key: string }[];
+    productionId?: string;
+    allReady?: boolean;
+    actor?: PreferenceActor;
+    humanConfirmed?: boolean;
+    method?: 'cli' | 'api-human';
+    note?: string;
+  },
+): Promise<{ store: PreferenceStore; promoted: PreferenceCandidate[] }> {
+  assertHumanAuthority(inp.actor, inp.humanConfirmed, 'confirming recommended preferences');
   const name = inp.name ?? 'default';
   const store = await loadPreferenceStore(root, name);
+  const now = new Date().toISOString();
+  const promoted: PreferenceCandidate[] = [];
+  for (const cand of store.candidates) {
+    if (cand.status !== 'pending') continue;
+    const matchEntry = inp.entries?.some((e) => e.domain === cand.domain && e.key === cand.key);
+    const matchProd = inp.productionId ? cand.approvals.includes(inp.productionId) : false;
+    const matchReady = inp.allReady && cand.approvals.length >= store.minConfirmations;
+    if (!matchEntry && !matchProd && !matchReady) continue;
+    cand.status = 'active';
+    cand.origin = 'human-decision';
+    cand.readyForHumanReview = false;
+    cand.updatedAt = now;
+    const dom = (store.active[cand.domain] ??= {});
+    dom[cand.key] = cand.value;
+    store.rejected = store.rejected.filter((r) => !(r.domain === cand.domain && r.key === cand.key && sameValue(r.value, cand.value)));
+    promoted.push(cand);
+  }
+  if (!promoted.length) {
+    throw new TmepError('E_NOT_FOUND', 'no matching pending recommendation found to confirm');
+  }
+  store.humanDecisions = [
+    ...(store.humanDecisions ?? []),
+    {
+      id: `hd-${Date.now().toString(36)}`,
+      at: now,
+      method: inp.method ?? 'cli',
+      keys: promoted.map((x) => `${x.domain}.${x.key}`),
+      ...(inp.productionId && { productionId: inp.productionId }),
+      ...(inp.note && { note: inp.note }),
+    },
+  ].slice(-50);
+  pushHistory(store, `human confirmed ${promoted.length} recommendation(s)`);
+  await writeJson(prefPath(root, name), store, false);
+  return { store, promoted };
+}
+
+/** Directly edit active preferences (requires authenticated human authority; creates a reversible checkpoint). */
+export async function updatePreferences(
+  root: string,
+  inp: { name?: string; patch: ActivePreferences; note?: string; actor?: PreferenceActor; humanConfirmed?: boolean; method?: 'cli' | 'api-human' },
+): Promise<PreferenceStore> {
+  assertHumanAuthority(inp.actor, inp.humanConfirmed, 'updating active preferences');
+  const name = inp.name ?? 'default';
+  const store = await loadPreferenceStore(root, name);
+  const changedKeys: string[] = [];
   for (const [rawDomain, fields] of Object.entries(inp.patch)) {
     const domain = rawDomain as PreferenceDomain;
     if (!PREFERENCE_DOMAINS.includes(domain)) {
@@ -238,16 +361,20 @@ export async function updatePreferences(
     if (!fields || typeof fields !== 'object') continue;
     const target = (store.active[domain] ??= {});
     for (const [k, v] of Object.entries(fields)) {
+      changedKeys.push(`${domain}.${k}`);
       if (v === null || v === undefined) delete target[k];
       else {
         target[k] = v;
-        // Clear matching prior rejection since user explicitly set this preference
         store.rejected = store.rejected.filter((r) => !(r.domain === domain && r.key === k && sameValue(r.value, v)));
       }
     }
     if (!Object.keys(target).length) delete store.active[domain];
   }
-  pushHistory(store, inp.note ?? `manual edit (${Object.keys(inp.patch).join(', ')})`);
+  store.humanDecisions = [
+    ...(store.humanDecisions ?? []),
+    { id: `hd-${Date.now().toString(36)}`, at: new Date().toISOString(), method: inp.method ?? 'api-human', keys: changedKeys, ...(inp.note && { note: inp.note }) },
+  ].slice(-50);
+  pushHistory(store, inp.note ?? `human edit (${Object.keys(inp.patch).join(', ')})`);
   await writeJson(prefPath(root, name), store, false);
   return store;
 }
@@ -255,8 +382,9 @@ export async function updatePreferences(
 /** Revert active + rejected preferences to a specific prior revision or `steps` back. */
 export async function revertPreferences(
   root: string,
-  inp: { name?: string; rev?: number; steps?: number },
+  inp: { name?: string; rev?: number; steps?: number; actor?: PreferenceActor; humanConfirmed?: boolean },
 ): Promise<PreferenceStore> {
+  assertHumanAuthority(inp.actor, inp.humanConfirmed, 'reverting preferences');
   const name = inp.name ?? 'default';
   const store = await loadPreferenceStore(root, name);
   if (!store.history.length) throw new TmepError('E_STATE', `preference profile "${name}" has no prior revisions to revert to`);
@@ -277,7 +405,13 @@ export async function revertPreferences(
 }
 
 /** Reset active preferences and rejections cleanly (preserving history so reset itself can be undone). */
-export async function resetPreferences(root: string, name = 'default'): Promise<PreferenceStore> {
+export async function resetPreferences(
+  root: string,
+  nameOrInp: string | { name?: string; actor?: PreferenceActor; humanConfirmed?: boolean } = 'default',
+): Promise<PreferenceStore> {
+  const opts = typeof nameOrInp === 'string' ? { name: nameOrInp } : nameOrInp;
+  assertHumanAuthority(opts.actor, opts.humanConfirmed, 'resetting preferences');
+  const name = opts.name ?? 'default';
   const store = await loadPreferenceStore(root, name);
   store.active = {};
   store.candidates = [];
@@ -285,6 +419,76 @@ export async function resetPreferences(root: string, name = 'default'): Promise<
   pushHistory(store, 'reset preferences');
   await writeJson(prefPath(root, name), store, false);
   return store;
+}
+
+/**
+ * Reversibly quarantine active preferences whose candidate approvals came solely from an unconfirmed
+ * or rejected production (e.g. an autonomous agent bypassing minConfirmations). Restores previous active
+ * cleanliness while keeping the quarantined snapshot inside `store.quarantined` and `store.history`.
+ */
+export async function quarantinePreferences(
+  root: string,
+  inp: { name?: string; productionId: string; reason?: string },
+): Promise<{ store: PreferenceStore; quarantinedCount: number; batchId: string }> {
+  const name = inp.name ?? 'default';
+  const store = await loadPreferenceStore(root, name);
+  const now = new Date().toISOString();
+  const reason = inp.reason ?? `quarantined unconfirmed promotion from ${inp.productionId}`;
+  const moved: PreferenceCandidate[] = [];
+  for (const cand of store.candidates) {
+    const soleSource = cand.approvals.includes(inp.productionId) && cand.approvals.length < store.minConfirmations;
+    const onlyProd = cand.approvals.length === 1 && cand.approvals[0] === inp.productionId;
+    if (!soleSource && !onlyProd) continue;
+    const dom = store.active[cand.domain];
+    if (dom && sameValue(dom[cand.key], cand.value)) {
+      delete dom[cand.key];
+      if (!Object.keys(dom).length) delete store.active[cand.domain];
+    }
+    moved.push(structuredClone(cand));
+    if (cand.status === 'active') cand.status = 'pending';
+    cand.updatedAt = now;
+  }
+  const batchId = `q-${Date.now().toString(36)}`;
+  if (moved.length) {
+    store.quarantined = [
+      ...(store.quarantined ?? []),
+      { id: batchId, productionId: inp.productionId, at: now, reason, entries: moved },
+    ].slice(-20);
+    pushHistory(store, `quarantined ${moved.length} setting(s) from ${inp.productionId}: ${reason}`);
+    await writeJson(prefPath(root, name), store, false);
+  }
+  return { store, quarantinedCount: moved.length, batchId };
+}
+
+/** Restore a previously quarantined preference batch (authenticated human confirmation required). */
+export async function restoreQuarantinedPreferences(
+  root: string,
+  inp: { name?: string; batchId?: string; humanConfirmed?: boolean; actor?: PreferenceActor; method?: 'cli' | 'api-human' },
+): Promise<{ store: PreferenceStore; restoredCount: number }> {
+  assertHumanAuthority(inp.actor, inp.humanConfirmed, 'restoring quarantined preferences');
+  const name = inp.name ?? 'default';
+  const store = await loadPreferenceStore(root, name);
+  const qList = store.quarantined ?? [];
+  const batch = inp.batchId ? qList.find((b) => b.id === inp.batchId) : qList.at(-1);
+  if (!batch) throw new TmepError('E_NOT_FOUND', `quarantined batch ${inp.batchId ?? '(latest)'} not found`);
+  for (const item of batch.entries) {
+    const dom = (store.active[item.domain] ??= {});
+    dom[item.key] = item.value;
+    const cand = store.candidates.find((c) => c.domain === item.domain && c.key === item.key && sameValue(c.value, item.value));
+    if (cand) {
+      cand.status = 'active';
+      cand.origin = 'human-decision';
+      cand.readyForHumanReview = false;
+    }
+  }
+  store.quarantined = qList.filter((b) => b.id !== batch.id);
+  store.humanDecisions = [
+    ...(store.humanDecisions ?? []),
+    { id: `hd-${Date.now().toString(36)}`, at: new Date().toISOString(), method: inp.method ?? 'api-human', keys: batch.entries.map((e) => `${e.domain}.${e.key}`), productionId: batch.productionId, note: `restored quarantine batch ${batch.id}` },
+  ].slice(-50);
+  pushHistory(store, `human restored quarantined batch ${batch.id} (${batch.entries.length} entries)`);
+  await writeJson(prefPath(root, name), store, false);
+  return { store, restoredCount: batch.entries.length };
 }
 
 /** Extract preference signals across the 9 domains from a completed/reviewed production without mutating active state. */

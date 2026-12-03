@@ -3,16 +3,20 @@
  * Every function takes a small input object, does the heavy work locally, persists
  * results to the project, and returns a compact, detail-shaped object.
  */
-import { creativeCritique } from '../../render/src/creative-qa.ts';
+import { creativeCritique, type ReviewEvidence, type ReviewerKind, type InspectedFrameEvidence } from '../../render/src/creative-qa.ts';
 import { loadSkillManifest, recommendSkills } from './skills-router.ts';
 import {
   PREFERENCE_DOMAINS,
   loadPreferenceStore,
   recordPreferenceDecisions,
+  confirmHumanPreferences,
   updatePreferences,
   revertPreferences,
   resetPreferences,
+  quarantinePreferences,
+  restoreQuarantinedPreferences,
   type ActivePreferences,
+  type PreferenceActor,
   type PreferenceDomain,
   type PreferenceObservation,
 } from './preferences.ts';
@@ -102,9 +106,68 @@ import { startJob, waitJob, cancelJob, jobView, readJob } from '../../render/src
 export interface Ctx {
   project: string;
   detail: Detail;
+  actor?: PreferenceActor;
   projectRoots?: string[];
   mediaRoots?: string[];
   outRoots?: string[];
+}
+
+export async function verifyReviewEvidence(
+  p: Project,
+  ctx: Ctx,
+  raw: Partial<ReviewEvidence> | undefined,
+): Promise<(ReviewEvidence & { verifiedFramesCount: number }) | undefined> {
+  if (!raw || !Array.isArray(raw.inspectedFrames)) return undefined;
+  const actor = ctx.actor ?? 'agent';
+  const kind: ReviewerKind = raw.reviewerKind === 'human' || raw.reviewerKind === 'independent-critic' ? raw.reviewerKind : 'agent-self-review';
+  if (actor === 'agent' && kind === 'human') {
+    throw new TmepError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
+  }
+  const verified: InspectedFrameEvidence[] = [];
+  for (const item of raw.inspectedFrames.slice(0, 24)) {
+    if (!item || typeof item.path !== 'string' || !item.path.trim()) continue;
+    const obs = typeof item.observation === 'string' ? item.observation.trim() : '';
+    let resolved: string | undefined;
+    try {
+      resolved = await resolveSafePath(item.path, p.root, ctx.outRoots ?? [p.root], 'inspected frame');
+    } catch {
+      resolved = undefined;
+    }
+    let onDisk = false;
+    let bytes = 0;
+    let fileSha = '';
+    if (resolved && /\.(png|jpe?g|webp)$/i.test(resolved)) {
+      try {
+        const buf = await fsp.readFile(resolved);
+        bytes = buf.byteLength;
+        fileSha = sha256(buf);
+        const shaOk = !item.sha256 || item.sha256 === fileSha;
+        onDisk = bytes >= 512 && shaOk && obs.length >= 8;
+      } catch {
+        onDisk = false;
+      }
+    }
+    verified.push({
+      path: resolved ? path.relative(p.root, resolved).replace(/\\/g, '/') : item.path,
+      ...(typeof item.time === 'number' && { time: item.time }),
+      observation: obs,
+      bytes,
+      ...(fileSha && { sha256: fileSha }),
+      verifiedOnDisk: onDisk,
+    });
+  }
+  const verifiedFramesCount = verified.filter((f) => f.verifiedOnDisk).length;
+  return {
+    reviewerKind: kind,
+    inspectedFrames: verified,
+    verifiedFramesCount,
+    ...(typeof raw.findingsCount === 'number' && { findingsCount: raw.findingsCount }),
+    ...(raw.verdict && { verdict: raw.verdict }),
+    ...(typeof raw.summary === 'string' && raw.summary.trim() && { summary: raw.summary.trim().slice(0, 500) }),
+    ...(typeof raw.recordedAt === 'string' && { recordedAt: raw.recordedAt }),
+    ...(typeof raw.rev === 'number' && { rev: raw.rev }),
+    ...(raw.reviewSource && { reviewSource: raw.reviewSource }),
+  };
 }
 
 export async function resolveSafePath(raw: string, base: string, roots: string[] | undefined, label: string): Promise<string> {
@@ -968,16 +1031,36 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; from?: number; to?: number; find?: string; max?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
-    if (!inp.asset) throw new TmepError('E_INPUT', `inspect ${inp.what} needs asset`, 'e.g. {what:"brief", asset:"v1", task:"informative"}');
+    const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
     if (inp.what === 'brief' && !(BRIEF_TASKS as readonly string[]).includes(task)) throw new TmepError('E_INPUT', `unknown brief task "${inp.task}"`, `task: ${BRIEF_TASKS.join('|')}`);
-    const p = await openProject(ctx.project, false);
+    const segLimit = Math.min(24, Math.max(1, inp.maxSegments ?? inp.max ?? 6));
+    const batchIds = inp.assets?.length
+      ? inp.assets
+      : (!inp.asset && inp.what === 'brief')
+        ? (await p.assets()).filter((a) => a.kind === 'video').map((a) => a.id)
+        : undefined;
+    if (!inp.asset && !inp.assets?.length && inp.what === 'brief' && batchIds && batchIds.length === 0) {
+      return { ok: 1, briefs: [] };
+    }
+    if (batchIds?.length && !inp.asset) {
+      const trs = await transcriptsFor(p, batchIds);
+      const out: Record<string, unknown>[] = [];
+      for (const sid of batchIds) {
+        const { analysis, cached } = await footageAnalysis(p, { asset: sid, faces: inp.faces, ocr: inp.ocr, temporalText: inp.temporalText, semantic: inp.semantic, gestures: inp.gestures, force: inp.force, maxSeconds: inp.maxSeconds });
+        out.push(inp.what === 'footage'
+          ? { asset: sid, ...footageSummary(analysis, cached, ctx.detail) }
+          : { asset: sid, ...(cached && { cached: true }), ...editingBrief(analysis, task, trs[sid] ?? [], segLimit) });
+      }
+      return { ok: 1, ...(inp.what === 'brief' ? { briefs: out } : { analyses: out }) };
+    }
+    if (!inp.asset) throw new TmepError('E_INPUT', `inspect ${inp.what} needs asset or assets[]`, 'e.g. {what:"brief", asset:"v1", task:"informative"}');
     const { analysis, cached } = await footageAnalysis(p, { asset: inp.asset, faces: inp.faces, ocr: inp.ocr, temporalText: inp.temporalText, semantic: inp.semantic, gestures: inp.gestures, force: inp.force, maxSeconds: inp.maxSeconds });
     if (inp.what === 'footage') return footageSummary(analysis, cached, ctx.detail);
     const words = (await transcriptsFor(p, [inp.asset]))[inp.asset] ?? [];
-    return { ok: 1, ...(cached && { cached: true }), ...editingBrief(analysis, task, words, Math.min(12, Math.max(1, inp.max ?? 6))) };
+    return { ok: 1, ...(cached && { cached: true }), ...editingBrief(analysis, task, words, segLimit) };
   }
   if (inp.what === 'library' && ['add', 'licence', 'verify'].includes(String((inp as { action?: string }).action))) throw new TmepError('E_INPUT', 'inspect is read-only: add assets with video_import {library:{…}}; licence/verify via the CLI (tmep library licence|verify)');
   if (inp.what === 'library') { const x = inp as { action?: LibraryInput['action']; kind?: string; minScore?: number; product?: string; like?: string; at?: number }; return library(ctx, { action: x.action ?? 'list', query: inp.find, kind: x.kind, max: inp.max, asset: inp.asset, minScore: x.minScore, product: x.product, like: x.like, at: x.at }); }
@@ -1048,6 +1131,23 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
         { settings: tl.settings, captions: tl.captions, ...(tl.scenes?.length && { sceneSpecs: tl.scenes }) });
     }
     case 'transcript': {
+      if (inp.assets?.length && !inp.asset) {
+        const trs = await transcriptsFor(p, inp.assets);
+        const maxPerAsset = inp.max ?? 400;
+        const transcripts = Object.fromEntries(inp.assets.map((sid) => {
+          const ws = trs[sid] ?? [];
+          const lines: string[] = [];
+          let used = 0;
+          for (const s of sentences(ws)) {
+            const line = `${r2(s.s)} ${s.text}`;
+            used += line.length + 1;
+            if (used > maxPerAsset) break;
+            lines.push(line);
+          }
+          return [sid, lines];
+        }));
+        return { of: inp.assets, transcripts };
+      }
       let words: { w: string; s: number; e: number; k?: number }[];
       let label: string;
       if (inp.asset) {
@@ -1232,7 +1332,8 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const findings = [...report.findings, ...extra, ...ed.findings];
       const objective = report.defects + ed.summary.objective;
       const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
-      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size, ...(inp.genre && { genre: inp.genre }), hasPresenter }) };
+      const verifiedReview = await verifyReviewEvidence(p, ctx, inp.reviewEvidence);
+      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size, ...(inp.genre && { genre: inp.genre }), hasPresenter, externalReviewCompleted: inp.externalReviewCompleted, ...(verifiedReview && { reviewEvidence: verifiedReview }) }) };
     }
     case 'review': {
       const tl = await p.timeline(inp.rev);
@@ -1242,8 +1343,17 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; fr
       const sceneMids = (tl.scenes ?? []).flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [r2((a + b) / 2)]; } catch { return []; } });
       const cutEdges = placed.slice(1).flatMap((x) => [r2(Math.max(0, x.start - 0.3)), r2(Math.min(dur - 0.05, x.start + 0.3))]);
       const rawTimes = [0.1, ...sceneMids, ...cutEdges, r2(dur * 0.5), r2(Math.max(0, dur - 0.5))].sort((a, b) => a - b);
-      const timestamps: number[] = [];
+      let timestamps: number[] = [];
       for (const t of rawTimes) if (!timestamps.some((x) => Math.abs(x - t) < 0.45)) timestamps.push(t);
+      const frameCap = inp.maxFrames ?? inp.max;
+      if (frameCap && frameCap >= 1 && timestamps.length > frameCap) {
+        if (frameCap === 1) timestamps = [timestamps[0]!];
+        else {
+          const picked: number[] = [];
+          for (let i = 0; i < frameCap; i++) picked.push(timestamps[Math.round((i * (timestamps.length - 1)) / (frameCap - 1))]!);
+          timestamps = [...new Set(picked)];
+        }
+      }
       let videoPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'review file') : undefined;
       if (!videoPath) {
         const tmpOut = path.join(p.root, '.tmep', 'review', `r${inp.rev ?? (await p.manifest()).head}.mp4`);
@@ -1308,9 +1418,22 @@ export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { ran
     safeOut = await resolveSafePath(inp.out, ctx.project, ctx.outRoots, 'render output');
   }
   const cachedAnalyses = tl.captions.style !== 'none' ? await cachedFootage(p, tl.clips.map((c) => c.src)) : new Map();
-  const mainAnalysis = tl.clips[0] ? cachedAnalyses.get(tl.clips[0].src) : undefined;
+  const mainClip = tl.clips[0];
+  const mainAnalysis = mainClip ? cachedAnalyses.get(mainClip.src) : undefined;
   const pres = mainAnalysis?.inferred.presenter;
-  const measuredPresenter = pres && pres.confidence >= 0.4 ? (pres.headBox ?? pres) : (mainAnalysis ? gridPresenter(mainAnalysis) : undefined);
+  const rawPres = pres && pres.confidence >= 0.4 ? (pres.headBox ?? pres) : (mainAnalysis ? gridPresenter(mainAnalysis) : undefined);
+  const measuredPresenter = rawPres && mainClip && (mainClip.base ?? 1) > 1.001
+    ? (() => {
+        const z = mainClip.base!;
+        const fx = mainClip.focus?.x ?? 0.5, fy = mainClip.focus?.y ?? 0.45;
+        return {
+          x: Math.max(0.05, Math.min(0.95, fx + (rawPres.x - fx) * z)),
+          y: Math.max(0.05, Math.min(0.95, fy + (rawPres.y - fy) * z)),
+          w: Math.min(1, rawPres.w * z),
+          h: Math.min(1, rawPres.h * z),
+        };
+      })()
+    : rawPres;
   const reservePresenter = inp.reservePresenter ?? measuredPresenter;
   const opts: RenderOptions = { preview, range, quality: inp.quality, out: safeOut, alpha: inp.alpha, parallel: inp.parallel, encoder: inp.encoder, ...(reservePresenter && { reservePresenter }), ...(inp.memoryBudgetMB && { memoryBudgetMB: inp.memoryBudgetMB }) };
   if (!opts.out && !opts.alpha) opts.out = p.rendersPath(`r${rev}${preview ? '-preview' : ''}${range ? `-${range.map((x) => r2(x, inp.scene !== undefined ? 3 : 1)).join('-')}` : ''}.mp4`);
@@ -1341,8 +1464,8 @@ export async function status(ctx: Ctx, inp: { job: string; cancel?: boolean; wai
 }
 
 export interface PreferencesInput {
-  op?: 'get' | 'approve' | 'reject' | 'update' | 'revert' | 'reset';
-  action?: 'get' | 'approve' | 'reject' | 'update' | 'revert' | 'reset';
+  op?: 'get' | 'approve' | 'confirm' | 'reject' | 'update' | 'revert' | 'reset' | 'quarantine' | 'restore-quarantine';
+  action?: 'get' | 'approve' | 'confirm' | 'reject' | 'update' | 'revert' | 'reset' | 'quarantine' | 'restore-quarantine';
   profile?: string;
   name?: string;
   productionId?: string;
@@ -1354,18 +1477,23 @@ export interface PreferencesInput {
   value?: unknown;
   reason?: string;
   promote?: boolean;
+  humanConfirmed?: boolean;
+  allReady?: boolean;
+  batchId?: string;
   rev?: number;
   steps?: number;
   note?: string;
 }
 
-/** Shared handler for inspectable, editable, reversible 9-domain creative preferences. */
+/** Shared handler for inspectable, human-governed 9-domain creative preferences. */
 export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project, false, ctx.projectRoots);
   const op = inp.op ?? inp.action ?? 'get';
   const profile = inp.profile ?? inp.name ?? 'default';
+  const actor: PreferenceActor = ctx.actor ?? 'agent';
   if (op === 'get') {
     const store = await loadPreferenceStore(p.root, profile);
+    const recommendations = store.candidates.filter((c) => c.status === 'pending');
     return {
       ok: 1,
       action: 'preferences',
@@ -1375,9 +1503,50 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
       minConfirmations: store.minConfirmations,
       domains: PREFERENCE_DOMAINS,
       active: store.active,
-      pending: store.candidates.filter((c) => c.status === 'pending'),
+      pending: recommendations,
+      recommendations,
+      readyForHumanReview: recommendations.filter((c) => c.approvals.length >= store.minConfirmations),
       rejected: store.rejected,
+      humanDecisions: (store.humanDecisions ?? []).slice(-10),
+      ...(store.quarantined?.length && { quarantined: store.quarantined.map((b) => ({ id: b.id, productionId: b.productionId, count: b.entries.length, reason: b.reason, at: b.at })) }),
       history: store.history.slice(-10),
+    };
+  }
+  if (op === 'quarantine') {
+    const prodId = inp.productionId ?? inp.id;
+    if (!prodId) throw new TmepError('E_INPUT', 'preferences quarantine needs productionId / id');
+    const r = await quarantinePreferences(p.root, { name: profile, productionId: prodId, reason: inp.reason });
+    return { ok: 1, action: 'preferences', op: 'quarantine', profile: r.store.name, rev: r.store.rev, quarantinedCount: r.quarantinedCount, batchId: r.batchId, active: r.store.active };
+  }
+  if (op === 'restore-quarantine') {
+    const r = await restoreQuarantinedPreferences(p.root, { name: profile, batchId: inp.batchId, humanConfirmed: inp.humanConfirmed, actor, method: actor === 'human' ? 'cli' : 'api-human' });
+    return { ok: 1, action: 'preferences', op: 'restore-quarantine', profile: r.store.name, rev: r.store.rev, restoredCount: r.restoredCount, active: r.store.active };
+  }
+  if (op === 'confirm') {
+    const entries = inp.entries?.length
+      ? inp.entries.map((e) => ({ domain: e.domain, key: e.key }))
+      : inp.domain && inp.key
+        ? [{ domain: inp.domain as PreferenceDomain, key: inp.key }]
+        : undefined;
+    const r = await confirmHumanPreferences(p.root, {
+      name: profile,
+      entries,
+      productionId: inp.productionId ?? inp.id,
+      allReady: inp.allReady,
+      actor,
+      humanConfirmed: inp.humanConfirmed,
+      method: actor === 'human' ? 'cli' : 'api-human',
+      note: inp.note ?? inp.reason,
+    });
+    return {
+      ok: 1,
+      action: 'preferences',
+      op: 'confirm',
+      profile: r.store.name,
+      rev: r.store.rev,
+      confirmed: r.promoted.map((c) => `${c.domain}.${c.key}`),
+      active: r.store.active,
+      humanDecisions: (r.store.humanDecisions ?? []).slice(-10),
     };
   }
   if (op === 'approve' || op === 'reject') {
@@ -1395,6 +1564,9 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
       decision: op,
       entries,
       promote: inp.promote,
+      humanConfirmed: inp.humanConfirmed,
+      actor,
+      method: actor === 'human' ? 'cli' : 'api-human',
     });
     return {
       ok: 1,
@@ -1404,6 +1576,7 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
       rev: res.store.rev,
       promoted: res.promoted,
       pending: res.pending,
+      awaitingHumanConfirmation: res.awaitingHumanConfirmation,
       rejected: res.rejected,
       active: res.store.active,
     };
@@ -1411,27 +1584,39 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
   if (op === 'update') {
     const patch: ActivePreferences = inp.patch ?? (inp.domain && inp.key ? { [inp.domain as PreferenceDomain]: { [inp.key]: inp.value } } : {});
     if (!Object.keys(patch).length) throw new TmepError('E_INPUT', 'preferences update needs patch:{domain:{key:value}} or domain+key+value');
-    const store = await updatePreferences(p.root, { name: profile, patch, note: inp.note ?? inp.reason });
+    const store = await updatePreferences(p.root, { name: profile, patch, note: inp.note ?? inp.reason, actor, humanConfirmed: inp.humanConfirmed, method: actor === 'human' ? 'cli' : 'api-human' });
     return { ok: 1, action: 'preferences', op: 'update', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
   }
   if (op === 'revert') {
-    const store = await revertPreferences(p.root, { name: profile, rev: inp.rev, steps: inp.steps });
+    const store = await revertPreferences(p.root, { name: profile, rev: inp.rev, steps: inp.steps, actor, humanConfirmed: inp.humanConfirmed });
     return { ok: 1, action: 'preferences', op: 'revert', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
   }
   if (op === 'reset') {
-    const store = await resetPreferences(p.root, profile);
+    const store = await resetPreferences(p.root, { name: profile, actor, humanConfirmed: inp.humanConfirmed });
     return { ok: 1, action: 'preferences', op: 'reset', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
   }
-  throw new TmepError('E_INPUT', `unknown preferences op "${op}"`, 'op: get | approve | reject | update | revert | reset');
+  throw new TmepError('E_INPUT', `unknown preferences op "${op}"`, 'op: get | approve | confirm | reject | update | revert | reset | quarantine | restore-quarantine');
 }
 
 export { recommendSkills, loadSkillManifest };
 // ---------------------------------------------------------------- help (on-demand docs keep tool schemas tiny)
+const HELP_TOPIC_ALIASES: Record<string, string> = {
+  fonts: 'design',
+  font: 'design',
+  typography: 'design',
+  palette: 'design',
+  subtitles: 'captions',
+  skill: 'skills',
+  scenes: 'scene',
+  effects: 'motion',
+  transitions: 'motion',
+};
 export function help(
-  topic = 'workflow',
+  rawTopic = 'workflow',
   includeSchema = false,
   opts: { need?: string; genre?: string; stage?: string; beat?: string; max?: number } = {},
 ): Record<string, unknown> {
+  const topic = HELP_TOPIC_ALIASES[rawTopic.toLowerCase()] ?? rawTopic;
   switch (topic) {
     case 'skills': {
       if (opts.need || opts.genre || opts.stage || opts.beat) {
@@ -1496,7 +1681,7 @@ export function help(
         sizeTiers: ['auto', 'hero', 'headline', 'sub'],
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
         anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"}',
-        note: 'Fetch anchors via section:"script"; capture missing UI via action:"capture". Use beat kind:"compose" (automatic grid/split/stack) or kind:"scene" (help:"scene") for original graphics, kind:"matchcut" for feature-aligned cuts, camera push|pull|drift|punch|none for motivated motion, and inspect what:"audio|diarization|matchcut".',
+        note: 'Anchors: section:"script"; missing UI: action:"capture". Use beat kind:"compose"|"scene" (help:"scene"), kind:"matchcut", direction.camera motivated|punch|fixed, push|pull|drift|punch|none, inspect what:"audio|diarization|matchcut".',
         section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',
         captions: 'captions {engine:"canvas", motion pop|rise|reveal|phrase|none, highlight color|box|scale|none} for speech-locked animated captions (help topic captions)',
@@ -1531,7 +1716,7 @@ export function help(
         stages: ['ingest', 'intelligence', 'brief', 'strategy', 'roughcut', 'assets', 'motion', 'fine', 'finish', 'preview', 'inspect', 'correct', 'final'],
         genres: GENRES,
         sections: ['ask', 'decisions', 'quality', 'critique', 'routes', 'timeline', 'opportunities', 'semantics', 'visual-plan', 'camera', 'audio', 'requirements', 'temporal', 'chapters', 'selection', 'sources', 'longform', 'script', 'direction', 'stage:<name>'],
-        preferences: 'action:"preferences" op:get|approve|reject|update|revert|reset across 9 domains (typography,identity,captions,motion,rhythm,music,composition,restraint,reference); auto-promotion requires 2 approved productions',
+        preferences: 'action:"preferences" op:get|approve|confirm|reject|update|revert|reset|quarantine|restore-quarantine across 9 domains; autonomous approvals stay pending agent-recommendations until confirmed explicitly by human CLI (`frame preferences confirm --yes`) or human session',
       };
     case 'templates':
       return { templates: Object.fromEntries(Object.values(TEMPLATES).map((t) => [t.name, t.desc])) };

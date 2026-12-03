@@ -98,23 +98,41 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
       if (zero > Math.max(1, segment.length * 0.5)) approx = true;
       words.push(...segment);
     } else if (seg.text.trim()) {
+      const rawFrom = (seg.offsets?.from ?? 0) / 1000;
+      const rawTo = (seg.offsets?.to ?? 0) / 1000;
+      // Skip zero-span or negative-span segments (real whisper.cpp hallucinates these on noisy/ambient spans)
+      if (!Number.isFinite(rawFrom) || !Number.isFinite(rawTo) || rawFrom < 0 || rawTo <= rawFrom) continue;
+      const minStart = words.length ? r2(words.at(-1)!.e + 0.005, 3) : 0;
+      const segFrom = Math.max(rawFrom, minStart);
+      if (rawTo <= segFrom + 0.02) continue;
       approx = true;
-      words.push(...spreadWords(seg.text, seg.offsets.from / 1000, seg.offsets.to / 1000));
+      words.push(...spreadWords(seg.text, segFrom, rawTo));
     }
+  }
+  // Ensure strict monotonic start/end invariants for makeTranscript even on quantized boundaries.
+  for (let i = 1; i < words.length; i++) {
+    const prev = words[i - 1]!;
+    const cur = words[i]!;
+    if (cur.s <= prev.s) cur.s = r2(prev.s + 0.01, 3);
+    if (cur.e <= cur.s) cur.e = r2(cur.s + 0.01, 3);
   }
   return { lang: j.result?.language ?? 'und', words, approx };
 }
 
 /** Proportional word timing by character length (used only when no usable word times exist). */
 export function spreadWords(text: string, s: number, e: number): Word[] {
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) return [];
   const toks = text.trim().split(/\s+/).filter(Boolean);
+  if (!toks.length) return [];
   const total = toks.reduce((a, t) => a + t.length + 1, 0);
   const out: Word[] = [];
   let cur = s;
   for (const t of toks) {
     const d = ((e - s) * (t.length + 1)) / total;
-    out.push({ w: t, s: cur, e: cur + d * 0.92 });
-    cur += d;
+    const wStart = cur;
+    const wEnd = Math.max(wStart + 0.01, cur + d * 0.92);
+    out.push({ w: t, s: wStart, e: wEnd });
+    cur += Math.max(0.01, d);
   }
   return out;
 }

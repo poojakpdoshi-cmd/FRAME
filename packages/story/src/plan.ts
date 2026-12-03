@@ -53,7 +53,7 @@ const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest(
 export function planInputs(i: PlanInputs): Record<Dep, string> {
   const a = i.analysis;
   return {
-    footage: h({ v: a.provenance.map((p) => [p.analyzer, p.version]), shots: a.observed.shots.map((s) => [s.t0, s.t1]), m: a.inferred.moments.map((m) => m.t), sub: a.inferred.subjects, rf: a.inferred.reframe, q: a.observed.quality }),
+    footage: h({ v: (a.provenance ?? []).map((p) => [p.analyzer, p.version]), shots: a.observed.shots.map((s) => [s.t0, s.t1]), m: a.inferred.moments.map((m) => m.t), sub: a.inferred.subjects, rf: a.inferred.reframe, q: a.observed.quality }),
     transcript: h(i.words.map((w) => [w.w, w.s, w.e])),
     library: h(i.library.map((e) => [e.id, e.sha256, e.tags, e.licence, e.genuine])),
     format: h([i.ratio, i.task]),
@@ -218,7 +218,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
       }
     }
   }
-  if (inf.quietRegions.length) add({ kind: 'graphic-zone', ops: [], reason: 'regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)', evidence: inf.quietRegions.slice(0, 3).map((q) => `(${q.x}, ${q.y}) activity ${q.activity}`), confidence: 0.6, deps: ['footage'] });
+  if (inf.quietRegions?.length) add({ kind: 'graphic-zone', ops: [], reason: 'regions with least motion/detail and no subject: candidate places for graphics (used by footage-aware compile)', evidence: inf.quietRegions.slice(0, 3).map((q) => `(${q.x}, ${q.y}) activity ${q.activity}`), confidence: 0.6, deps: ['footage'] });
 
   // Subject-aware reframe for a different output aspect: a static centre when the subject stays put,
   // smooth follow keyframes (source time) when it travels.
@@ -239,8 +239,8 @@ export function buildPlan(i: PlanInputs): EditPlan {
 
   // Audio and colour: measured, conservative dialogue chain.
   if (a.asset.audio && i.words.length) add({ kind: 'audio', ops: [{ op: 'audio', hp: 80, eq: 'dialogue', deess: 0.2, comp: 'medium' }], reason: 'dialogue: clean 80 Hz HPF, dialogue EQ, gentle de-ess and compression', evidence: [`${i.words.length} transcribed words`], confidence: 0.7, deps: ['transcript'] });
-  const darkSec = a.observed.quality.filter((q) => q.flags.includes('dark')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
-  const overSec = a.observed.quality.filter((q) => q.flags.includes('overexposed')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
+  const darkSec = (a.observed.quality ?? []).filter((q) => q.flags.includes('dark')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
+  const overSec = (a.observed.quality ?? []).filter((q) => q.flags.includes('overexposed')).reduce((s, q) => { const sh = a.observed.shots.find((x) => x.id === q.shot)!; return s + sh.t1 - sh.t0; }, 0);
   if (darkSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: 0.3 }], reason: 'most of the source is dark', evidence: [`${r2(darkSec)} s of ${r2(i.dur)} s flagged dark (mean luma < 40)`], confidence: 0.6, deps: ['footage'] });
   else if (overSec > i.dur / 2) add({ kind: 'colour', ops: [{ op: 'color', exposure: -0.35, highlights: -0.45 }], reason: 'most of the source clips highlights', evidence: [`${r2(overSec)} s of ${r2(i.dur)} s flagged overexposed`], confidence: 0.6, deps: ['footage'] });
 
@@ -293,7 +293,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
   }
   const notes = [
     'every item is a proposal: override with accept/drop/ops; compile includes proposed and accepted items, never dropped ones',
-    ...(a.capabilities.semantic?.status !== 'ok' ? ['semantic layer not run: no subject-aware reframe or subject-based caption placement'] : []),
+    ...(a.capabilities?.semantic?.status !== 'ok' ? ['semantic layer not run: no subject-aware reframe or subject-based caption placement'] : []),
     ...(!i.words.length ? ['no transcript: no captions, graphics, assets or jump-cut items'] : []),
   ];
   return { schema: PLAN_SCHEMA, task: i.task, asset: i.asset, ratio: i.ratio, inputs: planInputs(i), baseRev: i.baseRev, items, requests, notes };

@@ -81,6 +81,7 @@ export const presetSchema = obj({
   platform: oneOf(['reels', 'shorts', 'tiktok', 'youtube', 'square', 'default'] as const).default('default'),
   profile: oneOf(Object.keys(STYLE_PROFILES) as [string, ...string[]]).default('editorial'),
   accent: color.optional(),
+  accent2: color.optional(),
   z: num({ int: true, min: -100, max: 100 }).default(9),
   /** Regions to keep clear (frame fractions, centre + size), e.g. a presenter's face or a product. */
   avoid: arr(region, { max: 8 }).default([]),
@@ -92,6 +93,9 @@ export const presetSchema = obj({
   headFamily: str({ min: 1, max: 80 }).optional(),
   bodyFamily: str({ min: 1, max: 80 }).optional(),
   panel: color.optional(),
+  panelEnd: color.optional(),
+  textColor: color.optional(),
+  mutedColor: color.optional(),
   energy: oneOf(['calm', 'balanced', 'energetic'] as const).default('balanced'),
   textMotion: oneOf(['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'] as const).default('auto'),
   sizeTier: oneOf(['auto', 'hero', 'title', 'label'] as const).default('auto'),
@@ -275,10 +279,25 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     P.ease = 'back';
   }
   if (inp.textMotion !== 'auto') P.textMotion = inp.textMotion;
+  const srgbLum = (hex: string) => {
+    const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+  };
+  const panelHex = inp.panel ? (inp.panel.length >= 9 ? inp.panel : `${inp.panel.slice(0, 7)}EB`) : undefined;
+  const panelEndHex = inp.panelEnd ? (inp.panelEnd.length >= 9 ? inp.panelEnd : `${inp.panelEnd.slice(0, 7)}F5`)
+    : inp.panel ? (inp.panel.length >= 9 ? inp.panel : `${inp.panel.slice(0, 7)}F5`) : undefined;
+  const adaptiveText = inp.panel && !inp.textColor
+    ? (srgbLum(inp.panel) > 0.36 ? { text: '#0F172A', muted: '#475569' } : { text: '#F8FAFC', muted: '#CBD5E1' })
+    : undefined;
   const pal = {
     ...P.palette,
-    ...(inp.panel ? { panel: `${inp.panel.slice(0, 7)}EB`, panelEnd: `${inp.panel.slice(0, 7)}F5` } : {}),
+    ...(panelHex && { panel: panelHex }),
+    ...(panelEndHex && { panelEnd: panelEndHex }),
+    ...(adaptiveText && { text: adaptiveText.text, muted: adaptiveText.muted }),
+    ...(inp.textColor && { text: inp.textColor }),
+    ...(inp.mutedColor && { muted: inp.mutedColor }),
     ...(inp.accent ? { accent: inp.accent, line: inp.accent } : {}),
+    ...(inp.accent2 && { accent2: inp.accent2 }),
   };
   const safe = SAFE[inp.platform]!;
   const corrections: PresetCorrection[] = [];
@@ -314,6 +333,43 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     if (r.overlap > 1e-6) corrections.push({ code: 'unavoidable-overlap', msg: `${what}: no position clears every reserved region (overlap ${(r.overlap * 100).toFixed(2)}% of frame)` });
     if (Math.hypot(r.box.x - targetPrefer.x, r.box.y - targetPrefer.y) > 0.02) corrections.push({ code: 'placement', msg: `${what} moved to (${r.box.x.toFixed(2)}, ${r.box.y.toFixed(2)}) to stay in the safe area and clear reserved regions` });
     return r.box;
+  };
+  const topEdge = area.y - area.h / 2;
+  const capTopGlobal = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.015 : area.y + area.h / 2;
+  const isCaptionProxy = (v: Box) => !!captionBand && Math.abs(v.y - captionBand.y) < 0.08 && Math.abs(v.h - captionBand.h) < 0.08 && Math.abs(v.w - captionBand.w) < 0.18;
+  const subjectAvoid = inp.avoid.filter((v) => v.h < 0.92 && !isCaptionProxy(v));
+  const subjTop = subjectAvoid.filter((v) => v.y > topEdge + 0.12).reduce((m, v) => Math.min(m, v.y - v.h / 2), Infinity);
+  const clearAboveGlobal = Number.isFinite(subjTop) ? subjTop - topEdge - 0.015 : Infinity;
+  const canPromoteFullscreen = inp.variant !== 'bare' && typeof inp.place !== 'object' && subjectAvoid.length > 0;
+  const placeOrPromote = (w: number, h: number, prefer: { x: number; y: number }, what: string, extraAvoid: Box[] = []) => {
+    if (inp.variant === 'fullscreen') {
+      return { box: placeBox(w, h, { x: area.x, y: (topEdge + capTopGlobal) / 2 }, area, captionBand ? [captionBand, ...extraAvoid] : extraAvoid).box, fullscreen: true };
+    }
+    const targetPrefer = preferPoint(prefer);
+    const r = placeBox(w, h, targetPrefer, area, [...avoid, ...extraAvoid]);
+    const subjOv = subjectAvoid.reduce((s, a) => s + overlap(r.box, a), 0);
+    if (subjOv > 1e-4 && canPromoteFullscreen && (h > 0.2 || portrait)) {
+      corrections.push({ code: 'adaptive-layout', msg: `${what}: insufficient unobstructed headroom; promoted to full-canvas composition` });
+      return { box: placeBox(w, h, { x: area.x, y: (topEdge + capTopGlobal) / 2 }, area, captionBand ? [captionBand, ...extraAvoid] : extraAvoid).box, fullscreen: true };
+    }
+    if (r.overlap > 1e-6) corrections.push({ code: 'unavoidable-overlap', msg: `${what}: no position clears every reserved region (overlap ${(r.overlap * 100).toFixed(2)}% of frame)` });
+    if (Math.hypot(r.box.x - targetPrefer.x, r.box.y - targetPrefer.y) > 0.02) corrections.push({ code: 'placement', msg: `${what} moved to (${r.box.x.toFixed(2)}, ${r.box.y.toFixed(2)}) to stay in the safe area and clear reserved regions` });
+    return { box: r.box, fullscreen: false };
+  };
+  const pushFullscreenBackdrop = () => {
+    layers.push({
+      id: 'fbg',
+      kind: 'rect',
+      x: 0.5,
+      y: 0.5,
+      w: 1,
+      h: 1,
+      bleed: true,
+      overlap: true,
+      fill: pal.panel.slice(0, 7),
+      gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel.slice(0, 7) }, { offset: 1, color: pal.panelEnd.slice(0, 7) }] },
+      keys: fade(),
+    });
   };
   const textAnim = (at: number, by: 'char' | 'word' | 'line' = P.textBy, motionKind: TextMotion = P.textMotion) => {
     const exit = { at: out, stagger: 0.01, d: 0.35, e: P.exit, to: { o: 0 } };
@@ -353,6 +409,9 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       const subCr = inp.backdrop === undefined || !inp.subtitle ? undefined : contrastOnLuma(pal.muted.slice(0, 7), inp.backdrop);
       const minCr = cr === undefined ? undefined : subCr === undefined ? cr : Math.min(cr, subCr);
       const plate = inp.variant === 'bare' ? false : inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' ? true : minCr !== undefined && minCr < 4.5;
+      const bareAdaptiveInk = !plate && !inp.textColor && inp.backdrop !== undefined && cr !== undefined && cr < 4.5
+        ? (inp.backdrop >= 128 ? '#0F172A' : '#F8FAFC')
+        : pal.text;
       const padX = plate ? 0.04 : 0, padY = plate ? (0.032 * W) / H : 0;
       const w = Math.min(area.w - padX * 2, portrait ? 0.84 : 0.7);
       const head = fitText(title, P.head, w * W, px(scaleFrac) * 3.2, px(scaleFrac), px(scaleFrac) * 0.55, inp.sizeTier === 'hero' ? 3 : 2);
@@ -376,7 +435,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
           keys: settle(0.92, 1) });
         if (cr !== undefined && cr < 4.5) corrections.push({ code: 'contrast', msg: `title text has ${cr.toFixed(1)}:1 contrast on footage of luma ${Math.round(inp.backdrop!)}: set on a plate` });
       }
-      style('head', P.head, head.size, pal.text);
+      style('head', P.head, head.size, bareAdaptiveInk);
       layers.push({ id: 'head', kind: 'text', text: title, style: 'head', accentColor: pal.accent, x: b.x, y: top + hH / 2, w: headW, h: hH, wrap: true, maxLines: inp.sizeTier === 'hero' ? 3 : 2, render: 'canvas', anim: textAnim(0) });
       if (showRule && inp.rule === 'bar') {
         layers.push({ id: 'rule', kind: 'rrect', x: b.x - Math.max(headW, w * 0.3) / 2 - 0.02, y: b.y, w: Math.max(0.006, 8 / W), h: total, radius: 3, fill: pal.accent, overlap: true, reveal: { from: 'top', at: beat(1), d: P.enter, e: P.ease }, keys: settle(0.95, 0.9, beat(0.5)) });
@@ -389,7 +448,9 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
         layers.push({ id: 'ico', kind: 'icon', name: inp.icon, style: 'ico', x: ix, y: top + hH / 2, w: 0.06, h: (0.06 * W) / H, overlap: true, keys: fade() });
       }
       if (sub) {
-        const subCol = !plate && subCr !== undefined && subCr < 4.5 ? pal.text : pal.muted;
+        const subCol = !plate && bareAdaptiveInk !== pal.text
+          ? (inp.backdrop! >= 128 ? '#334155' : '#E2E8F0')
+          : (!plate && subCr !== undefined && subCr < 4.5 ? pal.text : pal.muted);
         style('sub', P.body, sub.size, subCol);
         layers.push({ id: 'sub', kind: 'text', text: inp.subtitle!, style: 'sub', accentColor: pal.accent, x: b.x, y: top + hH + (showRule ? 0.02 : 0.008) + sH / 2 + 0.012, w, h: sH, wrap: true, maxLines: 2, render: 'canvas', anim: textAnim(beat(3), 'line') });
       }
@@ -492,8 +553,10 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
             ...(r.label && { label: r.label }),
           }))
         : bad('ui_demo needs clicks [{x,y,t}] in screenshot fractions'));
-      const w = Math.min(area.w, portrait ? 0.86 : 0.74), h = Math.min(area.h * 0.8, portrait ? 0.42 : 0.7);
-      const b = place(w, h, { x: area.x, y: portrait ? 0.4 : area.y }, 'screen');
+      const w = Math.min(area.w, portrait ? 0.9 : 0.74), h = Math.min(area.h * 0.8, portrait ? 0.48 : 0.7);
+      const uiRes = placeOrPromote(w, h, { x: area.x, y: portrait ? 0.4 : area.y }, 'screen');
+      if (uiRes.fullscreen) pushFullscreenBackdrop();
+      const b = uiRes.box;
       layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), asset, x: b.x, y: b.y, w, h, fit: 'contain', radius: P.radius, ...(P.shadow && { shadow: { color: '#00000077', blur: 30, x: 0, y: 14 } }), keys: fade(0.8) });
       const toFrame = (c: { x: number; y: number }) => ({ x: b.x - w / 2 + c.x * w, y: b.y - h / 2 + c.y * h });
       const pts = clicks.map(toFrame);
@@ -568,7 +631,9 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
       const nodes = inp.nodes ?? bad('animated_diagram needs nodes');
       const n = nodes.length;
       const layout = inp.layout === 'auto' ? (portrait ? (n <= 4 ? 'column' : 'grid') : n <= 5 ? 'row' : 'grid') : inp.layout;
-      const reg = place(Math.min(area.w, portrait ? 0.86 : 0.84), Math.min(area.h * 0.85, portrait ? 0.56 : 0.66), { x: area.x, y: portrait ? 0.4 : area.y }, 'diagram');
+      const diagRes = placeOrPromote(Math.min(area.w, portrait ? 0.88 : 0.84), Math.min(area.h * 0.85, portrait ? 0.54 : 0.66), { x: area.x, y: portrait ? 0.4 : area.y }, 'diagram');
+      if (diagRes.fullscreen) pushFullscreenBackdrop();
+      const reg = diagRes.box;
       let nw: number, nh: number, centers: { x: number; y: number }[];
       if (layout === 'cycle') {
         nw = Math.min(reg.w * 0.34, portrait ? 0.3 : 0.22);
@@ -586,9 +651,11 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
           nh = Math.min((reg.h - gy * (n - 1)) / n, 0.078);
           const totalH = n * nh + (n - 1) * gy;
           const topY = reg.y - totalH / 2 + nh / 2;
+          const spW = Math.max(0.012, 10 / W), spH = Math.max(0.08, totalH - nh);
+          const vwS = Math.max(12, Math.round(spW * W)), vhS = Math.max(40, Math.round(spH * H));
           layers.push({
-            id: 'spine', kind: 'path', style: 'spine', x: spineX, y: reg.y, w: Math.max(0.008, 6 / W), h: Math.max(0.05, totalH - nh),
-            view: { w: 10, h: 100 }, d: 'M5 0 L5 100', stroke: 4, overlap: true, bleed: true,
+            id: 'spine', kind: 'path', style: 'spine', x: spineX, y: reg.y, w: spW, h: spH,
+            view: { w: vwS, h: vhS }, d: `M${Math.round(vwS / 2)} 0 L${Math.round(vwS / 2)} ${vhS}`, stroke: 4, overlap: true, bleed: true,
             draw: [{ t: 0, from: 0, to: 0 }, { t: P.enter * 1.2, from: 0, to: 1, e: P.ease }], keys: fade(),
           });
           styles.push({ id: 'spine', color: pal.accent, font: 'regular', size: 18 });
@@ -598,9 +665,11 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
           nw = Math.min(0.24, (reg.w - gx * (n - 1)) / Math.max(1, n));
           nh = Math.min(reg.h * 0.34, 0.14);
           const rowW = n * nw + (n - 1) * gx;
+          const spW = Math.max(0.08, rowW - nw * 0.5), spH = Math.max(0.012, 10 / H);
+          const vwS = Math.max(40, Math.round(spW * W)), vhS = Math.max(12, Math.round(spH * H));
           layers.push({
-            id: 'spine', kind: 'path', style: 'spine', x: reg.x, y: reg.y, w: Math.max(0.05, rowW - nw * 0.5), h: Math.max(0.008, 6 / H),
-            view: { w: 100, h: 10 }, d: 'M0 5 L100 5', stroke: 4, overlap: true, bleed: true,
+            id: 'spine', kind: 'path', style: 'spine', x: reg.x, y: reg.y, w: spW, h: spH,
+            view: { w: vwS, h: vhS }, d: `M0 ${Math.round(vhS / 2)} L${vwS} ${Math.round(vhS / 2)}`, stroke: 4, overlap: true, bleed: true,
             draw: [{ t: 0, from: 0, to: 0 }, { t: P.enter * 1.2, from: 0, to: 1, e: P.ease }], keys: fade(),
           });
           styles.push({ id: 'spine', color: pal.accent, font: 'regular', size: 18 });
@@ -724,7 +793,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     // rounded card. Stacked in portrait, side by side in landscape; the caption band stays clear.
     const a1 = inp.asset ?? bad('media_split needs asset (primary medium)');
     const a2 = inp.asset2 ?? bad('media_split needs asset2 (secondary medium)');
-    const asp1 = inp.aspect ?? 16 / 9, asp2 = inp.aspect2 ?? (portrait ? 1 : 3 / 4);
+    const asp1 = inp.aspect ?? 16 / 9, asp2 = inp.aspect2 ?? (portrait ? 4 / 3 : 3 / 4);
     const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.01 : area.y + area.h / 2;
     const top0 = area.y - area.h / 2, gap = portrait ? 0.022 : 0.03;
     // The backdrop fills the frame on purpose; captions are drawn above it.
@@ -732,10 +801,15 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     let b1: Box, b2: Box;
     if (portrait) {
       const avail = capTop - top0 - gap;
-      let w1 = Math.min(area.w, 0.9), h1 = (w1 * W) / asp1 / H, w2 = Math.min(area.w * 0.62, 0.62), h2 = (w2 * W) / asp2 / H;
-      const k = Math.min(1, avail / (h1 + gap + h2));
-      w1 *= k; h1 *= k; w2 *= k; h2 *= k;
-      b1 = { x: 0.5, y: top0 + h1 / 2, w: w1, h: h1 }; b2 = { x: 0.5, y: top0 + h1 + gap + h2 / 2, w: w2, h: h2 };
+      let w1 = Math.min(area.w, 0.92), h1 = (w1 * W) / asp1 / H;
+      const maxH1 = avail * 0.68;
+      if (h1 > maxH1) { h1 = maxH1; w1 = (h1 * H * asp1) / W; }
+      let h2 = Math.min(avail - h1 - gap, (area.w * 0.68 * W) / asp2 / H);
+      let w2 = Math.min(area.w * 0.72, (h2 * H * asp2) / W);
+      const stackH = h1 + gap + h2;
+      const yStart = top0 + Math.max(0, (avail + gap - stackH) / 2);
+      b1 = { x: area.x, y: yStart + h1 / 2, w: w1, h: h1 };
+      b2 = { x: area.x, y: yStart + h1 + gap + h2 / 2, w: w2, h: h2 };
     } else {
       const availW = area.w - gap, availH = Math.min(area.h, capTop - top0);
       let w1 = availW * 0.62, h1 = (w1 * W) / asp1 / H, w2 = availW * 0.38, h2 = (w2 * W) / asp2 / H;
@@ -756,25 +830,24 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
   }
 
   if (inp.kind === 'media_pip') {
-    // Phase 13: picture-in-picture — the genuine screen (still or recording) fills a designed frame at the largest
-    // readable size; the presenter's own footage (unaltered, in sync) sits in a rounded speaker card in a corner that
-    // keeps clear of the caption band. Reusable for any primary/secondary pair.
+    // Phase 13: picture-in-picture — the genuine screen (still or recording) fills the frame at maximum readable width;
+    // the presenter's own footage sits in a compact inset corner card instead of shrinking the hero screen.
     const a1 = inp.asset ?? bad('media_pip needs asset (the screen)');
     const a2 = inp.asset2 ?? bad('media_pip needs asset2 (the speaker footage)');
-    const asp1 = inp.aspect ?? 16 / 9, asp2 = inp.aspect2 ?? 1;
+    const asp1 = inp.aspect ?? 16 / 9, asp2 = inp.aspect2 ?? (portrait ? 3 / 4 : 1);
     const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.012 : area.y + area.h / 2;
     const top0 = area.y - area.h / 2, availH = capTop - top0;
     // The backdrop fills the frame on purpose; captions are drawn above it.
     layers.push({ id: 'bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true, fill: pal.panel.slice(0, 7), gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel.slice(0, 7) }, { offset: 1, color: pal.panelEnd.slice(0, 7) }] }, keys: [{ t: 0, o: 0 }, { t: P.enter, o: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
-    // Speaker card: ~28 % of the frame width (portrait) / 22 % (landscape).
-    const cw = portrait ? 0.34 : 0.22, ch = (cw * W) / asp2 / H;
-    let w1 = area.w, h1 = (w1 * W) / asp1 / H;
-    const room = portrait ? availH - ch - 0.02 : availH;
-    if (h1 > room) { h1 = room; w1 = (h1 * H * asp1) / W; }
-    const b1 = { x: area.x, y: top0 + h1 / 2, w: w1, h: h1 };
-    const corner = inp.corner ?? (portrait ? 'br' : 'br');
-    const cx = corner.endsWith('l') ? area.x - area.w / 2 + cw / 2 : area.x + area.w / 2 - cw / 2;
-    const cy = portrait ? top0 + h1 + 0.02 + ch / 2 : corner.startsWith('t') ? top0 + ch / 2 : top0 + availH - ch / 2;
+    // Speaker inset card: compact portrait 3:4 badge (~25% width) so the hero screen keeps >=84% width.
+    const cw = portrait ? 0.25 : 0.22, ch = (cw * W) / asp2 / H;
+    let w1 = Math.min(area.w, portrait ? 0.9 : 0.84), h1 = (w1 * W) / asp1 / H;
+    const hasShelfRoom = portrait && (h1 <= availH - ch - 0.024);
+    if (!hasShelfRoom && h1 > availH) { h1 = availH; w1 = (h1 * H * asp1) / W; }
+    const b1 = { x: area.x, y: hasShelfRoom ? top0 + h1 / 2 : top0 + availH / 2, w: w1, h: h1 };
+    const corner = inp.corner ?? 'br';
+    const cx = corner.endsWith('l') ? area.x - area.w / 2 + cw / 2 + 0.01 : area.x + area.w / 2 - cw / 2 - 0.01;
+    const cy = hasShelfRoom ? top0 + h1 + 0.02 + ch / 2 : corner.startsWith('t') ? top0 + ch / 2 + 0.01 : top0 + availH - ch / 2 - 0.01;
     const sh = P.shadow ? { shadow: { color: '#00000088', blur: 30, x: 0, y: 12 } } : {};
     layers.push({ id: 'screen', kind: inp.mediaVideo ? 'video' : 'image', ...(inp.mediaVideo && { in: inp.in1 }), overlap: true, asset: a1, x: b1.x, y: b1.y, w: b1.w, h: b1.h, fit: 'contain', radius: P.radius, ...sh, keys: [{ t: 0, o: 0, s: 0.96 }, { t: Math.min(out - 0.03, P.enter * 1.2), o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
     layers.push({ id: 'speaker', kind: 'video', overlap: true, asset: a2, in: inp.in2, x: cx, y: cy, w: cw, h: ch, fit: 'cover', radius: Math.round(cw * W * 0.12), ...sh, keys: [{ t: 0, o: 0, s: 0.9 }, { t: Math.min(out - 0.03, beat(1) + P.enter), o: 1, s: 1, e: P.ease }, { t: out, o: 1 }, { t: Math.min(D - 0.05, out + 0.4), o: 0, e: P.exit }] });
@@ -839,17 +912,20 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     // presenter would shrink the screen below a readable size.
     const asset = inp.asset ?? bad('media_focus needs an image or video asset');
     const reg = inp.region;
-    const focusCrop = reg ? {
-      w: Math.min(1, Math.max(0.32, reg.w * 1.65)),
-      h: Math.min(1, Math.max(0.28, reg.h * 1.65)),
-      x: 0,
-      y: 0,
-    } : undefined;
-    if (focusCrop && reg) {
-      focusCrop.x = Math.max(focusCrop.w / 2, Math.min(1 - focusCrop.w / 2, reg.x));
-      focusCrop.y = Math.max(focusCrop.h / 2, Math.min(1 - focusCrop.h / 2, reg.y));
-    }
     const baseAspect = inp.aspect ?? 16 / 9;
+    let focusCrop: { x: number; y: number; w: number; h: number } | undefined;
+    if (reg) {
+      const cw = Math.min(1, Math.max(0.32, reg.w * 1.45));
+      // On portrait phones, prevent wide dashboard regions from becoming ultra-thin 3:1 ribbons by expanding vertical context around the target.
+      const minPortraitCropH = portrait ? (cw * baseAspect) / 1.38 : 0.28;
+      const ch = Math.min(1, Math.max(0.28, reg.h * 1.45, minPortraitCropH));
+      focusCrop = {
+        w: cw,
+        h: ch,
+        x: Math.max(cw / 2, Math.min(1 - cw / 2, reg.x)),
+        y: Math.max(ch / 2, Math.min(1 - ch / 2, reg.y)),
+      };
+    }
     const aspect = focusCrop ? baseAspect * (focusCrop.w / focusCrop.h) : baseAspect;
     const capTop = captionBand && cap === 'lower' ? captionBand.y - captionBand.h / 2 - 0.015 : area.y + area.h / 2 + area.h * 0.35;
     const top0 = area.y - area.h / 2;
@@ -882,13 +958,29 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     // with a marker (✕ / ✓ / number / dot, or a colour swatch that shows what the row names) and the row's words;
     // struck rows get a line drawn through them just after they land.
     const items = inp.items ?? bad('kinetic_list needs items');
-    const w = Math.min(area.w, portrait ? 0.8 : 0.48);
-    const size = Math.round(px(P.scale.sub) * 1.3);
-    const rh = (size * 2.0) / H, gap = 0.012;
-    const head = inp.title ? fitText(inp.title, P.head, w * W - 28, px(P.scale.head) * 1.3, px(P.scale.head) * 0.8, 24, 1) : undefined;
-    const hH = head ? (head.lineH + 28) / H : 0; // the heading's plate padding (14 px) is part of its box
-    const total = hH + (head ? gap * 1.5 : 0) + items.length * rh + (items.length - 1) * gap;
-    const b = place(w, total, { x: area.x, y: portrait ? 0.3 : 0.4 }, 'list');
+    const w = Math.min(area.w, portrait ? 0.84 : 0.48);
+    let size = Math.round(px(P.scale.sub) * 1.3);
+    const computeListGeom = (sz: number) => {
+      const rh0 = (sz * 2.0) / H, gap0 = Math.max(0.006, 0.012 * (sz / Math.max(1, Math.round(px(P.scale.sub) * 1.3))));
+      const hd = inp.title ? fitText(inp.title, P.head, w * W - 28, px(P.scale.head) * 1.3 * (sz / Math.round(px(P.scale.sub) * 1.3)), Math.max(24, Math.round(px(P.scale.head) * 0.8 * (sz / Math.round(px(P.scale.sub) * 1.3)))), 22, 1) : undefined;
+      const hH0 = hd ? (hd.lineH + 26) / H : 0;
+      return { rh0, gap0, hd, hH0, total0: hH0 + (hd ? gap0 * 1.5 : 0) + items.length * rh0 + (items.length - 1) * gap0 };
+    };
+    let g0 = computeListGeom(size);
+    if (clearAboveGlobal < Infinity && g0.total0 > clearAboveGlobal && clearAboveGlobal >= 0.19) {
+      const kScale = Math.max(0.68, Math.min(0.95, clearAboveGlobal / g0.total0));
+      const candidateSize = Math.max(portrait ? 26 : 16, Math.round(size * kScale));
+      const g1 = computeListGeom(candidateSize);
+      if (g1.total0 <= clearAboveGlobal + 0.015) {
+        size = candidateSize;
+        g0 = g1;
+      }
+    }
+    const { rh0: rh, gap0: gap, hd: head, hH0: hH, total0: total } = g0;
+    const listPreferY = clearAboveGlobal >= total && clearAboveGlobal < Infinity ? topEdge + total / 2 + 0.008 : portrait ? 0.3 : 0.4;
+    const listRes = placeOrPromote(w, total, { x: area.x, y: listPreferY }, 'list');
+    if (listRes.fullscreen) pushFullscreenBackdrop();
+    const b = listRes.box;
     let y = b.y - total / 2;
     if (head) {
       style('lhead', P.head, head.size, pal.text);
@@ -1031,15 +1123,17 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     layers.push({ id: 'sval', kind: 'text', text: valStr, style: 'sval', x: b.x, y: b.y - lH / 2, w: w - 0.06, h: vH, overlap: true, render: 'canvas', anim: textAnim(0, 'char', 'pop-emph') });
     if (lFit) {
       style('slab', P.body, lFit.size, pal.text);
-      layers.push({ id: 'slab', kind: 'text', text: st.label, style: 'slab', x: b.x, y: b.y + vH / 2, w: w - 0.06, h: lH, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(beat(2), 'line') });
+      layers.push({ id: 'slab', kind: 'text', text: st.label, style: 'slab', x: b.x, y: b.y + vH / 2, w: w - 0.06, h: lH, wrap: true, maxLines: 2, overlap: true, render: 'canvas', anim: textAnim(Math.min(beat(2), Math.max(0.08, out - 0.5)), 'line') });
     }
   }
 
   if (inp.kind === 'compare') {
     const cmp = inp.compare ?? bad('compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}');
     const w = Math.min(area.w, portrait ? 0.9 : 0.82), gap = 0.025, cw = (w - gap) / 2;
-    const h = portrait ? 0.32 : 0.5;
-    const b = place(w, h, { x: area.x, y: portrait ? 0.36 : area.y }, 'comparison');
+    const h = portrait ? 0.34 : 0.5;
+    const cmpRes = placeOrPromote(w, h, { x: area.x, y: portrait ? 0.36 : area.y }, 'comparison');
+    if (cmpRes.fullscreen) pushFullscreenBackdrop();
+    const b = cmpRes.box;
     const colSpecs = [
       { id: 'L', title: cmp.leftTitle, pts: cmp.leftPoints, x: b.x - cw / 2 - gap / 2, stroke: '#EF4444' },
       { id: 'R', title: cmp.rightTitle, pts: cmp.rightPoints, x: b.x + cw / 2 + gap / 2, stroke: pal.accent },
@@ -1082,7 +1176,7 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     const cLayout = inp.composeLayout;
     const isBandTop = cLayout === 'band-top', isBandLower = cLayout === 'band-lower', isCols = (cLayout === 'split' || cLayout === 'columns') && !portrait;
     const cr = inp.backdrop === undefined ? undefined : contrastOnLuma(pal.text.slice(0, 7), inp.backdrop);
-    const usePlate = inp.variant === 'bare' ? false : inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' ? true : cr !== undefined ? cr < 4.5 : cLayout !== 'overlay';
+    const usePlate = inp.variant === 'bare' ? false : (inp.variant === 'plate' || inp.variant === 'band' || inp.variant === 'fullscreen' || inp.panel !== undefined) ? true : cr !== undefined ? cr < 4.5 : cLayout !== 'overlay';
     const wBox = isBandTop || isBandLower ? area.w : Math.min(area.w, portrait ? 0.88 : 0.72);
     const padX = usePlate ? 0.036 : 0.01, padY = usePlate ? (0.028 * W) / H : 0.008;
     const innerW = wBox - padX * 2;
@@ -1129,16 +1223,21 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
 
     let gap = 0.012;
     let measured = measureBlocks(1);
-    const topEdge = area.y - area.h / 2;
-    const subjTop = inp.avoid
-      .filter((v) => v.w < 0.95 && v.y > topEdge + 0.14)
-      .reduce((m, v) => Math.min(m, v.y - v.h / 2), Infinity);
-    const clearAbove = Number.isFinite(subjTop) ? subjTop - topEdge - 0.015 : Infinity;
+    const clearAbove = clearAboveGlobal;
     const rawCap = (cap === 'lower' ? Math.max(0.4, capTop - topEdge - 0.02) : area.h) * 0.88;
-    const maxAvailH = !isCols && clearAbove >= 0.18 && (!inp.place || inp.place === 'auto' || inp.place === 'top' || isBandTop)
+    const rawTotal = (ms: typeof measured, g: number) => ms.reduce((s, x) => s + x.h, 0) + Math.max(0, ms.length - 1) * g + padY * 2;
+    const naturalH = rawTotal(measured, gap);
+    let autoFullscreen = inp.variant === 'fullscreen';
+    const ratioFitIfHead = clearAbove >= 0.16 && clearAbove < Infinity
+      ? (clearAbove - padY * 2) / Math.max(1e-6, measured.reduce((s, x) => s + x.h, 0))
+      : 1;
+    if (!autoFullscreen && !isCols && canPromoteFullscreen && (clearAbove < 0.175 || (ratioFitIfHead < 0.65 && naturalH > clearAbove))) {
+      autoFullscreen = true;
+      corrections.push({ code: 'adaptive-layout', msg: 'compose: insufficient unobstructed headroom without crushing hierarchy; promoted to full-canvas composition' });
+    }
+    const maxAvailH = !autoFullscreen && !isCols && clearAbove >= 0.175 && (!inp.place || inp.place === 'auto' || inp.place === 'top' || isBandTop)
       ? Math.min(rawCap, clearAbove)
       : rawCap;
-    const rawTotal = (ms: typeof measured, g: number) => ms.reduce((s, x) => s + x.h, 0) + Math.max(0, ms.length - 1) * g + padY * 2;
     if (!isCols && rawTotal(measured, gap) > maxAvailH) {
       gap = 0.006;
       const ratioFit = Math.max(0.42, Math.min(0.95, (maxAvailH - padY * 2) / Math.max(1e-6, measured.reduce((s, x) => s + x.h, 0))));
@@ -1147,13 +1246,17 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
     const totalH = isCols
       ? Math.min(maxAvailH, Math.max(0.28, measured.reduce((m, x) => Math.max(m, x.h), 0)) + padY * 2)
       : Math.max(rawTotal(measured, gap), Math.min(maxAvailH, rawTotal(measured, gap)));
-    const defaultPrefer = isBandTop || (!isCols && clearAbove >= 0.18 && maxAvailH <= clearAbove)
-      ? { x: area.x, y: topEdge + totalH / 2 + 0.006 }
-      : isBandLower ? { x: area.x, y: capTop - totalH / 2 - 0.01 }
-      : { x: area.x, y: portrait ? Math.min(0.30, topEdge + totalH / 2 + 0.01) : 0.42 };
-    const b = place(wBox, totalH, defaultPrefer, 'compose layout');
+    const defaultPrefer = autoFullscreen
+      ? { x: area.x, y: (topEdge + capTop) / 2 }
+      : isBandTop || (!isCols && clearAbove >= 0.175 && maxAvailH <= clearAbove)
+        ? { x: area.x, y: topEdge + totalH / 2 + 0.006 }
+        : isBandLower ? { x: area.x, y: capTop - totalH / 2 - 0.01 }
+        : { x: area.x, y: portrait ? Math.min(0.30, topEdge + totalH / 2 + 0.01) : 0.42 };
+    const b = autoFullscreen
+      ? placeBox(wBox, totalH, defaultPrefer, area, captionBand ? [captionBand] : []).box
+      : place(wBox, totalH, defaultPrefer, 'compose layout');
 
-    if (inp.variant === 'fullscreen') {
+    if (autoFullscreen) {
       layers.push({ id: 'cbg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, bleed: true, overlap: true,
         gradient: { type: 'linear', angle: 160, stops: [{ offset: 0, color: pal.panel }, { offset: 1, color: pal.panelEnd }] }, keys: fade() });
     } else if (usePlate) {

@@ -40,8 +40,8 @@ export interface Constraints {
   ratio?: '9:16' | '16:9' | '1:1' | '4:5';
   captions?: CaptionConstraint;
   zooms?: boolean;
-  /** Camera on the footage: "motivated" (#102) plans moves from meaning instead of the punch-in schedule. */
-  camera?: 'motivated' | 'punch';
+  /** Camera on the footage: "motivated" (#102) plans moves from meaning; "fixed" keeps locked framing; "punch" (default) keeps the punch-in schedule. */
+  camera?: 'motivated' | 'punch' | 'fixed';
   graphics?: boolean;
   transitions?: boolean;
   /** Intentional stripped-back/minimal style (suppresses hyperactive graphic, framing, and music advisories). */
@@ -92,8 +92,8 @@ export interface Strategy {
   sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
   /** Phase 12: one design system (style profile, accent, density budget) for every graphic of the production. */
   design?: Design;
-  /** Phase 11: segment-level understanding and creative opportunities (compact). */
-  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; segments?: Segment[]; opportunities: Opportunity[]; uncertain?: Understanding['uncertain']; provenance?: Understanding['provenance'] };
+  /** Phase 11+: segment-level understanding, separate measured evidence, and production context. */
+  understanding?: { summary: Understanding['summary']; captions: Understanding['captions']; products: string[]; segments?: Segment[]; opportunities: Opportunity[]; evidence?: Understanding['evidence']; production?: Understanding['production']; uncertain?: Understanding['uncertain']; provenance?: Understanding['provenance'] };
   /** Phase 8: chosen story structure (candidates compared; close calls left open). */
   story?: { structure: string; ranges: [number, number][]; seconds: number; dropped?: number; ranking: { id: string; total: number; seconds: number }[]; roles: Record<string, number>; hook?: { text: string; score: number; evidence: string[] }; cleaned: { retakes: number; fillers: number; stutters: number } };
   /** Phase 7+: how multi-person frames or talking-head sections are reframed with eyeline & shot-scale variety. */
@@ -153,7 +153,15 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   else if (opts.transcriptUnverified && capBool === undefined) { burn = false; capReason = `transcript from ${opts.transcriptUnverified}, whose measured accuracy is too low to burn unreviewed captions`; open.push(`captions: review the ${opts.transcriptUnverified} transcript (or import subtitles), then set captions:true`); }
   else if (opts.transcriptApprox && capBool === undefined) { burn = false; capReason = 'transcript timing is approximate (segment-level): captions would drift — import subtitles or confirm captions explicitly'; open.push('captions: transcript timing is approximate; confirm or provide subtitles'); }
 
-  const zoomsAllowed = user(c.zooms, P.zoomPerMin > 0, 'zooms');
+  const zoomsAllowed = c.camera === 'fixed'
+    ? false
+    : c.zooms !== undefined
+      ? user(c.zooms, P.zoomPerMin > 0, 'zooms')
+      : c.minimal === true
+        ? false
+        : user(c.zooms, P.zoomPerMin > 0, 'zooms');
+  if (c.camera === 'fixed') say('camera fixed: locked static framing', 'explicit user/director restraint', 'user');
+  else if (c.zooms === undefined && c.minimal === true) say('zooms off: minimal restraint keeps static camera framing', 'minimal constraint', 'user');
   const graphicsAllowed = user(c.graphics, P.graphics.length > 0, 'graphics');
   const transitionsAllowed = user(c.transitions, P.transitions.length > 0, 'transitions');
   const budget = user(c.maxEffectsPerMinute, P.budget, 'effect budget per minute');
@@ -209,7 +217,15 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   // frame.understanding/1 document): a demonstration, a proof/result, a hook.
   const marks = (u?.segments ?? []).flatMap((sg) => { const k = sg.purpose.label === 'demonstrate' ? 'demo' as const : sg.purpose.label === 'proof' ? 'result' as const : sg.purpose.label === 'hook' ? 'hook' as const : undefined; return k && sg.purpose.confidence >= 0.5 ? [{ kind: k, at: [sg.t0, sg.t1] as [number, number], why: sg.purpose.evidence.join(', ') }] : []; });
   const segById = new Map((u?.segments ?? []).map((sg) => [sg.id, sg]));
-  const dependencies = (u?.segments ?? []).flatMap((sg) => (sg.meaning?.dependsOn ?? []).flatMap((id) => { const on = segById.get(id); return on ? [{ at: [sg.t0, sg.t1] as [number, number], on: [on.t0, on.t1] as [number, number] }] : []; }));
+  const dependencies = [
+    ...(u?.segments ?? []).flatMap((sg) => (sg.meaning?.dependsOn ?? []).flatMap((id) => { const on = segById.get(id); return on && (!sg.source || !on.source || sg.source === on.source) ? [{ at: [sg.t0, sg.t1] as [number, number], on: [on.t0, on.t1] as [number, number] }] : []; })),
+    ...(u?.production?.relations ?? []).filter((rel) => rel.kind === 'dependsOn' || rel.kind === 'evidences' || rel.kind === 'resolves').flatMap((rel) => {
+      const fromSeg = segById.get(rel.from), toSeg = segById.get(rel.to);
+      return fromSeg && toSeg && (!fromSeg.source || !toSeg.source || fromSeg.source === toSeg.source)
+        ? [{ at: [fromSeg.t0, fromSeg.t1] as [number, number], on: [toSeg.t0, toSeg.t1] as [number, number] }]
+        : [];
+    }),
+  ];
   const sd = storyDecision({ words, dur: a.asset.dur ?? 0, genre: g, constraints: c, moments: a.inferred.moments, assetTerms: opts.assetTerms, pause, pad: 0.15, ...(marks.length && { marks }), ...(dependencies.length && { dependencies }) });
   if (sd) {
     say(`structure: ${sd.chosen.id} (${sd.chosen.seconds} s)`, `${sd.ranking.map((r) => `${r.id} ${r.total}`).join(' > ')}; ${sd.chosen.notes.join('; ')}`, c.order === 'source' ? 'user' : 'footage');
@@ -277,7 +293,7 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
     design,
-    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, segments: u.segments, opportunities: u.opportunities.slice(0, 60), ...(u.uncertain?.length && { uncertain: u.uncertain }), ...(u.provenance && { provenance: u.provenance }) } }),
+    ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, segments: u.segments, opportunities: u.opportunities.slice(0, 60), ...(u.evidence && { evidence: u.evidence }), ...(u.production && { production: u.production }), ...(u.uncertain?.length && { uncertain: u.uncertain }), ...(u.provenance && { provenance: u.provenance }) } }),
     colour: { corrective: true, ...(look && { look }) },
     audio: { compress: !!words.length && a.asset.audio, ...((autoMusic ?? (typeof c.music === 'string' && c.music !== 'auto' ? c.music : undefined)) && { music: autoMusic ?? (c.music as string) }) },
     ...(sd && { story: { structure: sd.chosen.id, ranges: sd.chosen.ranges, seconds: sd.chosen.seconds, dropped: sd.chosen.dropped, ranking: sd.ranking, roles: sd.roles, ...(sd.understanding.hook && { hook: sd.understanding.hook }), cleaned: { retakes: sd.understanding.retakes, fillers: sd.understanding.fillers, stutters: sd.understanding.stutters } } }),
