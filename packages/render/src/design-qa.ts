@@ -8,8 +8,10 @@
  * the farther of the 0.2nd/99.8th percentiles for the glyphs (small type covers well under 1 % of
  * a generous text box); their WCAG ratio below 3:1 (large text) is an objective defect.
  */
-import { layout, resolveRef, RATIOS, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { layout, resolveRef, resolveAnchor, sampleKeys, RATIOS, type Key, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { sceneRange } from '../../motion/src/scene.ts';
+import { makeWidthMeasurer } from '../../motion/src/captions.ts';
+import { resolveFont } from '../../motion/src/fonts.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { estimateGlyphHeightPx } from '../../media/src/library.ts';
 import { runBinary } from '../../media/src/exec.ts';
@@ -18,7 +20,7 @@ import { hasStrongSpokenHook, isRestrainedIntent } from './creative-qa.ts';
 import type { EditorialFinding } from './editorial-qa.ts';
 
 type Box = { x: number; y: number; w: number; h: number };
-type L = { id: string; kind: string; x: number; y: number; w: number; h: number; text?: string; asset?: string; fit?: string; bleed?: boolean; keys?: { t: number; x?: number; y?: number; s?: number; r?: number; o?: number }[]; anim?: unknown };
+type L = { id: string; kind: string; x: number; y: number; w: number; h: number; text?: string; asset?: string; fit?: string; bleed?: boolean; start?: number; end?: number; opacity?: number; group?: string; rotation?: number; motionPath?: unknown; reveal?: unknown; keys?: Key[]; anim?: unknown };
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const lin = (v: number) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const ratio = (a: number, b: number) => { const [x, y] = [lin(a), lin(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
@@ -55,8 +57,8 @@ export function boxContrast(px: Uint8Array, W: number, H: number, b: Box): { rat
  * slices of ~2.5 em and each slice is measured against its own ground; the worst slice counts. A box that straddles
  * a light and a dark background is therefore judged where the text actually is.
  */
-export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { text: string; align?: string }, size: number): { ratio: number; lo: number; hi: number } | undefined {
-  const bw = l.w * W, est = Math.min(bw, l.text.length * size * 0.55);
+export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { text: string; align?: string }, size: number, measuredWidth?: number): { ratio: number; lo: number; hi: number } | undefined {
+  const bw = l.w * W, est = Math.min(bw, measuredWidth ?? l.text.length * size * 0.55);
   const left = (l.x - l.w / 2) * W + (l.align === 'left' ? 0 : l.align === 'right' ? bw - est : (bw - est) / 2);
   const n = Math.max(1, Math.round(est / (2.5 * size)));
   let worst: { ratio: number; lo: number; hi: number } | undefined;
@@ -65,6 +67,18 @@ export function textContrast(px: Uint8Array, W: number, H: number, l: Box & { te
     if (c && (!worst || c.ratio < worst.ratio)) worst = c;
   }
   return worst;
+}
+
+/** Select actual visible layer times, not one shared scene midpoint (late reveals may be absent there). */
+export function textSampleTimes(l: Pick<L, 'start' | 'end' | 'opacity' | 'keys'>, duration: number, fps: number): number[] {
+  const start = l.start ?? 0, end = Math.min(duration, l.end ?? duration);
+  const visible: number[] = [];
+  for (let frame = Math.ceil(start * fps); frame < Math.floor(end * fps); frame++) {
+    const t = frame / fps;
+    if ((l.opacity ?? 1) * sampleKeys(l.keys ?? [], 'o', t - start) >= .98) visible.push(t);
+  }
+  if (!visible.length) return [];
+  return [...new Set([.2, .5, .8].map((q) => visible[Math.floor((visible.length - 1) * q)]!))];
 }
 
 export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }>; genre?: string; goal?: string | { tone?: string }; constraints?: { minimal?: boolean; graphics?: boolean; design?: { profile?: string; plate?: string }; brand?: { colors?: string[]; fonts?: unknown } } } = {}): Promise<EditorialFinding[]> {
@@ -90,19 +104,36 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
 
   for (const { e, t0, d, layers } of when) {
     const at: [number, number] = [r2(t0), r2(t0 + d)];
-    const settle = (l: L) => Math.max(0, ...(l.keys ?? []).filter((k) => (k.o ?? 1) >= 0.99).map((k) => k.t).slice(0, 1), 0.6);
     // ---- text contrast on the decoded preview (objective when measured below 3:1)
     if (o.renderedPath) {
       const texts = layers.filter((l) => l.kind === 'text' && l.text);
-      // Three frames inside the settled span; the median per layer resists moving backgrounds and fades.
-      const lo0 = Math.min(d * 0.6, Math.max(...texts.map(settle), d * 0.35));
-      const times = [lo0, (lo0 + d * 0.75) / 2, d * 0.75].map((x) => t0 + x).filter((t) => !o.renderedRange || (t >= o.renderedRange[0] && t < o.renderedRange[1]));
-      const frames = texts.length ? (await Promise.all(times.map((t) => grayFrame(o.ffmpeg ?? 'ffmpeg', o.renderedPath!, t - (o.renderedRange?.[0] ?? 0), FW, FH)))).filter((x): x is Uint8Array => !!x) : [];
-      if (texts.length && times.length && frames.length !== times.length) throw new Error(`encoded scene ${e.id} contrast inspection could not decode every requested frame`);
-      for (const l of frames.length ? texts : []) {
+      const decoded = new Map<number, Promise<Uint8Array | undefined>>();
+      for (const l of texts) {
+        // These transforms need glyph masks for faithful measurement; never certify the static box instead.
+        if (l.group || l.anim || l.motionPath || l.reveal || l.rotation || e.spec.camera?.length || l.keys?.some((k) => k.r)) {
+          add({ code: 'contrast-not-measured', class: 'advisory', msg: `scene ${e.id}/${l.id}: animated glyph/group/camera geometry requires direct frame review`, evidence: ['static box sampling cannot establish glyph contrast for this transform'], at, detail: { scene: e.id, layer: l.id, reviewRequired: true } });
+          continue;
+        }
+        const keys = l.keys?.map((k) => ({ ...k, t: typeof k.t === 'number' ? k.t : Math.max(0, resolveAnchor(tl, words, k.t).t - t0 - (l.start ?? 0)) }));
+        const times = textSampleTimes({ ...l, keys }, d, tl.settings.fps).map((t) => t0 + t).filter((t) => !o.renderedRange || (t >= o.renderedRange[0] && t < o.renderedRange[1]));
+        if (!times.length) {
+          add({ code: 'contrast-not-measured', class: 'advisory', msg: `scene ${e.id}/${l.id}: no settled visible text sample in the inspected range`, evidence: ['no text sample at ≥98% layer opacity'], at, detail: { scene: e.id, layer: l.id, reviewRequired: true } });
+          continue;
+        }
+        const frames = await Promise.all(times.map((t) => {
+          if (!decoded.has(t)) decoded.set(t, grayFrame(o.ffmpeg ?? 'ffmpeg', o.renderedPath!, t - (o.renderedRange?.[0] ?? 0), FW, FH));
+          return decoded.get(t)!;
+        }));
+        if (frames.some((px) => !px)) throw new Error(`encoded scene ${e.id} contrast inspection could not decode every requested frame`);
         const st = (e.spec.styles ?? []).find((x) => x.id === (l as { style?: string }).style);
-        const ms = frames.map((px) => textContrast(px, FW, FH, l as L & { text: string; align?: string }, (st?.size ?? 48) * (FW / OW))).filter((x) => !!x).sort((a, b) => a!.ratio - b!.ratio);
-        const c = ms[Math.floor(ms.length / 2)], tm = times[1]!;
+        const ms = frames.map((px, i) => {
+          const local = times[i]! - t0 - (l.start ?? 0), scale = sampleKeys(keys ?? [], 's', local);
+          const box = { ...l, text: l.text!, x: l.x + sampleKeys(keys ?? [], 'x', local), y: l.y + sampleKeys(keys ?? [], 'y', local), w: l.w * scale, h: l.h * scale };
+          const size = (st?.size ?? 48) * scale * (FW / OW);
+          const measuredWidth = makeWidthMeasurer(resolveFont(st?.font ?? 'regular').name, size, /bold|heavy|display/i.test(st?.font ?? '') ? 700 : 400)(l.text!);
+          return textContrast(px!, FW, FH, box, size, measuredWidth);
+        }).filter((x) => !!x).sort((a, b) => a!.ratio - b!.ratio);
+        const c = ms[Math.floor(ms.length / 2)], tm = times[Math.floor(times.length / 2)]!;
         if (c && c.ratio < 3) add({ code: 'low-contrast-text', class: 'objective', msg: `scene ${e.id}: "${l.text!.slice(0, 40)}" measures ${c.ratio}:1 against its ground in the rendered frames around ${r2(tm)} s (needs ≥ 3:1)`, evidence: [`median of ${ms.length} decoded frames ${FW}×${FH} (${ms.map((m) => m!.ratio).join(', ')}:1); ground/glyph luma ${c.lo}–${c.hi}`], at, detail: { scene: e.id, layer: l.id, ratio: c.ratio } });
       }
     }
@@ -195,8 +226,8 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       }
     }
     // ---- reading time (advisory): on-screen words vs time visible
-    const words = layers.filter((l) => l.kind === 'text').reduce((s, l) => s + (l.text ?? '').split(/\s+/).filter(Boolean).length, 0);
-    if (words >= 6 && words / Math.max(0.1, d - 0.8) > 3.5) add({ code: 'text-too-fast', class: 'advisory', msg: `scene ${e.id}: ${words} words on screen for ${r2(d)} s (> 3.5 words/s)`, evidence: ['comfortable reading ≈ 3 words/s'], at });
+    const wordCount = layers.filter((l) => l.kind === 'text').reduce((s, l) => s + (l.text ?? '').split(/\s+/).filter(Boolean).length, 0);
+    if (wordCount >= 6 && wordCount / Math.max(0.1, d - 0.8) > 3.5) add({ code: 'text-too-fast', class: 'advisory', msg: `scene ${e.id}: ${wordCount} words on screen for ${r2(d)} s (> 3.5 words/s)`, evidence: ['comfortable reading ≈ 3 words/s'], at });
     // ---- excess motion (advisory): many layers travelling far or spinning
     const moving = layers.filter((l) => { const k = l.keys ?? []; const span = (f: 'x' | 'y' | 's' | 'r') => { const v = k.map((q) => q[f]).filter((x): x is number => x !== undefined); return v.length ? Math.max(...v) - Math.min(...v) : 0; }; return span('x') + span('y') > 0.25 || span('s') > 0.6 || span('r') > 30; });
     if (moving.length >= 4) add({ code: 'excess-motion', class: 'advisory', msg: `scene ${e.id}: ${moving.length} layers travel far, scale or spin at once`, evidence: moving.slice(0, 6).map((l) => l.id), at });
@@ -242,18 +273,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
   if (!lockedBrandDesign && !restrained) {
     for (let i = 0; i + 3 < signatures.length; i++) {
       if (signatures[i] === signatures[i + 1] && signatures[i] === signatures[i + 2] && signatures[i] === signatures[i + 3]) {
-        const swapScene = when[i + 1]?.e;
-        const fixOps = swapScene ? [{
-          op: 'scene',
-          id: swapScene.id,
-          spec: {
-            ...swapScene.spec,
-            layers: swapScene.spec.layers.map((sl, li) => (li === 0 && (sl.kind === 'rect' || sl.kind === 'rrect')
-              ? { ...sl, fill: '#0F172AE8', strokeWidth: 3, strokeColor: '#38BDF8' }
-              : sl)),
-          },
-        }] : undefined;
-        add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); vary treatments/profiles unless deliberate brand consistency`, evidence: [signatures[i]!], detail: { reviewRequired: true }, ...(fixOps && { fixOps }) });
+        add({ code: 'template-repetition', class: 'advisory', msg: `4+ consecutive scenes reuse identical layout/palette (${signatures[i]!.split(':')[0]}); review whether continuity or a different visual mechanism serves the intent`, evidence: [signatures[i]!], detail: { reviewRequired: true } });
         break;
       }
     }

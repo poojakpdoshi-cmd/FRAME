@@ -16,7 +16,7 @@ export interface SyncResult {
 }
 
 export async function pcm(ffmpeg: string, file: string, maxSeconds = 1800, start = 0): Promise<Float32Array> {
-  const b = await runBinary(ffmpeg, ['-v', 'error', '-ss', String(start), '-t', String(maxSeconds), '-i', file, '-vn', '-ac', '1', '-ar', String(SYNC_RATE), '-f', 'f32le', '-'], { maxBytes: SYNC_RATE * 4 * maxSeconds + 64 });
+  const b = await runBinary(ffmpeg, ['-v', 'error', '-ss', String(start), '-t', String(maxSeconds), '-i', file, '-vn', '-af', `aresample=${SYNC_RATE}:async=1:first_pts=0`, '-ac', '1', '-ar', String(SYNC_RATE), '-f', 'f32le', '-'], { maxBytes: SYNC_RATE * 4 * maxSeconds + 64 });
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length - (b.length % 4))));
 }
 

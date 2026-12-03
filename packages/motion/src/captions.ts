@@ -95,11 +95,11 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
   };
 }
 
-export function makeWidthMeasurer(font: string, size: number): (text: string) => number {
+export function makeWidthMeasurer(font: string, size: number, weight = 700): (text: string) => number {
   try {
     const { createCanvas } = canvasModule();
     const ctx = createCanvas(1, 1).getContext('2d');
-    ctx.font = `700 ${size}px "${font}"`;
+    ctx.font = `${weight} ${size}px "${font}"`;
     return (text: string) => ctx.measureText(text).width;
   } catch {
     return (text: string) => text.length * size * 0.56;

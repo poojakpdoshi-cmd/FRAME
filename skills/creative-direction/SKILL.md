@@ -12,7 +12,7 @@ Use `direction` inside `video_plan { mode: "produce" }` whenever editorial taste
 1. Read `video_plan { mode: "produce", action: "status", id, section: "script" }` — each sentence returns stable `{ sentence: "v1:n" }` anchors, timestamps, and editorial `role` (`hook`, `setup`, `point`, `example`, `payoff`, `cta`); pair with `section: "visual-plan"` (per-segment `density.wps`, library match, `shotHint`, and open `captureCommand`), `section: "opportunities"`, and `video_inspect { what: "brief" }`.
 2. Capture or import genuine assets first (`action: "capture"` or `video_import { library: { ... } }`) so UI/product `asset` references resolve cleanly.
 3. Supply `direction: { schema: "frame.direction/2", mode: "augment" | "replace", transitions: "auto" | "director", structure?, sections?, captions?, fixes?, beats: [...] }`.
-4. Compare candidate palettes/treatments non-destructively with `action: "variants"` (`profiles: ["editorial","bold","minimal"]`, optional `render: true`), persist winning defaults via `action: "approve"`, and read returned `results` (`section: "direction"`) to inspect per-beat placement, track pins (`pin`), auto-adjustments (`note`), or refusals.
+4. Compare concepts when uncertainty warrants it; profile variants are optional implementation probes, not the space of creative possibilities. Read `section:"direction"` for compiled decisions. `approve` records pending recommendations; active defaults require explicit confirmation from a trusted human session.
 
 ## Universal Beat Vocabulary (`BEAT_KINDS`)
 - **Original & Adaptive Layout**: `compose` (multi-block auto-solved layout `stack|split|columns|band-top|band-lower|overlay`), `scene` (raw `VisualScene` with `$panel`/`$accent`/`$text`/`$head` tokens & `autoCorrectScenes`, plus optional `pin: { track, offset }` to anchor layers to tracked objects).
@@ -27,10 +27,10 @@ Use `direction` inside `video_plan { mode: "produce" }` whenever editorial taste
 
 ## Craft Rules & Prohibitions
 - Formulate a `concept` (`whatViewerSees`, `temporalEvolution`, `communicates`, `metaphorOrMechanism`, `restraintAlternative`) for each substantial segment before choosing `beat.kind` — avoid reducing conceptual ideas to bare keyword/label cards.
-- Vary `variant` (`bare`, `band`, `plate`, `fullscreen`), `place` (`free` quiet space, `top`, `upper`), `energy`, and light/warm/editorial surfaces across narrative acts unless locked by `house` profile (`action: "approve"`).
+- Choose composition, typography, surfaces and motion from the intention and footage. Keep continuity where it helps; vary treatment only when the meaning or dramatic progression benefits. A stable frame or no graphics may be the strongest treatment.
 - Respect stillness and emotional weight: pass `camera: "fixed"` or `preserve` beats where uncluttered speaker emotion should hold uninterrupted; do not force camera movement or graphics onto every beat.
 - Use `compose` (`clean full-canvas promotion when headroom is tight`), `steps`, or `VisualScene` `$tokens` whenever single presets feel restrictive; use `pin: { track, offset }` when graphics should follow a moving subject rather than sitting statically.
-- Place CTAs strictly in the closing 15–20% (`end_card` / `early-cta`); open cleanly within the first 2 seconds.
+- Use a CTA only when requested or supported by the production's purpose. Let the opening and ending serve its actual audience and narrative; short-form heuristics are not universal timing rules.
 - When `correct()` emits `escalations`, step up to `layout`, `treatment`, or `art-direction` fixes instead of repeating shallow coordinate retries.
 
 ## Required Validation

@@ -88,6 +88,7 @@ import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
 import { runInspector } from '../../render/src/inspector.ts';
+import { reviewSampleTimes } from '../../render/src/review-sampling.ts';
 import { footageFindings, sourceToOutput } from '../../render/src/footage-qa.ts';
 import { editorialFindings, type EditorialOptions } from '../../render/src/editorial-qa.ts';
 import { analyzeFootage, extractFrameText, FOOTAGE_VERSION, type FootageAnalysis } from '../../media/src/footage.ts';
@@ -107,6 +108,8 @@ export interface Ctx {
   project: string;
   detail: Detail;
   actor?: PreferenceActor;
+  /** Trusted host attestation; never populated from CLI arguments or MCP request data. */
+  reviewAuthority?: 'independent-critic';
   projectRoots?: string[];
   mediaRoots?: string[];
   outRoots?: string[];
@@ -122,6 +125,9 @@ export async function verifyReviewEvidence(
   const kind: ReviewerKind = raw.reviewerKind === 'human' || raw.reviewerKind === 'independent-critic' ? raw.reviewerKind : 'agent-self-review';
   if (actor === 'agent' && kind === 'human') {
     throw new TmepError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
+  }
+  if (kind === 'independent-critic' && ctx.reviewAuthority !== 'independent-critic') {
+    throw new TmepError('E_SECURITY', 'independent critic review requires trusted host attestation; a reviewerKind request alone cannot establish independence');
   }
   const verified: InspectedFrameEvidence[] = [];
   for (const item of raw.inspectedFrames.slice(0, 24)) {
@@ -971,13 +977,18 @@ export async function footageKeys(p: Project, assetId: string, inp: Omit<Footage
   const maxSeconds = inp.maxSeconds ?? 1800;
   if (!(maxSeconds >= 1 && maxSeconds <= 7200)) throw new TmepError('E_INPUT', 'maxSeconds must be 1–7200');
   const base = hashOf({ kind: 'footage', v: FOOTAGE_VERSION, media: a.hash, maxSeconds, tr: words.length ? hashOf(words) : null });
-  const on = ADAPTERS.filter((k) => inp[k] && (k !== 'gestures' || inp.semantic));
   // Semantic results depend on the exact model files: their checksums are part of the key.
   const models = inp.semantic ? (await modelStatus()).models.filter((m) => m.verified).map((m) => m.file) : [];
+  const layered = footageLayerKey(base, inp, models);
+  return { a, words, maxSeconds, base, layered };
+}
+
+function footageLayerKey(base: string, inp: Omit<FootageInput, 'asset'>, models: string[]) {
+  const on = ADAPTERS.filter((k) => inp[k] && (k !== 'gestures' || inp.semantic));
   const layered = !on.length ? base : on.length <= 2 && on.every((k) => k === 'faces' || k === 'ocr')
     ? hashOf({ base, faces: !!inp.faces, ocr: !!inp.ocr }) // Phase 4 keys stay valid
     : hashOf({ base, adapters: on, models });
-  return { a, words, maxSeconds, base, layered };
+  return layered;
 }
 
 export async function footageAnalysis(p: Project, inp: FootageInput, signal?: AbortSignal): Promise<{ analysis: FootageAnalysis; cached: boolean }> {
@@ -985,6 +996,10 @@ export async function footageAnalysis(p: Project, inp: FootageInput, signal?: Ab
   const layeredFile = p.cachePath('footage', `${k.layered}.json`);
   const hit = inp.force ? undefined : await readJsonOr<FootageAnalysis | undefined>(layeredFile, undefined);
   if (hit) return { analysis: hit, cached: true };
+  if (!inp.force && ADAPTERS.some((k) => inp[k])) {
+    const richer = (await cachedFootage(p, [inp.asset], inp)).get(inp.asset);
+    if (richer) return { analysis: richer, cached: true };
+  }
   const baseFile = p.cachePath('footage', `${k.base}.json`);
   let base = inp.force ? undefined : await readJsonOr<FootageAnalysis | undefined>(baseFile, undefined);
   if (!base) {
@@ -1000,16 +1015,21 @@ export async function footageAnalysis(p: Project, inp: FootageInput, signal?: Ab
 }
 
 /** Cached analyses of the given assets (most complete layer first); never runs a new analysis. */
-async function cachedFootage(p: Project, ids: Iterable<string>): Promise<Map<string, FootageAnalysis>> {
+export async function cachedFootage(p: Project, ids: Iterable<string>, requested: Omit<FootageInput, 'asset'> = {}): Promise<Map<string, FootageAnalysis>> {
   const out = new Map<string, FootageAnalysis>();
+  // Verify the installed weights once, not once per possible adapter combination per asset.
+  const models = (await modelStatus()).models.filter((m) => m.verified).map((m) => m.file);
   for (const id of new Set(ids)) {
     const a = await p.asset(id).catch(() => undefined);
     if (!a || a.kind !== 'video') continue;
-    const combos = Array.from({ length: 16 }, (_, m) => ({ faces: !!(m & 1), ocr: !!(m & 2), temporalText: !!(m & 4), semantic: !!(m & 8) }))
-      .sort((x, y) => Object.values(y).filter(Boolean).length - Object.values(x).filter(Boolean).length);
+    const { base } = await footageKeys(p, id, { maxSeconds: requested.maxSeconds });
+    const combos = Array.from({ length: 32 }, (_, m) => ({ faces: !!(m & 1), ocr: !!(m & 2), temporalText: !!(m & 4), semantic: !!(m & 8), gestures: !!(m & 16) }))
+      .filter((v) => !v.gestures || v.semantic)
+      .filter((v) => ADAPTERS.every((k) => !requested[k] || k === 'gestures' && !requested.semantic || v[k]))
+      .sort((x, y) => Number(y.semantic) - Number(x.semantic) || Object.values(y).filter(Boolean).length - Object.values(x).filter(Boolean).length);
     for (const v of combos) {
-      const k = await footageKeys(p, id, v);
-      const hit = await readJsonOr<FootageAnalysis | undefined>(p.cachePath('footage', `${k.layered}.json`), undefined);
+      const key = footageLayerKey(base, v, models);
+      const hit = await readJsonOr<FootageAnalysis | undefined>(p.cachePath('footage', `${key}.json`), undefined);
       if (hit) { out.set(id, hit); break; }
     }
   }
@@ -1340,20 +1360,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const placed = layout(tl);
       const dur = duration(tl);
       const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
-      const sceneMids = (tl.scenes ?? []).flatMap((e) => { try { const [a, b] = sceneRange(tl, words, e.spec); return [r2((a + b) / 2)]; } catch { return []; } });
-      const cutEdges = placed.slice(1).flatMap((x) => [r2(Math.max(0, x.start - 0.3)), r2(Math.min(dur - 0.05, x.start + 0.3))]);
-      const rawTimes = [0.1, ...sceneMids, ...cutEdges, r2(dur * 0.5), r2(Math.max(0, dur - 0.5))].sort((a, b) => a - b);
-      let timestamps: number[] = [];
-      for (const t of rawTimes) if (!timestamps.some((x) => Math.abs(x - t) < 0.45)) timestamps.push(t);
-      const frameCap = inp.maxFrames ?? inp.max;
-      if (frameCap && frameCap >= 1 && timestamps.length > frameCap) {
-        if (frameCap === 1) timestamps = [timestamps[0]!];
-        else {
-          const picked: number[] = [];
-          for (let i = 0; i < frameCap; i++) picked.push(timestamps[Math.round((i * (timestamps.length - 1)) / (frameCap - 1))]!);
-          timestamps = [...new Set(picked)];
-        }
-      }
+      const { timestamps, coverage } = reviewSampleTimes(tl, words, inp.maxFrames ?? inp.max ?? 16);
       let videoPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'review file') : undefined;
       if (!videoPath) {
         const tmpOut = path.join(p.root, '.tmep', 'review', `r${inp.rev ?? (await p.manifest()).head}.mp4`);
@@ -1366,6 +1373,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       return {
         ok: 1,
         schema: 'frame.review/1',
+        coverage,
         video: path.relative(p.root, videoPath),
         ...(pkg.sheet && { sheet: pkg.sheet }),
         frames: pkg.frames.map((fr) => ({
@@ -1614,13 +1622,13 @@ const HELP_TOPIC_ALIASES: Record<string, string> = {
 export function help(
   rawTopic = 'workflow',
   includeSchema = false,
-  opts: { need?: string; genre?: string; stage?: string; beat?: string; max?: number } = {},
+  opts: { need?: string; genre?: string; stage?: string; beat?: string; max?: number; read?: boolean } = {},
 ): Record<string, unknown> {
   const topic = HELP_TOPIC_ALIASES[rawTopic.toLowerCase()] ?? rawTopic;
   switch (topic) {
     case 'skills': {
       if (opts.need || opts.genre || opts.stage || opts.beat) {
-        return recommendSkills({ need: opts.need, genre: opts.genre, stage: opts.stage, beat: opts.beat, max: opts.max });
+        return recommendSkills({ need: opts.need, genre: opts.genre, stage: opts.stage, beat: opts.beat, max: opts.max, read: opts.read });
       }
       const entries = loadSkillManifest();
       return {

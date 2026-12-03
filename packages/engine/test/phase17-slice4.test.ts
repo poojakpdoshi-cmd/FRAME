@@ -276,7 +276,8 @@ test('QA checks catch undifferentiated sections, dropped directed beats, static 
   const cover = des.find((f) => f.code === 'composition-covers-subject');
   const rep = des.find((f) => f.code === 'template-repetition');
   assert.ok(cover && cover.fixOps?.length, 'expected composition-covers-subject fixOps');
-  assert.ok(rep && rep.fixOps?.length, 'expected template-repetition alternate-surface fixOps');
+  assert.ok(rep && rep.detail?.reviewRequired, 'repetition requires context-sensitive creative review');
+  assert.equal(rep.fixOps, undefined, 'a repetition heuristic must not impose a palette');
 
   const critique = creativeCritique(des, { rendered: false, sources: 1, analysed: 1, genre: 'product', hasPresenter: true });
   const vsCrit = critique.criteria.find((c) => c.name === 'visual storytelling')!;

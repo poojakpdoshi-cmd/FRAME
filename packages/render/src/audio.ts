@@ -43,7 +43,7 @@ import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 /** Sample rate of every stem and of the final mix. */
 export const SR = 48000;
 /** Part of every audio cache key: bump when the same timeline must produce different audio. */
-export const AUDIO_VERSION = 'a2';
+export const AUDIO_VERSION = 'a3';
 
 const n3 = (x: number) => String(Math.round(x * 1000) / 1000);
 const STEREO = 'aformat=sample_fmts=fltp:channel_layouts=stereo';
@@ -295,7 +295,9 @@ export function speechChunkArgs(chunk: SpeechChunk, out: string): StemArgs {
         : (targetSamples / SR) * c.speed;
       inputs.push('-ss', n3(inSec), '-t', n3(srcDur + 0.3), '-i', c.path);
       src = `[${k++}:a]`;
-      chain.push(`aresample=${SR}`, STEREO, 'asetpts=PTS-STARTPTS');
+      // Preserve packet-timestamp gaps before restamping. Phone MP4s can contain missing AAC spans;
+      // concatenating decoded samples alone advances dialogue relative to the picture after a seek.
+      chain.push(`aresample=${SR}:async=1:first_pts=0`, STEREO, 'asetpts=PTS-STARTPTS');
       if (c.reverse) {
         chain.push(`atrim=duration=${n3(srcDur)}`, 'areverse', 'asetpts=PTS-STARTPTS');
       }

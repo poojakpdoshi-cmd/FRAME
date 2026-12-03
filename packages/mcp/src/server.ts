@@ -250,7 +250,8 @@ export class McpServer {
           ...(typeof args.genre === 'string' && { genre: args.genre }),
           ...(typeof args.stage === 'string' && { stage: args.stage }),
           ...(typeof args.beat === 'string' && { beat: args.beat }),
-          ...(typeof args.max === 'number' && { max: args.max }),
+            ...(typeof args.max === 'number' && { max: args.max }),
+            ...(typeof args.read === 'boolean' && { read: args.read }),
         });
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       }
@@ -338,7 +339,8 @@ export class McpServer {
           ...(typeof a.genre === 'string' && { genre: a.genre }),
           ...(typeof a.stage === 'string' && { stage: a.stage }),
           ...(typeof a.beat === 'string' && { beat: a.beat }),
-          ...(typeof a.max === 'number' && { max: a.max }),
+            ...(typeof a.max === 'number' && { max: a.max }),
+            ...(typeof a.read === 'boolean' && { read: a.read }),
         });
       case 'video_doctor':
         return api.doctor({ models: a.models as boolean, install: a.install as string[], confirm: a.confirm as boolean });

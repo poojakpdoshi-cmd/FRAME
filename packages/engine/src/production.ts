@@ -43,7 +43,7 @@ import {
   type PreferenceObservation,
 } from './preferences.ts';
 import { route, routeSummary, type Route } from './router.ts';
-import { editingBrief } from '../../story/src/brief.ts';
+import { editingBrief, BRIEF_TASKS } from '../../story/src/brief.ts';
 import { buildPlan, compilePlan, mapToTimeline, type EditPlan, type PlanItem } from '../../story/src/plan.ts';
 import { direct, GENRES, captionBand, type Constraints, type Genre, type Strategy, type CaptionConstraint } from '../../story/src/director.ts';
 import { presenterBox, type Design } from '../../story/src/treatments.ts';
@@ -338,7 +338,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       inp = { ...inp, asset: ref.id };
     }
     if (!inp.asset) throw new TmepError('E_INPUT', 'produce needs asset', 'import the footage first; e.g. {asset:"v1", genre:"informative"}');
-    if (!inp.genre || !(GENRES as readonly string[]).includes(inp.genre)) throw new TmepError('E_INPUT', `genre must be one of ${GENRES.join('|')}`);
+    if (inp.genre !== undefined && (typeof inp.genre !== 'string' || !inp.genre.trim() || inp.genre.length > 80)) throw new TmepError('E_INPUT', 'genre must be a nonempty description up to 80 characters, or omitted for neutral direction');
+    inp.genre ??= 'generic';
     await p.asset(inp.asset);
     if (inp.reference) await p.asset(inp.reference);
     const id = inp.id ?? `p${Date.now().toString(36)}`;
@@ -483,6 +484,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         : (actor === 'human' && !inp.reviewerKind ? 'human' : 'agent-self-review');
       if (actor === 'agent' && rKind === 'human') {
         throw new TmepError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
+      }
+      if (rKind === 'independent-critic' && ctx.reviewAuthority !== 'independent-critic') {
+        throw new TmepError('E_SECURITY', 'independent critic review requires trusted host attestation; use agent-self-review for the editing agent');
       }
       const rejectedPrefs: PreferenceObservation[] = [];
       const cleaned: Finding[] = inp.findings.map((raw, idx) => {
@@ -890,7 +894,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     switch (st) {
       case 'ingest': { const as = await p.asset(pr.asset); return { asset: as.id, dur: as.dur, audio: as.audio, transcript: !!as.tr }; }
       case 'intelligence': return { shots: a.observed.shots.length, transitions: a.observed.transitions?.length ?? 0, moments: a.inferred.moments.length, semantic: a.capabilities.semantic?.status ?? 'not requested', ...(a.inferred.gestureCues?.length && { gestureCues: a.inferred.gestureCues }), words: words.length, transcriptApprox: approx };
-      case 'brief': { const b = editingBrief(a, pr.genre, words as never, 6); return { keys: Object.keys(b), size: JSON.stringify(b).length }; }
+      case 'brief': { const task = BRIEF_TASKS.includes(pr.genre as never) ? pr.genre as never : 'generic'; const b = editingBrief(a, task, words as never, 6); return { keys: Object.keys(b), size: JSON.stringify(b).length }; }
       case 'strategy': {
         if (pr.reference) {
           const refAsset = await p.asset(pr.reference);
@@ -1852,7 +1856,7 @@ function orchestrationFor(pr: Production): { nextActions: Record<string, unknown
     nextActions.push({ action: 'resume', until: 'final' });
   }
   if (pr.stages.final.status === 'done') {
-    nextActions.push({ action: 'approve', need: 'save house profile & record pending agent recommendations (human CLI confirms active promotion)' });
+    nextActions.push({ action: 'approve', need: 'record pending agent recommendations; active promotion requires a trusted human session' });
   }
   const activeStage = STAGES.find((st) => pr.stages[st].status !== 'done' && pr.stages[st].status !== 'skipped') ?? 'final';
   const needParts: string[] = [pr.genre];
@@ -2099,11 +2103,8 @@ async function buildVisualPlan(pr: Production): Promise<Record<string, unknown>>
   const segs = u?.segments ?? [];
   const reqs = pr.acquisition?.requirements ?? [];
   const shotHintFor = (purpose: string, idx: number): string => {
-    if (purpose === 'hook') return 'close/punch-in to grab attention; keep upper/lower text zone clear';
-    if (purpose === 'demonstrate') return 'full-frame interface focus, multi-region zoom, or presenter PIP';
-    if (purpose === 'cta') return 'close framing or clean end-card at end of narrative';
-    if (purpose === 'claim' || purpose === 'comparison' || purpose === 'list') return idx % 2 === 0 ? 'medium framing with graphic offset band' : 'full-frame graphic or split comparison';
-    return idx % 2 === 1 ? 'tighten toward close/medium to vary visual scale' : 'medium framing matched to caption safe band';
+    if (purpose === 'demonstrate') return 'preserve readable evidence; inspect whether a closer view is needed before changing scale';
+    return 'retain source framing unless narrative, emotion or spatial evidence justifies a change; stillness is a valid authored choice';
   };
   const rows = segs.length
     ? segs.map((seg, idx) => {
@@ -2112,7 +2113,7 @@ async function buildVisualPlan(pr: Production): Promise<Record<string, unknown>>
         const matchReq = reqs.find((r) => (primaryOpp && r.opportunity === primaryOpp.id) || (r.at[0] < seg.t1 + 0.2 && r.at[1] > seg.t0 - 0.2));
         const visualNeed = primaryOpp?.need?.describe ?? matchReq?.describe ?? null;
         const libraryMatch = primaryOpp?.need?.found?.asset ?? matchReq?.asset ?? null;
-        const recommendedTreatment = primaryOpp?.treatment ?? (seg.purpose.label === 'cta' ? 'end_card' : seg.purpose.label === 'claim' ? 'stat_counter' : seg.purpose.label === 'hook' ? 'kinetic_title' : null);
+        const recommendedTreatment = primaryOpp?.treatment ?? null;
         const captureCommand = matchReq && matchReq.status === 'open' ? `video_plan {mode:"produce", action:"fulfill", id:"${pr.id}", requirement:"${matchReq.id}", path:"<capture.png|.mp4>"}` : null;
         const gHints = (pr.stages.intelligence.out as { gestureCues?: { id: string; kind: string; apexT: number; confidence: number; sweep: { direction: string }; safeTarget: { x: number; y: number } }[] } | undefined)?.gestureCues?.filter((g) => g.apexT >= seg.t0 - 0.3 && g.apexT <= seg.t1 + 0.3 && g.confidence >= 0.7) ?? [];
         return {
@@ -2125,6 +2126,7 @@ async function buildVisualPlan(pr: Production): Promise<Record<string, unknown>>
           visualNeed,
           libraryMatch,
           recommendedTreatment,
+          treatmentAuthority: 'heuristic candidate only; invent a mechanism or preserve the footage when that better serves the intention',
           ...(gHints.length && { gestureChoreography: gHints.map((g) => ({ gesture: g.kind, apex: g.apexT, direction: g.sweep.direction, safeTarget: g.safeTarget, confidence: g.confidence })) }),
           captureCommand,
           shotHint: shotHintFor(seg.purpose.label, idx),
@@ -2181,6 +2183,28 @@ async function buildVisualPlan(pr: Production): Promise<Record<string, unknown>>
 /** One section of a production, for progressive retrieval without reloading everything. */
 async function section(pr: Production, name: string): Promise<Record<string, unknown>> {
   const s = pr.strategy, rep = pr.report ?? report(pr);
+  if (name === 'creative-brief') {
+    const u = s?.understanding;
+    const goal = typeof pr.goal === 'string' ? pr.goal : JSON.stringify(pr.goal ?? {});
+    return {
+      intention: pr.goal ?? null,
+      constraints: pr.constraints,
+      semanticAuthority: pr.externalUnderstanding ? 'controller-authored interpretation, still subject to evidence review' : 'heuristic hypotheses; controller interpretation required',
+      sourceEvidence: (u?.segments ?? []).slice(0, 32).map((g) => ({ source: g.source, segment: g.id, at: [g.t0, g.t1], speech: g.text })),
+      truncated: (u?.segments?.length ?? 0) > 32,
+      visualPlan: await buildVisualPlan(pr),
+      knowledge: api.recommendSkills({ need: goal + ' creative direction', max: 2, read: true }),
+      direction: pr.direction ?? null,
+      compiledDecisions: pr.directionResults ?? [],
+      critique: pr.stages.final.out?.critique ?? pr.stages.inspect.out?.critique ?? null,
+      controllerWork: [
+        'State what the production communicates, what the footage already accomplishes, and what is missing. Distinguish facts from interpretation.',
+        'Compare an original visual/temporal/sound mechanism with a preserve-footage alternative. Explain which professional principle changes the choice and why.',
+        'Author only the chosen treatment through direction beats or public edit operations, including original vector scenes; no preset or genre aesthetic is required.',
+        'Inspect the encoded result, including motion and sound. Record observations and unresolved coverage; reconsider the concept when it fails. Self-review is provisional.',
+      ],
+    };
+  }
   if (name === 'visual-plan') return await buildVisualPlan(pr);
   if (name === 'audio') {
     return {

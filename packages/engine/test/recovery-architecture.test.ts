@@ -245,7 +245,7 @@ test('Slice 1+governance: blocks agent self-promotion across runs, separates hum
     assert.equal(critAgent.evaluationLayers.visualReview.status, 'agent-self-reviewed');
     assert.equal(critAgent.scope.humanAccepted, false);
 
-    const evHuman = await api.verifyReviewEvidence(p, humanCtx, { reviewerKind: 'human', inspectedFrames: [{ path: pngPath, observation: 'Final output pacing and framing accepted' }] });
+    const evHuman = await api.verifyReviewEvidence(p, humanCtx, { reviewerKind: 'human', verdict: 'accepted', inspectedFrames: [{ path: pngPath, observation: 'Final output pacing and framing accepted' }] });
     const critHuman = creativeCritique([], { rendered: true, sources: 1, analysed: 1, genre: 'product', hasPresenter: true, reviewEvidence: evHuman });
     assert.equal(critHuman.evaluationLayers.visualReview.status, 'human-accepted');
     assert.equal(critHuman.scope.humanAccepted, true);

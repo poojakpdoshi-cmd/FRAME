@@ -112,8 +112,8 @@ function assertHumanAuthority(actor: PreferenceActor | undefined, humanConfirmed
   if (actor !== 'human' || humanConfirmed !== true) {
     throw new TmepError(
       'E_SECURITY',
-      `${actionDesc} requires an authenticated human confirmation (CLI or human session); autonomous agents cannot self-confirm preference promotion or alter active defaults`,
-      'inspect pending recommendations first, then confirm explicitly outside MCP via CLI (`frame preferences confirm --yes`) or an authenticated human session',
+      `${actionDesc} requires an authenticated human confirmation from a trusted host session; autonomous agents cannot self-confirm preference promotion or alter active defaults`,
+      'inspect pending recommendations first; a trusted human session must supply confirmation. Shell access and --yes alone do not establish identity',
     );
   }
 }

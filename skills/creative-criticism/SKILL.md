@@ -10,7 +10,7 @@ Run on EVERY non-trivial production after `preview` and before `final`. Automate
 
 ## Professional Craft Rules
 - **Judge the actual rendered PNG frames, never assume from plan JSON**: Request `video_inspect { what: "review" }` and inspect EVERY beat midpoint and cut boundary against six core criteria:
-  1. *Composition & shot variety*: Do adjacent cuts vary shot scale intentionally (`wide` -> `medium` -> `close`), or did virtual cuts look nearly identical?
+  1. *Composition & continuity*: Does each chosen frame serve attention, evidence and emotion? Ask whether a scale change improves the sequence; identical framing can be deliberate continuity, not a defect.
   2. *Subject headroom & negative space*: Are eyes placed on the upper third without chopped hair OR unintentional 40% empty wall above small heads? (Respect intentional wide negative space in minimal/cinematic pieces!)
   3. *Caption accuracy & placement*: Read spelled proper nouns/product names directly (`Stitch Skills` vs `Stitch Skins`) and confirm captions never sit across chins/eyes.
   4. *Typography hierarchy & legibility*: Does hero type separate clearly from body labels (`>= 1.6x`) with crisp mobile contrast (`>= 3:1` / `4.5:1`) and zero awkward mid-phrase wrap?
@@ -33,4 +33,4 @@ Run on EVERY non-trivial production after `preview` and before `final`. Automate
 4. For multi-beat structural/design changes, revise `direction` (`frame.direction/2`) and run `video_plan { mode: "produce", action: "revise", id, direction }`, then re-inspect before `until: "final"`.
 
 ## Expected Result & Verification
-Every delivered render passes both deterministic signal/layout QA AND direct visual frame inspection, preserving deliberate artistic restraint while catching real craft failures (`Stitch` failure modes) before `until: "final"`.
+Report executed signal/layout checks and actual frame observations separately from complete motion/audio playback. Frame files on disk establish artifact provenance, not reviewer independence or human acceptance. Failed or unmeasured checks stay open. Self-review remains provisional.

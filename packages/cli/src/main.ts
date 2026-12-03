@@ -95,7 +95,8 @@ export async function main(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   const cmd = args._.shift() ?? 'help';
   const pretty = !!args.pretty;
-  const ctx: api.Ctx = { project: path.resolve(String(args.project ?? (process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT) ?? '.')), detail: (args.detail as Detail) ?? 'standard', actor: 'human' };
+  // Shell access (including --yes) carries no authenticated human identity.
+  const ctx: api.Ctx = { project: path.resolve(String(args.project ?? (process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT) ?? '.')), detail: (args.detail as Detail) ?? 'standard', actor: 'agent' };
   try {
     switch (cmd) {
       case 'help':
@@ -107,6 +108,7 @@ export async function main(argv: string[]): Promise<number> {
           ...(args.stage !== undefined && { stage: String(args.stage) }),
           ...(args.beat !== undefined && { beat: String(args.beat) }),
           ...(args.max !== undefined && { max: Number(args.max) }),
+          ...(args.read !== undefined && { read: !!args.read }),
         }), true);
         else process.stdout.write(`${HELP}\n`);
         return 0;
@@ -159,6 +161,10 @@ export async function main(argv: string[]): Promise<number> {
           ...(args.direction !== undefined && { direction: jsonArg('direction') }),
           ...(args.understanding !== undefined && { understanding: jsonArg('understanding') }),
           ...(args.findings !== undefined && { findings: jsonArg('findings') }),
+          ...(args.reviewerKind !== undefined && { reviewerKind: args.reviewerKind as never }),
+          ...(args.inspectedFrames !== undefined && { inspectedFrames: jsonArg('inspectedFrames') }),
+          ...(args.verdict !== undefined && { verdict: args.verdict as never }),
+          ...(args.reviewSummary !== undefined && { reviewSummary: String(args.reviewSummary) }),
           semantic: !!args.semantic,
           ...(Object.keys(constraints).length ? { constraints } : {}),
           ...(args.overrides ? { overrides: JSON.parse(String(args.overrides)) } : {}),

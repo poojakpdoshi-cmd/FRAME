@@ -150,7 +150,7 @@ export function creativeCritique(
   const hasVerifiedEvidence = verifiedFrames >= 1;
   const visualStatus = hasVerifiedEvidence
     ? (ev!.reviewerKind === 'human'
-      ? 'human-accepted'
+      ? (ev!.verdict === 'accepted' ? 'human-accepted' : 'human-reviewed')
       : ev!.reviewerKind === 'independent-critic'
         ? 'independently-reviewed'
         : 'agent-self-reviewed')
@@ -185,7 +185,9 @@ export function creativeCritique(
   }).sort((a, b) => (b.findings.length > 0 ? 1 : 0) - (a.findings.length > 0 ? 1 : 0) || b.weight - a.weight);
 
   const visualNote =
-    visualStatus === 'human-accepted'
+    visualStatus === 'human-reviewed'
+      ? `human frame review recorded without an acceptance verdict; full audiovisual acceptance remains open`
+      : visualStatus === 'human-accepted'
       ? `human acceptance recorded with ${verifiedFrames} verified inspected frame(s)`
       : visualStatus === 'independently-reviewed'
         ? `independent critic review recorded with ${verifiedFrames} verified inspected frame(s); final human acceptance still authoritative`
@@ -200,7 +202,9 @@ export function creativeCritique(
     method: 'deterministic evidence-backed checks + verified multimodal frame evidence; agent self-review never equals human acceptance',
     scope: {
       encodedOutput: opts.rendered,
-      externalReviewCompleted: hasVerifiedEvidence,
+      externalReviewCompleted: hasVerifiedEvidence && reviewerKind !== 'agent-self-review',
+      fullPlaybackVerified: false,
+      artifactVerification: 'on-disk frames and reported observations; does not prove playback or reviewer identity',
       ...(reviewerKind && { reviewerKind }),
       verifiedFramesCount: verifiedFrames,
       humanAccepted,

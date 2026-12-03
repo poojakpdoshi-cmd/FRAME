@@ -14,8 +14,9 @@ import { designSystem, presenterBox, sectionShotScale, SHOT_SCALE, type Design, 
 import type { StyleProfile } from '../../media/src/style.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
-export const GENRES = ['informative', 'cinematic', 'sports', 'podcast', 'product', 'educational'] as const;
-export type Genre = (typeof GENRES)[number];
+export const GENRES = ['informative', 'cinematic', 'sports', 'podcast', 'product', 'educational', 'generic'] as const;
+/** Genre is descriptive context, not an admission gate for original productions. */
+export type Genre = (typeof GENRES)[number] | (string & {});
 
 export type CaptionConstraint = boolean | {
   burn?: boolean;
@@ -114,6 +115,7 @@ export interface Strategy {
 }
 
 const POLICY: Record<Genre, { pause: number; zoomPerMin: number; zoomOn: Strategy['zooms']['on']; graphics: string[]; captions: boolean; transitions: string[]; budget: number; jump: Strategy['jumpCuts']; assets: boolean; sfx?: string; cpm?: [number, number] }> = {
+  generic: { pause: 3600, zoomPerMin: 0, zoomOn: 'none', graphics: [], captions: false, transitions: [], budget: 0, jump: 'leave', assets: false },
   informative: { pause: 0.6, zoomPerMin: 3, zoomOn: 'strong-moments', graphics: ['stat', 'icons'], captions: true, transitions: [], budget: 6, jump: 'punch-alternate', assets: true, sfx: 'pop', cpm: [6, 30] },
   educational: { pause: 0.8, zoomPerMin: 2, zoomOn: 'strong-moments', graphics: ['stat', 'icons'], captions: true, transitions: [], budget: 4, jump: 'punch-alternate', assets: true, sfx: 'pop', cpm: [3, 15] },
   podcast: { pause: 1.0, zoomPerMin: 2, zoomOn: 'strong-moments', graphics: [], captions: true, transitions: [], budget: 3, jump: 'punch-alternate', assets: false, cpm: [2, 12] },
@@ -134,7 +136,7 @@ export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
 }
 
 export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[]; audio?: { bpm?: number; mood?: string; energy?: string } }[]; understanding?: Understanding } = {}): Strategy {
-  const g = intent.genre, P = POLICY[g], c = intent.constraints ?? {};
+  const g = intent.genre, P = POLICY[g] ?? POLICY.generic!, c = intent.constraints ?? {};
   const decisions: Strategy['decisions'] = [];
   const open: string[] = [];
   const say = (what: string, why: string, source: Strategy['decisions'][number]['source']) => decisions.push({ what, why, source });

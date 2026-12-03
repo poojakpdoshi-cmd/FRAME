@@ -12,7 +12,7 @@
  *  - crop-cuts-subject: the output crop loses part of the primary subject at some point of the clip
  *  - overlay-over-subject: a b-roll/image overlay hides the primary subject for most of its duration
  */
-import { layout, resolveRef, RATIOS, type Timeline, type Effect } from '../../core/src/index.ts';
+import { layout, resolveRef, sampleKeys, RATIOS, type Timeline, type Effect, type Key } from '../../core/src/index.ts';
 import type { FootageAnalysis, Box } from '../../media/src/footage.ts';
 import { boxAt, centreToOffset, type Track } from '../../media/src/semantic.ts';
 import { isRestrainedIntent } from './creative-qa.ts';
@@ -24,6 +24,14 @@ const overlapFrac = (a: Box, b: Box) => {
   const h = Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2));
   return (w * h) / Math.max(1e-9, b.w * b.h);
 };
+
+/** Conservative for symbolic/group animation; numeric layer fades use the renderer's key sampler. */
+export function layerVisibleAt(l: { start?: number; end?: number; opacity?: number; keys?: { t: number | string }[] }, local: number): boolean {
+  const start = l.start ?? 0;
+  if (local < start || local >= (l.end ?? Infinity)) return false;
+  if (l.keys?.some((k) => typeof k.t !== 'number')) return true;
+  return (l.opacity ?? 1) * sampleKeys((l.keys ?? []) as Key[], 'o', local - start) > .05;
+}
 
 /** Map a box in source-frame fractions to output-frame fractions for a cover-fit clip with crop centre (cx, cy). */
 export function sourceToOutput(box: Box, src: { w: number; h: number }, out: { w: number; h: number }, cx = 0.5, cy = 0.5): Box {
@@ -73,6 +81,11 @@ export function footageFindings(tl: Timeline, analyses: Map<string, FootageAnaly
       if (isDiagramCutaway) continue;
       for (const l of sc.spec.layers) {
         if (l.kind === 'video' || l.kind === 'image' && (l.w > 0.9 && l.h > 0.9)) continue;
+        let visibleInClip = false;
+        for (let t = Math.max(t0, at); t < Math.min(t1, at + sc.spec.duration); t += 1 / tl.settings.fps) {
+          if (layerVisibleAt(l, t - at)) { visibleInClip = true; break; }
+        }
+        if (!visibleInClip) continue;
         // Overlap relative to the smaller box: a small graphic sitting on the presenter matters as much
         // as a large one covering part of them.
         const lb = { x: l.x, y: l.y, w: l.w, h: l.h };
@@ -122,7 +135,7 @@ export function footageFindings(tl: Timeline, analyses: Map<string, FootageAnaly
         if (l.kind === 'video' || (l.kind === 'image' && l.w > 0.9 && l.h > 0.9) || (l as { overlap?: boolean }).overlap) continue;
         const lb = { x: l.x, y: l.y, w: l.w, h: l.h };
         for (const tr of relevant) {
-          const hit = times.filter((t) => t >= at && t < at + sc.spec.duration).map((t) => ({ t, b: outBox(tr, t) })).filter((x) => x.b && Math.max(overlapFrac(lb, x.b), overlapFrac(x.b, lb)) > 0.25);
+          const hit = times.filter((t) => t >= at && t < at + sc.spec.duration && layerVisibleAt(l, t - at)).map((t) => ({ t, b: outBox(tr, t) })).filter((x) => x.b && Math.max(overlapFrac(lb, x.b), overlapFrac(x.b, lb)) > 0.25);
           if (hit.length) out.push({ code: 'graphics-over-subject', severity: 'advisory', msg: `scene ${sc.id}/${l.id} overlaps ${tr.id}${a.inferred.subjects?.moving.includes(tr.id) ? ' (moving)' : ''} at ${hit.map((x) => x.t.toFixed(1)).slice(0, 4).join(', ')}s in clip ${p.clip.id}`, detail: { scene: sc.id, layer: l.id, track: tr.id, times: hit.map((x) => +x.t.toFixed(2)) } });
         }
       }

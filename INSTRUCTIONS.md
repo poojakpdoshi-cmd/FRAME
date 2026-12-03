@@ -14,6 +14,10 @@ FRAME exposes its editing engine through **MCP** (`bin/tmep-mcp.js` / `frame-mcp
 
 Persistent production (`video_plan {mode:"produce"}`) supports source-aware creative planning for `assets:[...]`. Retrieve `section:"critique"` for the evidence inventory and its coverage limits. Protect approved timeline spans with `constraints.approvedRegions:[[start,end]]`. To inspect a segment file, pass its renderer-returned actual span as `video_inspect {what:"qa",file,renderedRange:[start,end]}`; requested ranges may expand to complete render units. Technical/heuristic findings do not establish professional creative quality.
 
+For controller-led original work, retrieve `section:"creative-brief"` after strategy: source speech, intent, operative craft knowledge, visual hypotheses, authored direction, compilation decisions and critique are returned together. A genre may be omitted or freely described; unknown labels use neutral defaults. Existing named genre policies remain for compatibility, so explicitly author the camera, graphics, captions and sound choices. `video_help {topic:"skills",need:"…",max:2,read:true}` (CLI: `help skills --need "…" --max 2 --read`) returns selected skill content in one call.
+
+CLI callers carry agent authority. `--yes` cannot authenticate a human or promote quarantined/pending preferences. A trusted host must establish human authority separately. Independent-critic claims require host attestation (`Ctx.reviewAuthority`), which is never accepted as a CLI/MCP request argument. Agent frame review remains self-review; human review needs an explicit `accepted` verdict to count as acceptance. On-disk frame evidence does not prove complete audiovisual playback.
+
 ## 2. Implemented vs Future Capabilities
 
 - **Editing**: import & content hashing, Whisper adapters & JSON/SRT/VTT import, revisions with `expectedRev`, clip-instance anchors, TMEP ops incl. `jcut`/`lcut` (notes report the handle actually available), `ramp` (one shared video/audio time map), `freeze`, `reverse`, `punch`, `matchcut`, `reframe`, `stabilize` (FFmpeg `deshake`), `splitscreen`, `pip`, `parallax`.

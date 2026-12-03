@@ -17,6 +17,9 @@ export interface SkillEntry {
   stages: string[];
   beats: string[];
   tools: string[];
+  guidance?: string;
+  guidanceTruncated?: boolean;
+  guidanceScope?: string;
 }
 
 export interface RankedSkill {
@@ -28,6 +31,9 @@ export interface RankedSkill {
   score: number;
   why: string[];
   tools: string[];
+  guidance?: string;
+  guidanceTruncated?: boolean;
+  guidanceScope?: string;
 }
 
 const SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills');
@@ -67,6 +73,7 @@ export function recommendSkills(opts: {
   stage?: string;
   beat?: string;
   max?: number;
+  read?: boolean;
 } = {}): {
   query: Record<string, unknown>;
   recommended: RankedSkill[];
@@ -156,9 +163,14 @@ export function recommendSkills(opts: {
       ...(beat && { beat }),
       max: limit,
     },
-    recommended: top,
+    recommended: top.map((entry) => {
+      if (!opts.read) return entry;
+      const content = fs.readFileSync(path.join(SKILLS_DIR, entry.slug, 'SKILL.md'), 'utf8');
+      return { ...entry, guidance: content.slice(0, 8000), guidanceTruncated: content.length > 8000,
+        guidanceScope: 'Selected professional knowledge; apply to the evidence and intention, not as a mandatory aesthetic.' };
+    }),
     totalAvailable: entries.length,
-    applyWorkflow: 'Form concept (whatViewerSees/temporal/restraint) before choosing beats; vary surfaces and visually inspect PNG frames.',
+    applyWorkflow: 'Interpret intent and observed footage; form a concept and a restraint alternative before choosing operations. Explain what the knowledge changes in the edit, then inspect encoded output. Keep coherent surfaces unless a change serves meaning.',
     hint: `Read selected URIs via MCP resources/read (${top.map((x) => x.uri).join(', ')}); pass schema:true on topic="skills" only to view category index without full docs.`,
   };
 }

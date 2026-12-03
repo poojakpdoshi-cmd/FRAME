@@ -203,11 +203,13 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
     }
     if (audioEv.noiseFloor.ambienceType !== 'digital-silence' && audioEv.noiseFloor.p50Db > -48 && audioEv.dynamics.snrDb < 20 && audioEv.recommendation.denoiseStrength > 0) {
       add({
-        code: 'elevated-noise-floor',
+        code: words.length ? 'elevated-noise-floor' : 'ambient-audio-review',
         class: 'advisory',
-        msg: `elevated ${audioEv.noiseFloor.ambienceType} floor (${audioEv.noiseFloor.p50Db} dBFS, SNR ${audioEv.dynamics.snrDb} dB)`,
+        msg: words.length
+          ? `elevated ${audioEv.noiseFloor.ambienceType} floor (${audioEv.noiseFloor.p50Db} dBFS, SNR ${audioEv.dynamics.snrDb} dB)`
+          : `source ambience measures ${audioEv.noiseFloor.p50Db} dBFS; without verified speech, this may be the intended subject sound — review before processing`,
         evidence: [audioEv.recommendation.reason],
-        fixOps: [{ op: 'audio', denoise: audioEv.recommendation.denoiseStrength, denoiseMode: 'adaptive', hp: audioEv.recommendation.highpassHz }],
+        ...(words.length ? { fixOps: [{ op: 'audio', denoise: audioEv.recommendation.denoiseStrength, denoiseMode: 'adaptive', hp: audioEv.recommendation.highpassHz }] } : {}),
       });
     }
   }
