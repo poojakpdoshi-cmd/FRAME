@@ -111,3 +111,12 @@ test('captions: line breaks are real \\N in every style (no escaped backslash)',
     assert.doesNotMatch(s, /\\\\N/, style);
   }
 });
+
+test('captions: a full page never ends on a clause-opening pronoun or modifier (real PointGrab failure pages)', () => {
+  const c = { ...defaultCaptions(), maxWords: 6 };
+  const ends = (s: string) => paginate(tw(s), c, 40).map((p) => p.words[p.words.length - 1]!.w.toLowerCase());
+  for (const s of ['Tool name is point grab and you just have to open your website and click on the button you have to fix it',
+    'Save this tool for the next project and follow for more such tools']) {
+    for (const e of ends(s).slice(0, -1)) assert.ok(!['you', 'next', 'and', 'the', 'to', 'for'].includes(e), `page ends on "${e}" in: ${s}`);
+  }
+});

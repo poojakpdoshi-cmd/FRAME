@@ -210,12 +210,16 @@ const content = {
     }),
     obj({
       ...layer, kind: oneOf(['icon'] as const), name: str({ min: 1, max: 40 }),
+      /** Stroke colour. Without it the stroke takes the layer style's colour (white by default), invisible on a light wall. */
+      color: color.optional(),
       stroke: num({ min: 0, max: 64 }).default(0), fill: color.optional(), glow: num({ min: 0, max: 64 }).default(0),
       draw: arr(drawKey, { min: 1, max: 12 }).optional(),
     }),
     // Vector path for the deterministic frame rasterizer. `draw` trims the stroke along its length.
     obj({ ...layer, kind: oneOf(['path'] as const), d: pathData,
       view: obj({ w: num({ min: .001, max: 10000 }), h: num({ min: .001, max: 10000 }) }).optional(),
+      /** Stroke colour. Without it the stroke takes the layer style's colour (white by default); `fill` only colours the inside. */
+      color: color.optional(),
       stroke: num({ min: 0, max: 64 }).default(6), fill: color.optional(), glow: num({ min: 0, max: 64 }).default(0),
       cap: oneOf(['round', 'butt', 'square'] as const).default('round'),
       draw: arr(drawKey, { min: 1, max: 12 }).optional(),

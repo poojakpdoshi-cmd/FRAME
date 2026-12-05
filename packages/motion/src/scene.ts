@@ -402,8 +402,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               id, z,
               layer: {
                 id: layer.id, kind: 'path', from, to, keys: fx, draw: resolvedDraw ?? [], d: iconD!, view: [100, 100],
-                box: [width, height], stroke: layer.stroke, glow: layer.glow, color: style?.color ?? '#FFFFFF',
-                fill: layer.fill ?? style?.color ?? '#FFFFFF', cap: 'round',
+                box: [width, height], stroke: layer.stroke, glow: layer.glow, color: layer.color ?? style?.color ?? '#FFFFFF',
+                fill: layer.fill ?? layer.color ?? style?.color ?? '#FFFFFF', cap: 'round',
                 ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
               },
             });
@@ -428,7 +428,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               } catch (err) { bad(`${name}: morph ${(err as Error).message}`); }
             }
             paths.set(layerIndex, { id, z, layer: { id: layer.id, kind: 'path', from, to, keys: fx, draw: resolvedDraw ?? [], d: layer.d, view,
-              box: [width, height], stroke: layer.stroke, glow: layer.glow, color: style?.color ?? '#FFFFFF',
+              box: [width, height], stroke: layer.stroke, glow: layer.glow, color: layer.color ?? style?.color ?? '#FFFFFF',
               ...(layer.fill && { fill: layer.fill }), cap: layer.cap,
               ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...(morph && { morph }), ...motionFields } });
           } else if (layer.kind === 'chart') {

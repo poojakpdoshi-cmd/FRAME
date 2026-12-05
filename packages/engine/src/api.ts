@@ -1364,7 +1364,11 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const placed = layout(tl);
       const dur = duration(tl);
       const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
-      const { timestamps, coverage } = reviewSampleTimes(tl, words, inp.maxFrames ?? inp.max ?? 16);
+      const sampled = reviewSampleTimes(tl, words, inp.maxFrames ?? inp.max ?? 16);
+      // Explicit moments (`at`) override the automatic sample: an agent that wants to see a specific state can ask for it.
+      const asked = inp.at?.filter((t) => Number.isFinite(t) && t >= 0 && t < dur).map((t) => Math.round(t * 1000) / 1000).sort((x, y) => x - y).slice(0, 64);
+      const timestamps = asked?.length ? asked : sampled.timestamps;
+      const coverage = asked?.length ? { ...sampled.coverage, sampled: timestamps.length, note: 'Moments chosen by the caller (`at`).' } : sampled.coverage;
       let videoPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'review file') : undefined;
       if (!videoPath) {
         const tmpOut = path.join(p.root, '.tmep', 'review', `r${inp.rev ?? (await p.manifest()).head}.mp4`);

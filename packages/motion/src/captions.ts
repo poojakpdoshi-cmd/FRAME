@@ -113,7 +113,9 @@ const FILLER = /^(um+|uh+|erm|er|ah|hmm+|mm+|uhm)$/i;
 const SHORT_FUNC = new Set(['a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'and', 'or', 'is', 'at', 'by', 'with']);
 /** Words a caption page or line should not end on: they lean on the next word, so a break after them reads as a stall. */
 const DANGLING = new Set([...SHORT_FUNC, 'but', 'into', 'onto', 'from', 'as', 'that', 'than', 'if', 'so', 'because', 'their', 'our', 'your', 'my',
-  'his', 'her', 'its', 'this', 'these', 'those', 'could', 'can', 'will', 'would', 'should', 'are', 'was', 'were', 'be', 'not', 'no', 'very', 'about']);
+  'his', 'her', 'its', 'this', 'these', 'those', 'could', 'can', 'will', 'would', 'should', 'are', 'was', 'were', 'be', 'not', 'no', 'very', 'about',
+  // A subject pronoun or a modifier that opens a clause: "click on the button you | have to fix it" reads as a stall.
+  'you', 'we', 'they', 'i', 'he', 'she', 'it', 'next', 'just', 'also', 'then', 'have', 'has', 'had', 'do', 'does']);
 const bareWord = (w: string) => w.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}']+$/gu, '');
 /** True when breaking between a and b would split a unit a reader holds together: a multi-word name or an authored emphasis phrase. */
 function boundPair(a: string, b: string, c: Captions): boolean {

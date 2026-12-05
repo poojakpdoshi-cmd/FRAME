@@ -1,140 +1,119 @@
 ---
 name: directing-an-edit
-description: The director's method for any edit, in any genre - understand the footage, decide what not to do, build one design system, cut, place type in the frame's own space, inspect at phone size, critique, revise. Load this first; load the craft skills it points to as needed.
+description: The director's method for any edit, in any format - fix the deliverable, understand the footage, decide what not to do, find what leads the cut, build one design system, place type in the frame's own space, inspect like the audience, critique, revise. Load this first; load craft skills only as it points to them.
 ---
 
 # Directing an Edit
 
 FRAME's genre tables, presets and QA codes are tools. They do not make an edit good, and "zero objective findings"
-does not mean the edit is good. This skill is the method a professional editor uses. Follow it in order; every
-decision you make should have a reason you can state in one sentence about *this* footage.
+does not mean the edit is good. Follow this method in order. Every decision needs a reason you can state in one
+sentence about *this* footage and *this* viewer. If your reason would fit any footage, it is a template: drop it.
 
-## 1. Understand before touching anything
+## 0. Fix the deliverable
 
-Before any `video_edit`:
-1. **Read the words.** Run `video_transcribe` on every take and read the transcript as text.
-   - Write the piece's point in one sentence.
-   - Rank the lines by strength.
-   - Mark recognition errors. Fix them with `fix` ops, and only when you are sure. Flag the doubtful ones, don't guess.
-2. **Look at the pictures.** Run `video_inspect { what: "footage" }` and pull a few frames from each source.
-3. **For every source, note:**
-   - **Composition:** where the subject sits, and where the frame is *empty* (wall, sky, desk). The empty space is where type can go.
-   - **Text already burned in:** titles and captions in reposted clips. Hide or crop them; never stack yours on top.
-   - **Mirroring:** front-camera footage often reads backwards (shirt print, signs). Un-mirror it with `frame { flip: true }` on those clips only.
-   - **Resolution:** a 478×850 phone take will be soft at 1080×1920. Don't punch in on it.
-   - **The subject's real size in the frame:** a keynote filmed wide puts the important thing in a narrow strip.
+Write four lines before touching anything. The client's brief usually answers them; where it doesn't, choose and say so.
+- **Viewer and place:** who watches, on what screen, in what setting (phone in a feed, laptop, TV).
+- **Sound:** on, off, or either. Sound-off means the picture and type must carry it alone.
+- **Shape:** ratio and length window. `video_inspect {what:"brief"}` reports each source's fit to that frame.
+- **Promise:** the one thing the viewer should feel, know or do afterwards.
+
+## 1. Understand the footage
+
+1. **Hear it.** If anyone speaks, `video_transcribe` and read the words as text. Write the point in one sentence. Fix recognition errors only when sure; flag doubtful ones. Non-English speech: say what you could not verify.
+2. **See it.** `video_inspect {what:"brief", asset, task}` plus a few real frames per source. For each source note:
+   - where the subject is and where the frame is empty (the empty space is where type can go)
+   - burned-in text, logos or UI chrome (hide or crop; never stack yours on top)
+   - mirroring (front-camera footage reads backwards; `frame { flip: true }` on those clips only)
+   - resolution (a soft source must not be punched into)
+   - the subject's real size (a keynote filmed wide puts the point in a narrow strip)
+3. **Listen to what the sound is for.** Speech, rhythm, texture or ambience. Measure it (`inspect audio`); you cannot hear it, so say what you inferred from measurement.
 
 ## 2. Decide what not to do
 
-A professional default is to *leave the footage alone*. Add something only when you can name what it does for the viewer:
-- **No zoom schedule.**
-  - A push-in is allowed when it reveals something (a subject that is too small) or marks the single key statement.
-  - Never use one to "add energy" to a hold.
-  - A well-delivered 15 s line can stay on one frame.
-- **No stock sound effects.** SFX are opt-in (`sfx: true`). A pop on every graphic is a template, not sound design.
-- **No transitions between talking-head takes.** Use a straight cut on a word boundary.
-- **Jump cuts at identical framing are acceptable.** Creator and explainer audiences read them as pace. Alternate the scale only when a cut visibly lurches.
-- **No graphic that restates what is being said at the same moment,** and no card that covers the product or the speaker.
-- **Never repeat the same text twice on screen at once.** For example, don't show a header and a caption both saying "Kyber Galaxy".
+Leaving footage alone is the professional default. Add something only when you can name what it does for the viewer.
+- **No zoom schedule.** A push-in must reveal something or mark the single key moment, never "add energy".
+- **No stock sound effects.** They are opt-in (`sfx: true`); a pop on every graphic is a template.
+- **No transitions where a straight cut works.** Cut on a word boundary, a beat or a sound event.
+- **No graphic that restates what is said or shown at that moment,** none that covers the subject, none repeating text already on screen.
+- **No claims the footage does not make.** No prices, offers or facts you were not given.
 
-The production pipeline follows the same rules:
-- `static-stretch`, `repetitive-framing` and `unused-frame-space` come back as **proposals** (verdict `proposed`, with their ops). They are never auto-applied.
-- Clearing them proves nothing, because any added motion clears them.
-- Apply one only if you agree with it after looking at the frames.
+The pipeline follows the same rules: `static-stretch`, `repetitive-framing` and `unused-frame-space` are *proposals*,
+never auto-applied. Clearing a finding proves nothing, because any added motion clears these.
 
-## 3. Story
+## 3. Find what leads the cut
 
-- **Opening:** open on the strongest line, not the warm-up ("I mean seriously…").
-- **Order:** keep the speaker's argument order unless reordering makes it clearer.
-- **Proof:** answer a claim with evidence footage (the keynote, the product, the screen), not with an illustration.
-- **Cuts:**
-  - Cut on word boundaries with 2–4 frame handles.
-  - Snap cut points to frames (`Math.round(t * fps) / fps`), so scenes and caption ranges line up with real frames.
-- **Ending:** end on the line that resolves the piece, then the call to action.
+Different footage is cut by different things. Decide which, and build the structure on it.
+
+| Footage | What leads | Structure and restraint |
+|---|---|---|
+| Speech (talking head, explainer, interview, podcast) | The argument | Strongest line first; keep the speaker's order unless reordering clarifies; pick between retakes by delivery, not first-take; word-boundary cuts with 2-4 frame handles; jump cuts at the same framing are fine; end on the resolving line, then the call to action |
+| Product or retail | The object, then the name | The product is the hero and is never covered; brand once at the open and once at the close, not throughout; every claim traceable to the clip or the speaker; proof footage rather than illustration |
+| Sound-led, no speech (ASMR, ambience, music, sport) | The audio event | Choose the moments by the sound (loudest, cleanest, most distinct), cut on its transients, let a moment play long enough to land; type is rare or absent; a long take beats a busy montage |
+| Screen or tutorial | The step | Crop to the region being discussed (a whole desktop shrunk into 9:16 is about 3 pt); one action per beat; label what the viewer should look at |
+| Long form, 16:9 (talks, podcasts, documentary) | Chapters | A cold open, then structure the viewer can navigate; a lower third only where a name or term is new; cutaways when a single shot has run long and the content allows |
+| Ad or brand spot | The single promise | One idea, shown, then named; the brand arrives as a payoff, not a stamp |
+
+Snap cut points to frames (`Math.round(t * fps) / fps`) so scenes and caption ranges line up with real frames.
 
 ## 4. One design system per edit
 
-Decide it once, write it down, and use nothing outside it:
-- **Fonts:** one family for text (resolve a role, for example `grotesk` / `news-condensed` / `semibold`). A second family only for a deliberate contrast.
-- **Size ladder:** three sizes, about 1.6× apart. For example: chapter kicker 38 px with tracking 0.14, uppercase, in the accent colour; headline 88 px condensed; speech captions about 64 px.
-- **Colours:** one ink and one accent.
-  - On a light wall, use dark ink with no stroke (`captions { stroke: 0 }`).
-  - Over busy footage, use a stroke or `shadow: true`.
-- **Hierarchy:** headline and captions must differ in size, width or colour, not just position. If they look alike, they read as two caption lines.
-- **Phone size:** type must be readable on a phone. QA converts every size to points on the viewing screen (`packages/render/src/legibility.ts`).
-  - About 31 px at 1080 wide portrait is 11 pt, the minimum for readable text.
-  - Below about 25 px (9 pt) it is an objective defect.
+Decide once, write it down, use nothing outside it.
+- **Fonts:** one family for text (resolve a role, for example `grotesk` / `news-condensed` / `semibold`). A second only for deliberate contrast.
+- **Size ladder:** three sizes about 1.6x apart.
+- **Colour:** one ink and one accent. Dark ink without stroke on a light wall; stroke or `shadow: true` over busy footage. Use the brand's own colours when a logo or palette is supplied; sample them from the logo, never guess.
+- **Hierarchy:** headline and captions differ in size, width or colour, not only position.
+- **Legibility is measured in points on the viewing screen** (`packages/render/src/legibility.ts`). On a 1080-wide phone portrait, 31 px is 11 pt, the minimum for readable text; below about 25 px (9 pt) is an objective defect. For landscape, judge at the size it will be watched (TV or laptop), not by pixels.
 
 ## 5. Put type in the frame's own space
 
-- Find the empty region from step 1 and place type there, using the scene layer's `x`/`y` and `captions { y: 0.26 }`.
-- Type should never cover the face, the hands, the product or busy prints.
-- **Captions:**
-  - Up to 6 words, up to 2 lines.
-  - Pages break at phrase boundaries. FRAME does not end a page on "into", "and" or "could", and does not split names like "Kyber | Galaxy".
-  - Don't put punctuation-only pages or 0.3 s flashes on screen.
-- **When the background changes for a section** (an insert, a dark shot), move and recolour the captions for that span only:
-  `captions { ranges: [{ from, to, color: "#F2F4F7", y: 0.80 }] }`.
-- **Chapter headers:** use them only when the piece has an argument with parts. Each is a short noun phrase, never a sentence the speaker is saying at that moment.
+- Place type in the empty region from step 1 with the scene layer's `x`/`y` and `captions { y }`. Keep it clear of faces, hands, the product and busy detail, and inside the platform's UI-safe area (feeds cover the bottom fifth and right edge of 9:16).
+- **Captions:** up to 6 words, 2 lines; pages break at phrase boundaries. No punctuation-only pages, no 0.3 s flashes. If the background changes for a section, move or recolour the captions for that span: `captions { ranges: [{ from, to, color, y }] }`.
+- **Headers or kickers:** only when the piece has parts; a short noun phrase, never the sentence being spoken.
+- **Sound-led edits:** if you add no type, you owe no design system; say so rather than adding some.
 
-## 6. Other people's footage and inserts
+## 6. Fit sources to the frame
 
-- **Crop into the subject.** This is a *motivated* zoom: `frame { clip, base: 1.7, focus: { x, y } }`. For example, an 8-foot rack with a presenter beside it for scale.
-  - `focus` is the crop window's position: 0 = left/top, 1 = right/bottom.
-  - Compute it from the subject's box in source pixels.
-- **Mask burned-in titles and captions** with full-width black `rect` layers (`overlap: true, bleed: true`) that end where the picture begins.
-  - Measure the boundaries on a source frame; don't guess.
-- **Label the source** ("NVIDIA keynote") in the kicker style.
+- **Landscape to vertical (or any ratio change):** choose a crop window per shot from where the subject is, not the centre by default. `frame { clip, base, focus: { x, y } }`; `focus` is the window position, 0 = left/top, 1 = right/bottom. If the subject is wider than the window, show the part that carries the meaning or keep the shot wide and accept bars.
+- **Other people's footage:** a motivated crop into the subject; mask burned-in titles with full-width black `rect` layers measured on a source frame; label the source in the kicker style.
+- **Mixed sources:** match black and white points between them; a solid FRAME graphic and true-black footage must meet without a seam.
 
-## 7. Interfaces (product demos, tutorials)
+## 7. Sound
 
-- Never shrink a whole desktop UI into a 9:16 frame. At full width its body text is about 3 pt on a phone.
-- Crop to the region being discussed. `unreadable-screenshot` reports the UI text size in points (`uiPt`) and the crop width that would make it readable.
-- It is objective when the capture is held at least 1.5 s below 9 pt. A shorter whole-screen glimpse can be a deliberate establishing shot.
+- **Speech:** `audio { hp: 80, comp: "light" }`, then `loudness { lufs: -14 }` (-15 for speech-only).
+- **Sound-led:** do not compress away the texture that is the content; preserve dynamics, cut on transients, keep loudness near -14 LUFS with true peak below -1 dBTP.
+- **Music** only when it supports the tone; at least 6 dB under speech between phrases (`music-masks-speech`).
 
-## 8. Sound
+## 8. When the edit should be expressive
 
-- **Speech first:** `audio { hp: 80, comp: "light" }`, then `loudness { lufs: -14 }` (or -15 for speech-only explainers).
-- **Music** only when it supports the tone. Keep it at least 6 dB under speech between phrases; QA checks `music-masks-speech`.
-- **No SFX** unless the edit calls for one and you can say why.
+Restraint is the default, not the ceiling. When the footage is plain and the idea is abstract, tell the story with designed motion.
+- **Concept first:** one visual metaphor that carries the point (broken -> click -> context -> agent), named before you build it. An explanatory diagram is fine; never fake the product's own UI.
+- **Time every motion to a spoken word or a sound event.** Use word times from the transcript; motion that lands a beat early reads as anticipation, a beat late as an error.
+- **Colour is narrative:** red for the problem and blue for the solution is a deliberate, stated exception to "one accent".
+- **Pieces FRAME gives you:** `path` with `draw`, `motionPath`, `morph`, `icon`, kinetic `text.anim`, choreography, `behind: true` (a person matte puts a shape behind the speaker). Behind-the-subject graphics must be shapes, not words: the head hides the middle letters.
+- **Gotchas found by looking:** a layer keeps its first key's value before that key, so start hidden layers with `{t:0,o:0}`. A path's stroke is its `color`; `fill` only colours the inside.
+- A diagram needs room: use the wall above the head, keep type 11 pt or more, and check the settled frame of each scene on the review sheet (`inspect review` samples them; `at` asks for specific moments).
 
 ## 9. Inspect like the audience, then critique
 
-Render one preview (`video_render { preview: true }`), then look at it.
-1. **Contact sheet:** take 12–18 frames at every section change, inside every insert, at the first and last second, and at every caption change you doubt.
-2. **Phone scale:** view them at about 270 px wide. If you can't read something there, the viewer can't either.
-3. **Answer, for each frame:**
-   - Is the subject clear?
-   - Does any type cover something that matters?
-   - Is there a visible hierarchy?
-   - Does any text repeat the speech or itself?
-   - Do captions break naturally?
-   - Is anything mirrored, tiny, soft or masked badly?
-   - Do the edges of masks and bands match the picture's black?
-4. **Fix the timeline, not the render.** Re-run your edit, render once more, and compare the same timestamps side by side.
+Render one preview (`video_render { preview: true }`), then `video_inspect {what:"review"}` and look.
+1. View the contact sheet at about 270 px wide per frame: if you cannot read it there, the viewer cannot.
+2. For every frame answer: is the subject clear; does anything cover what matters; is there a visible hierarchy; does text repeat the speech or itself; do captions break naturally; is anything mirrored, tiny, soft or badly masked; do mask edges match the picture's black.
+3. Fix the timeline, not the render; re-render, then `video_inspect {what:"compare"}` the same moments.
+4. Report plainly what you could not verify (you cannot hear it; non-English speech; faces you could not see).
 
-Stop when every answer is yes, not when the findings list is empty. `video_inspect { what: "qa" }` catches measurable defects. It cannot tell you whether the edit is good.
+Stop when every answer is yes, not when the findings list is empty. QA catches measurable defects; it cannot tell you the edit is good.
 
-## 10. Mistakes the first render of a real edit actually had
+## 10. Mistakes real first renders had
 
-These were caught only by looking at frames:
-- **Tiny insert:** the keynote subject was a speck in a sea of black, so "eight feet tall" had no visual scale. Fix: a motivated crop-in.
-- **Broken caption pages:** captions split "Kyber | Galaxy" and ended lines on "into"/"and". Fix: phrase-aware pagination, now in FRAME.
-- **No hierarchy:** header and captions had the same weight, so there was none. Fix: a condensed headline, a rust kicker, and a size ladder.
-- **Kicker too small:** at 30 px it was about 11 pt, a strain on a phone. Fix: 38 px.
-- **Mirrored shirt print:** fix with `flip`.
-- **A dropped header stayed on screen:** `scene` ops replace by id but never delete. When you drop a scene from a re-run edit, add `remove { id }`.
-- **Mask seam:** solid-black graphics rendered lighter (about RGB 16) than true-black footage (0). Check the band edges against the picture.
+Each was caught only by looking at frames.
+- Tiny insert: a subject filmed wide was a speck, so scale was lost. Fix: a motivated crop-in.
+- Caption pages split a name ("Kyber | Galaxy") or ended on "into". FRAME now paginates by phrase.
+- Header and captions of equal weight: no hierarchy. Fix: a condensed headline and a size ladder.
+- A 30 px kicker was about 11 pt: a strain. Fix: 38 px.
+- Mirrored shirt print. Fix: `flip`.
+- A dropped header stayed on screen: `scene` ops replace by id but never delete. Add `remove { id }`.
+- Mask seam: solid-black graphics rendered lighter than footage black (a colour-range bug, now fixed). Check band edges against the picture.
 
 ## Worked example
 
-`eval/directed/nvidia.ts` is a complete agent-directed edit through FRAME's API. It covers:
-- a frame-snapped cut list
-- a two-pass edit, because clip ids are assigned at cut time
-- the design system
-- a header per chapter
-- the keynote crop and mask
-- a caption range for the insert
-- the audio finish
-
-Every decision is commented with its reason. Use it as a pattern, not a template: the reasons are what transfer.
+`eval/directed/nvidia.ts` (speech-led, restrained, borrowed footage) and `eval/directed/pointgrab.ts` (expressive: an animated concept diagram timed to the speech, a matte-depth disc, a title lockup) are complete directed edits with every decision commented with its reason. The reasons transfer; copy none of its numbers.
