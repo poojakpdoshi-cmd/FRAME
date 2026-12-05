@@ -14,6 +14,7 @@ import { makeWidthMeasurer } from '../../motion/src/captions.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { estimateGlyphHeightPx } from '../../media/src/library.ts';
+import { PHONE_PT, phonePt, uiTextPx, readableCropWidth } from './legibility.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { cropCentre, sourceToOutput } from './footage-qa.ts';
 import { hasStrongSpokenHook, isRestrainedIntent } from './creative-qa.ts';
@@ -81,7 +82,7 @@ export function textSampleTimes(l: Pick<L, 'start' | 'end' | 'opacity' | 'keys'>
   return [...new Set([.2, .5, .8].map((q) => visible[Math.floor((visible.length - 1) * q)]!))];
 }
 
-export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number }>; genre?: string; goal?: string | { tone?: string }; constraints?: { minimal?: boolean; graphics?: boolean; design?: { profile?: string; plate?: string }; brand?: { colors?: string[]; fonts?: unknown } } } = {}): Promise<EditorialFinding[]> {
+export async function designFindings(tl: Timeline, words: TlWord[], analyses: Map<string, FootageAnalysis>, o: { renderedPath?: string; renderedRange?: [number, number]; ffmpeg?: string; assets?: Map<string, { w?: number; h?: number; screen?: boolean }>; genre?: string; goal?: string | { tone?: string }; constraints?: { minimal?: boolean; graphics?: boolean; design?: { profile?: string; plate?: string }; brand?: { colors?: string[]; fonts?: unknown } } } = {}): Promise<EditorialFinding[]> {
   const out: EditorialFinding[] = [];
   const add = (f: Omit<EditorialFinding, 'severity'>) => out.push({ ...f, severity: f.class === 'objective' ? 'defect' : 'advisory' });
   const scenes = tl.scenes ?? [];
@@ -150,8 +151,10 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         if (c < 3) add({ code: 'low-contrast-chart-label', class: 'objective', msg: `scene ${e.id}/${l.id}: chart ${role} (${col}) against panel ${panelHex} measures ${c}:1 (< 3:1)`, evidence: [`chart ${role} contrast ${c}:1`], at, detail: { scene: e.id, layer: l.id, role, ratio: c } });
       }
     }
-    // ---- screenshot legibility at its displayed size (advisory or objective when central product UI is unreadable)
-    for (const l of layers.filter((x) => x.kind === 'image' && x.asset)) {
+    // ---- interface legibility at its displayed size: screenshots, and video layers known to be screen recordings.
+    // Objective when body text lands below the phone floor and the capture stays up long enough to be read (≥ 1.5 s);
+    // a shorter whole-screen glimpse can be a deliberate establishing shot and stays advisory.
+    for (const l of layers.filter((x) => (x.kind === 'image' || (x.kind === 'video' && o.assets?.get(x.asset ?? '')?.screen)) && x.asset)) {
       const src = o.assets?.get(l.asset!);
       if (!src?.w || !src.h) continue;
       const [srcW, srcH] = [src.w, src.h];
@@ -170,7 +173,10 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       const severelyShrunk = (k < 0.45 && shown < 760) || (denseDesktopUi && k < 0.56 && shown < 900);
       const tinyPortraitText = portrait && l.w < 0.72 && effSrcW >= 800 && shown / OW < 0.72;
       const hasSiblingComposeStack = layers.some((sl) => sl.id !== l.id && (sl.id === 'cpanel' || sl.id.startsWith('ct')));
-      if ((severelyShrunk && (!cropH || cropH >= 0.75 || glyphPx < 22)) || (glyphPx < 15 && k < 0.65 && shown < 950) || tinyPortraitText) {
+      const uiPt = phonePt(uiTextPx(effSrcW, effSrcH, shown), OW, OH);
+      const span = Number.isFinite(d) ? d : e.spec.duration; // scene span when timing resolves, else its declared duration
+      const dwell = Math.max(0, Math.min(span, l.end ?? span) - (l.start ?? 0));
+      if ((severelyShrunk && (!cropH || cropH >= 0.75 || glyphPx < 22)) || (glyphPx < 15 && k < 0.65 && shown < 950) || tinyPortraitText || uiPt < PHONE_PT.comfortable) {
         const sf = e.spec.safe ?? { left: 0.05, top: 0.08, right: 0.11, bottom: 0.21 };
         const safeW = Math.max(0.4, 1 - sf.left - sf.right);
         const safeH = Math.max(0.3, 1 - sf.top - sf.bottom);
@@ -180,9 +186,9 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         const cy = Math.round(Math.min(1 - sf.bottom - newH / 2, Math.max(sf.top + newH / 2, l.y)) * 1000) / 1000;
         add({
           code: 'unreadable-screenshot',
-          class: (k < 0.35 || glyphPx < 12) ? 'objective' : 'advisory',
-          msg: `scene ${e.id}: ${l.asset} (${effSrcW}×${effSrcH} px) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)}%, est glyph ${glyphPx} px); interface text will be hard to read`,
-          evidence: ['displayed width / source width', `estimated glyph height ${glyphPx}px`],
+          class: uiPt < PHONE_PT.floor && dwell >= 1.5 ? 'objective' : 'advisory',
+          msg: `scene ${e.id}: ${l.asset} (${effSrcW}×${effSrcH} px) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)}%); its body text is ≈${uiPt} pt on a phone (readable ≥ ${PHONE_PT.comfortable} pt). Crop to ≈${Math.round(readableCropWidth(effSrcW, effSrcH, shown, OW, OH) * 100)}% of its width around the part being discussed`,
+          evidence: ['displayed width / source width', `estimated UI body text ${uiPt} pt on phone`, `on screen ${r2(dwell)} s`],
           at,
           ...(!hasSiblingComposeStack && widerW > l.w + 0.08 && {
             fixOps: [{
@@ -194,7 +200,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
               },
             }],
           }),
-          detail: { scene: e.id, layer: l.id, scale: r2(k), glyphPx },
+          detail: { scene: e.id, layer: l.id, scale: r2(k), glyphPx, uiPt },
         });
       }
       if (l.fit === 'cover' && Math.abs(l.w * OW / (l.h * OH) - srcW / srcH) > 0.15) add({ code: 'cropped-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} is cover-cropped; parts of the interface are cut`, evidence: [`box aspect ${r2((l.w * OW) / (l.h * OH))} vs source ${r2(srcW / srcH)}`], at });
@@ -254,8 +260,10 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         const st = (x.e.spec.styles ?? []).find((s) => s.id === l.style);
         if (st?.size) {
           textSizes.push(st.size);
-          if (portrait && st.size < 26) {
-            add({ code: 'type-too-small', class: st.size < 20 ? 'objective' : 'advisory', msg: `scene ${x.e.id}/${l.id}: ${st.size}px text is small for portrait 9:16 mobile (< 26px)`, evidence: [`${st.size}px at ${OW}x${OH}`], at: [r2(x.t0), r2(x.t0 + x.d)], detail: { scene: x.e.id, layer: l.id } });
+          // Judged at phone size for every ratio: a landscape frame watched on a phone shrinks type too.
+          const pt = phonePt(st.size, OW, OH);
+          if (pt < PHONE_PT.comfortable) {
+            add({ code: 'type-too-small', class: pt < PHONE_PT.floor ? 'objective' : 'advisory', msg: `scene ${x.e.id}/${l.id}: ${st.size}px text is ${pt} pt on a phone (floor ${PHONE_PT.floor} pt, readable ≥ ${PHONE_PT.comfortable} pt)`, evidence: [`${st.size}px at ${OW}x${OH} → ${pt} pt`], at: [r2(x.t0), r2(x.t0 + x.d)], detail: { scene: x.e.id, layer: l.id, pt } });
           }
         }
       }

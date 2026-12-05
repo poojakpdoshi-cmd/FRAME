@@ -210,9 +210,12 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
       : { mode: 'centre', reason: 'no tracked subject', ...(eyeline !== undefined && { eyeline }), ...(sectionPlan?.length && { sectionPlan }), ...(opts.reference?.composition && { referenceComposition: opts.reference.composition }) };
   say(`framing: ${framing.mode}`, framing.reason, 'footage');
   for (const r of sp?.recommendations ?? []) open.push(`split screen ${r.at[0]}–${r.at[1]} s: ${r.reason} (not applied automatically)`);
-  // SFX: only on graphic entrances, only for genres whose graphics carry information, never by default elsewhere.
-  const sfxAllowed = user(c.sfx, !!P.sfx && graphicsAllowed, 'sound effects');
-  if (sfxAllowed) say(`sound effect "${P.sfx ?? 'pop'}" on graphic entrances only`, 'a sound is motivated by a visual event; none on cuts or speech', c.sfx !== undefined ? 'user' : 'policy');
+  // SFX are opt-in. A stock pop on every graphic entrance is a template, not sound design: when asked for, a sound
+  // goes only on graphic entrances, and only when there are graphics to motivate it.
+  const sfxAllowed = c.sfx === true && graphicsAllowed;
+  if (c.sfx !== undefined) say(`sound effects: ${c.sfx}`, 'explicit user instruction', 'user');
+  if (sfxAllowed) say(`sound effect "${P.sfx ?? 'pop'}" on graphic entrances only`, 'a sound is motivated by a visual event; none on cuts or speech', 'user');
+  else if (c.sfx === undefined) say('no sound effects', 'opt-in: a stock sound per graphic is decoration unless the edit calls for it', 'policy');
   // Story structure (Phase 8): bounded candidates compared on the request, information, continuity, hook,
   // assets and cost; a near tie is reported, not hidden.
   // Semantic decisions for the opening alternatives come from segment purposes (heuristic, or a director's

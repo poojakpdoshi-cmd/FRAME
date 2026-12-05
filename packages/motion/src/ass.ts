@@ -99,7 +99,10 @@ export class AssDoc {
       `PlayResY: ${this.h}`,
       'WrapStyle: 2',
       'ScaledBorderAndShadow: yes',
-      'YCbCr Matrix: TV.709',
+      // None: colours are exact RGB. FRAME draws most ASS onto transparent RGBA canvases (scenes, graphics, alpha
+      // overlays), where FFmpeg applies a TV.709 matrix as VSFilter-style range compression: #000000 became RGB 16 and
+      // #FFFFFF became 235, so every graphic lost ~14% contrast against true-black footage. On YUV video None is exact too.
+      'YCbCr Matrix: None',
       '',
       '[V4+ Styles]',
       'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',

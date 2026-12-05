@@ -62,7 +62,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   move: obj({ op: str(), clip: str(), index: num({ int: true, min: 0 }) }),
   remove: obj({ op: str(), id: str() }),
   speed: obj({ op: str(), clip: str().optional(), x: num({ min: 0.25, max: 4 }), from: anchor.optional(), to: anchor.optional(), ease: bool().optional() }),
-  frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional() }),
+  frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional(), flip: bool().optional() }),
   zoom: obj({ op: str(), at: anchor, d: num({ min: 0.1, max: 30 }).default(0.9), to: num({ min: 1, max: 3 }).default(1.15), mode: oneOf(['punch', 'smooth'] as const).default('punch') }),
   transition: obj({
     op: str(), type: oneOf(TRANSITIONS), d: num({ min: 0, max: 2 }).default(0.35), clip: str().optional(), at: anchor.optional(), all: bool().default(false),
@@ -96,6 +96,23 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     highlight: oneOf(['color', 'box', 'scale', 'none'] as const).optional(),
     speakerColors: bool().optional(),
     speakerLabels: bool().optional(),
+    /** Outline width as a fraction of the caption size; 0 removes the outline (ink-on-background captions). */
+    stroke: num({ min: 0, max: 0.25 }).optional(),
+    /** Soft drop shadow (canvas engine). */
+    shadow: bool().optional(),
+    /** Letter spacing in em (canvas engine). */
+    tracking: num({ min: -0.1, max: 0.5 }).optional(),
+    /** Explicit vertical centre as a fraction of frame height (overrides `pos`; still clamped to safe areas). */
+    y: num({ min: 0.05, max: 0.95 }).optional(),
+    /** Per-span overrides in timeline seconds, e.g. light captions over a dark insert (canvas engine). */
+    ranges: arr(obj({
+      from: num({ min: 0 }), to: num({ min: 0 }),
+      color: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(),
+      accent: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(),
+      y: num({ min: 0.05, max: 0.95 }).optional(),
+      stroke: num({ min: 0, max: 0.25 }).optional(),
+      shadow: bool().optional(),
+    }), { max: 32 }).optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
   music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
@@ -608,7 +625,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     case 'frame': {
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
       for (const c of targets) {
-        for (const k of ['fit', 'cx', 'cy', 'base', 'push', 'focus'] as const) if (op[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = op[k];
+        for (const k of ['fit', 'cx', 'cy', 'base', 'push', 'focus', 'flip'] as const) if (op[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `frame ${targets.length} clips`;
     }
@@ -803,7 +820,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;

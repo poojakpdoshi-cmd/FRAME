@@ -153,15 +153,36 @@ export function fontIndex(): FontFace[] {
 /** Font stacks per typographic role. First installed match wins. */
 export const FONT_ROLES = ['regular', 'bold', 'heavy', 'display', 'serif', 'mono', 'condensed', 'devanagari'] as const;
 export type FontRole = (typeof FONT_ROLES)[number];
+// Each stack names a typographic intent first (open-licence families), then well-made faces that ship with common
+// OS/Office installs, and only then the last-resort system faces. Impact and Arial Black are kept as final fallbacks:
+// resolving every headline to them is what made untuned output look like generic meme typography.
 export const FONT_STACKS: Record<string, string[]> = {
-  heavy: ['Montserrat ExtraBold', 'Montserrat Black', 'Poppins ExtraBold', 'Poppins Bold', 'Inter Black', 'Inter ExtraBold', 'Arial Black', 'Segoe UI Black', 'Helvetica Neue Bold', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold', 'FreeSans Bold'],
+  heavy: ['Montserrat ExtraBold', 'Montserrat Black', 'Poppins ExtraBold', 'Poppins Bold', 'Inter Black', 'Inter ExtraBold', 'Segoe UI Black', 'Franklin Gothic Heavy', 'Helvetica Neue Bold', 'Arial Black', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold', 'FreeSans Bold'],
   bold: ['Montserrat Bold', 'Poppins SemiBold', 'Inter Bold', 'Inter SemiBold', 'Segoe UI Bold', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold', 'FreeSans Bold'],
+  semibold: ['Inter SemiBold', 'Montserrat SemiBold', 'Poppins SemiBold', 'Segoe UI Semibold', 'Franklin Gothic Medium', 'Helvetica Neue Medium', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold'],
   regular: ['Inter', 'Inter Regular', 'Montserrat Regular', 'Poppins Regular', 'Segoe UI', 'Arial', 'Liberation Sans', 'DejaVu Sans', 'FreeSans'],
-  display: ['Bebas Neue', 'Anton', 'Oswald Bold', 'Montserrat Black', 'Impact', 'Arial Black', 'Segoe UI Black', 'Liberation Sans Bold'],
+  display: ['Bebas Neue', 'Anton', 'Oswald Bold', 'Montserrat Black', 'Franklin Gothic Demi Cond', 'Tw Cen MT Condensed Extra Bold', 'Impact', 'Arial Black', 'Segoe UI Black', 'Liberation Sans Bold'],
   serif: ['Fraunces', 'Playfair Display', 'Merriweather', 'Georgia Bold', 'Georgia', 'Times New Roman Bold', 'Times New Roman', 'DejaVu Serif'],
   mono: ['JetBrains Mono', 'Fira Code', 'Cascadia Mono', 'Consolas', 'Courier New', 'DejaVu Sans Mono', 'Liberation Mono'],
-  condensed: ['Oswald', 'Barlow Condensed', 'Bebas Neue', 'Arial Narrow Bold', 'Arial Narrow', 'DejaVu Sans Condensed'],
+  condensed: ['Oswald', 'Barlow Condensed', 'Bebas Neue', 'Franklin Gothic Medium Cond', 'Gill Sans MT Condensed', 'Arial Narrow Bold', 'Arial Narrow', 'DejaVu Sans Condensed'],
   devanagari: ['Noto Sans Devanagari Bold', 'Mukta Bold', 'Hind Bold', 'Nirmala UI Bold', 'Mangal Bold', 'Mangal', 'Lohit Devanagari', 'Noto Sans Devanagari'],
+  // Typographic voices (choose by content and tone, not by genre):
+  /** Neutral, journalistic grotesque: explainers, news, technology. */
+  grotesk: ['Inter SemiBold', 'Franklin Gothic Demi', 'Segoe UI Semibold', 'Helvetica Neue Medium', 'Arial Bold', 'Liberation Sans Bold', 'DejaVu Sans Bold'],
+  /** Condensed news headline: dense information, strong hierarchy without shouting. */
+  'news-condensed': ['Oswald SemiBold', 'Barlow Condensed SemiBold', 'Franklin Gothic Demi Cond', 'Franklin Gothic Medium Cond', 'Arial Narrow Bold', 'DejaVu Sans Condensed Bold'],
+  /** Warm humanist sans: documentary, personal, lifestyle. */
+  humanist: ['Source Sans 3', 'Lato', 'Gill Sans MT', 'Segoe UI', 'Calibri', 'DejaVu Sans'],
+  'humanist-bold': ['Source Sans 3 Bold', 'Lato Bold', 'Gill Sans MT Bold', 'Segoe UI Bold', 'Calibri Bold', 'DejaVu Sans Bold'],
+  /** Geometric sans: modern brands, products, motion titles. */
+  geometric: ['Montserrat SemiBold', 'Poppins SemiBold', 'Tw Cen MT Bold', 'Century Gothic Bold', 'Segoe UI Semibold', 'DejaVu Sans Bold'],
+  /** High-contrast didone: fashion, luxury, editorial covers. */
+  didone: ['Playfair Display', 'Bodoni Moda', 'Bodoni MT', 'Didot', 'Georgia', 'DejaVu Serif'],
+  'didone-bold': ['Playfair Display Bold', 'Bodoni Moda Bold', 'Bodoni MT Bold', 'Didot Bold', 'Georgia Bold', 'DejaVu Serif Bold'],
+  /** Classical inscriptional capitals: titles, cinematic cards, restrained luxury. */
+  titling: ['Cinzel', 'Trajan Pro', 'Perpetua Titling MT Bold', 'Perpetua Titling MT Light', 'Georgia Bold', 'DejaVu Serif'],
+  /** Slab serif: workshop, outdoor, utilitarian or retro product tone. */
+  slab: ['Roboto Slab Bold', 'Zilla Slab Bold', 'Rockwell Bold', 'Rockwell', 'DejaVu Serif Bold'],
 };
 
 export interface ResolvedFont {

@@ -46,7 +46,7 @@ export interface EditorialOptions {
   renderedRange?: [number, number];
   ffmpeg?: string;
   /** Phase 12: asset dimensions (screenshot legibility in compositions). */
-  assets?: Map<string, { w?: number; h?: number }>;
+  assets?: Map<string, { w?: number; h?: number; screen?: boolean }>;
   /** Phase 11: creative opportunities (source time) to check the edit against. */
   opportunities?: { id: string; source?: string; at: [number, number]; kind: string; priority: string; purpose: string; need?: { describe: string; found?: { asset: string } } }[];
 }
@@ -343,7 +343,7 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     return Array.from({ length: n }, (_, i) => x + ((i + 1) * (y - x)) / (n + 1)).map((g) => [...starts].sort((a, b) => Math.abs(a.s - g) - Math.abs(b.s - g))[0]?.s).filter((t, i, a): t is number => t !== undefined && a.indexOf(t) === i);
   };
   const punches = still.flatMap(([x, y]) => punchAt(x, y));
-  if (still.length && dur <= 180) add({ code: 'static-stretch', class: 'advisory', msg: `${still.length} stretch(es) with no visual change longer than ${tl.settings.h > tl.settings.w ? 12 : 20} s`, evidence: still.map(([x, y]) => `${r2(x)}–${r2(y)} s`), at: [r2(still[0]![0]), r2(still[0]![1])], ...(punches.length && { fixOps: punches.map((t) => ({ op: 'punch', at: r2(t), to: 1.08, d: 0.5 })) }) });
+  if (still.length && dur <= 180) add({ code: 'static-stretch', class: 'advisory', msg: `${still.length} stretch(es) with no visual change longer than ${tl.settings.h > tl.settings.w ? 12 : 20} s: a held shot is right when the delivery carries it; change the picture only for a reason in the content`, detail: { reviewRequired: true }, evidence: still.map(([x, y]) => `${r2(x)}–${r2(y)} s`), at: [r2(still[0]![0]), r2(still[0]![1])], ...(punches.length && { fixOps: punches.map((t) => ({ op: 'punch', at: r2(t), to: 1.08, d: 0.5 })) }) });
   const shotLen = placed.length > 3 ? dur / placed.length : Infinity;
   if (shotLen < 1.2 && words.length / Math.max(1, dur) > 1.5) add({ code: 'frantic-pacing', class: 'advisory', msg: `average clip length ${r2(shotLen)} s under continuous speech`, evidence: [`${placed.length} clips in ${r2(dur)} s`] });
 

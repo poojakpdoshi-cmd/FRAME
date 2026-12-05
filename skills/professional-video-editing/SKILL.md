@@ -16,8 +16,8 @@ Use for rough-cut assembly, tightening pauses/fillers, split audio/video transit
 - **Safe Versioning**: `undo`, `redo`, `checkout`, `expectedRev`, `dryRun`.
 
 ## Craft Standards & Prohibitions
-- **Break jump-cut sameness**: never stitch consecutive same-camera talking-head clips at identical framing; alternate `wide` / `medium` / `close` (`base: 1.0` -> `1.22` with eye-line `cy` adjustment) or cut via `broll`/`ui` overlays.
-- **Mind headroom**: in 9:16 portrait frames, place eye-line around the upper third (`y ~ 0.30-0.38`) rather than leaving >35% dead wall above the head.
+- **Jump cuts are a choice, not a defect**: same-framing jump cuts read as pace in creator and explainer edits, and one shared composition keeps type placement stable. Alternate scale (`base: 1.0` -> `1.15`, eye-line `cy` adjusted) only where a cut visibly lurches, and only if the source resolution can take the crop. See `directing-an-edit`.
+- **Headroom is space, not waste**: empty wall above the head is where type lives without covering the speaker. Reframe it away (eye-line `y ~ 0.30-0.38`) only when nothing will use it.
 - **No mid-word cuts**: trim only at pause/sentence boundaries (`>= 0.35s` handle for `transition`); transitions inside dense speech fail cleanly.
 - **Concurrency safety**: pass `expectedRev` when iterating sequentially.
 

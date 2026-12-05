@@ -53,10 +53,12 @@ test('Phase 7: speaker framing, motivated SFX, split screen left open, minimum l
   assert.equal(d.framing.mode, 'active-speaker');
   assert.ok(d.open.some((o) => /split screen 10–15/.test(o)), 'split screen is proposed, not applied');
   assert.equal(d.sfx.allowed, false, 'no SFX for a podcast by default');
-  const inf = direct({ genre: 'informative' }, a, words);
+  // SFX are opt-in: no genre gets a stock sound per graphic by default.
+  assert.equal(direct({ genre: 'informative' }, a, words).sfx.allowed, false, 'no SFX by default, even for informative');
+  const inf = direct({ genre: 'informative', constraints: { sfx: true } }, a, words);
   assert.deepEqual([inf.sfx.allowed, inf.sfx.on], [true, 'graphic-entrances']);
   assert.equal(direct({ genre: 'informative', constraints: { sfx: false } }, a, words).sfx.allowed, false);
-  assert.equal(direct({ genre: 'informative', constraints: { graphics: false } }, a, words).sfx.allowed, false, 'no graphics, nothing to motivate a sound');
+  assert.equal(direct({ genre: 'informative', constraints: { sfx: true, graphics: false } }, a, words).sfx.allowed, false, 'no graphics, nothing to motivate a sound');
   // 20 s of speech, minimum 26 s: the strongest moments outside the speech are added (≤ 3 s each), in order.
   const fit = fitRanges([[0, 10], [20, 30]], [], { min: 26 }, [{ t: 15, t0: 14, t1: 16.5, confidence: 0.9 }, { t: 40, t0: 39, t1: 41, confidence: 0.8 }, { t: 5, confidence: 1 }]);
   assert.deepEqual(fit.beats, [[13.75, 16.25], [39, 41]]);

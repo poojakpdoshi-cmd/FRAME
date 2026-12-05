@@ -11,6 +11,17 @@
     "tools": ["video_import", "video_transcribe", "video_plan", "video_inspect", "video_render", "video_help"]
   },
   {
+    "slug": "directing-an-edit",
+    "category": "pipeline",
+    "title": "Directing an Edit: the Director's Method",
+    "summary": "Understand the footage, decide what not to do, build one design system, place type in the frame's own space, inspect at phone size, critique and revise; restraint and reasons over presets.",
+    "triggers": ["direct", "directing", "taste", "leave untouched", "professional quality", "design system", "phone legibility", "readable on phone", "what not to do", "motivated", "review loop", "contact sheet", "mirrored", "burned-in", "insert", "reposted clip"],
+    "genres": ["product", "informative", "educational", "podcast", "documentary", "commercial", "vlog", "cinematic", "sports"],
+    "stages": ["brief", "strategy", "roughcut", "motion", "fine", "finish", "preview", "inspect", "correct", "final"],
+    "beats": [],
+    "tools": ["video_transcribe", "video_inspect", "video_edit", "video_render", "video_plan"]
+  },
+  {
     "slug": "token-optimization",
     "category": "pipeline",
     "title": "Token Optimization & Selective Context",

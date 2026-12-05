@@ -25,7 +25,8 @@ test('production: run, revise incrementally, cancel and resume', { timeout: 400_
     const truth = path.join(dir, 'words.json'); await writeFile(truth, JSON.stringify({ words }));
     await api.transcribe(ctx, { asset: 'v1', file: truth });
 
-    await assert.rejects(produce(ctx, { action: 'start', asset: 'v1', genre: 'vlog' as never }), /genre must be/);
+    // Genre is a free description since the Dec 3 creative-recovery work; an empty one is still rejected.
+    await assert.rejects(produce(ctx, { action: 'start', asset: 'v1', genre: '   ' as never }), /genre must be/);
     const r1 = await produce(ctx, { action: 'start', id: 'demo', asset: 'v1', genre: 'informative', constraints: { ratio: '9:16', target: 6 } }) as any;
     assert.deepEqual(Object.values(r1.report.stages).slice(0, 12), Array(12).fill('done'), JSON.stringify(r1.report.stages));
     assert.equal(r1.report.stages.final, 'pending', 'final render only on request');

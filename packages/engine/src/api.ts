@@ -1348,7 +1348,9 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
         const asset = entry && [...assets.values()].find((a) => path.resolve(a.path) === path.resolve(entry.file));
         return asset ? { ...o, need: { ...o.need!, found: { ...found, asset: asset.id } } } : o;
       });
-      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+      // Screen recordings are judged as interfaces (their text must be readable), not as footage.
+      const qaAssets = new Map([...assets].map(([id, a]) => [id, { ...a, screen: lib.some((x) => (x.kind === 'screen-recording' || x.provenance === 'screen-capture') && path.resolve(x.file) === path.resolve(a.path)) }]));
+      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
       const findings = [...report.findings, ...extra, ...ed.findings];
       const objective = report.defects + ed.summary.objective;
       const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);

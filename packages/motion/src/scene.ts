@@ -205,7 +205,11 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
   const capFont = resolveFont(tl.captions.font ?? 'heavy').name;
   const pages = tl.captions.style === 'none' ? [] : paginate(words, tl.captions, cap.maxChars, makeWidthMeasurer(capFont, cap.size), cap.maxWidthPx);
   const captionHalf = cap.size * (tl.captions.style === 'kinetic' ? 1.6 : 1.4);
-  const captionBand = corners(w, captionHalf * 2).map(([x, y]): Point => [x, y + cap.y - h / 2]);
+  const bandAtY = (cy: number) => corners(w, captionHalf * 2).map(([x, y]): Point => [x, y + cy - h / 2]);
+  const defaultBand = bandAtY(cap.y);
+  // Caption ranges may move the caption line for part of the timeline; check overlap against where it actually is.
+  const rangeBands = (tl.captions.ranges ?? []).filter((r) => r.to > r.from && r.y !== undefined).map((r) => ({ from: r.from, to: r.to, band: bandAtY(h * r.y!) }));
+  const captionBand = (t: number): Point[] => { const tc = t + 0.5 / fps; return rangeBands.find((r) => tc >= r.from && tc < r.to)?.band ?? defaultBand; };
   const zDiv = Math.max(1024, tl.scenes.length * 32 + 32);
   type FrameBox = { scene: string; id: string; x0: number; y0: number; x1: number; y1: number; area: number };
   const frameBoxes = onIssue ? new Map<number, FrameBox[]>() : undefined;
@@ -721,7 +725,7 @@ export function autoCorrectScenes(
 function validateFrames(
   layers: { layer: Layer; from: number; to: number; fx: Key[]; box: Point[]; motion?: VectorLayer['motion'] }[], camera: Key[],
   frames: number, fps: number, w: number, h: number, safe: { l: number; r: number; t: number; b: number },
-  band: Point[], pages: { s: number; e: number }[], first: number, report: Report,
+  band: (t: number) => Point[], pages: { s: number; e: number }[], first: number, report: Report,
   onVisible?: (tf: number, id: string, screen: Point[]) => void,
 ): void {
   let page = 0;
@@ -751,7 +755,7 @@ function validateFrames(
       if (!layer.bleed && (!within(local, -w / 2, w / 2, -h / 2, h / 2) || !within(screen, safe.l, safe.r, safe.t, safe.b))) {
         report('safe-area', [layer.id], time, `${layer.id}: outside the frame or safe area at ${time.toFixed(3)}s`);
       }
-      if (hasCaption && !layer.overlap && intersects(screen, band)) report('caption', [layer.id], time, `${layer.id}: overlaps the caption band at ${time.toFixed(3)}s`);
+      if (hasCaption && !layer.overlap && intersects(screen, band(time))) report('caption', [layer.id], time, `${layer.id}: overlaps the caption band at ${time.toFixed(3)}s`);
       // Phase 5: shapes, morphs and motion-path layers collide too (Phase 4 covered rect/text only).
       if (!layer.overlap && (['rect', 'text', 'rrect', 'ellipse', 'polygon', 'path'] as string[]).includes(layer.kind)) {
         for (const other of active) if (intersects(screen, other.box)) {

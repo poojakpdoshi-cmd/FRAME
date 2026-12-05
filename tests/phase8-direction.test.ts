@@ -37,17 +37,19 @@ test('production: story structure and verified creative revisions', { timeout: 4
     const out = r.stages.correct.out;
     if (process.env.FRAME_TEST_LOG) console.log(JSON.stringify({ creative: out.creative, attempts: out.attempts, unresolved: out.unresolved }));
     assert.equal(out.objectiveRemaining, 0, JSON.stringify(out.unresolved));
-    for (const c of out.creative) assert.ok(['accepted', 'rejected', 'refused'].includes(c.verdict) && c.reason);
+    for (const c of out.creative) assert.ok(['accepted', 'rejected', 'refused', 'proposed'].includes(c.verdict) && c.reason);
     // Compact interface: the minimal view is small and carries only what an agent acts on.
     const m = await produce({ ...ctx, detail: 'minimal' }, { action: 'status', id: 'p8' }) as any;
     assert.equal(m.objective, 0); assert.match(m.structure, /hook-first/); assert.ok(Array.isArray(m.ask) && m.ask.every((a: any) => ['creative', 'review', 'input'].includes(a.kind)));
     assert.ok(JSON.stringify(m).length < 1500, `minimal view ${JSON.stringify(m).length} chars`);
-    // A single 28 s take with no visual change: the punch-in alternative is previewed and judged.
+    // A single 28 s take with no visual change: a punch-in is a taste call. Its finding clears for any added motion,
+    // so clearing it proves nothing; the alternative is proposed for review with its ops and the take is left alone.
     const r3 = await produce(ctx, { action: 'start', id: 'long', asset: 'v1', genre: 'informative', constraints: { ratio: '9:16', captions: false, graphics: false }, overrides: { roughcut: { ops: [{ op: 'format', ratio: '9:16' }, { op: 'keep', src: 'v1', ranges: [[0, 29]] }] }, motion: { skip: true } } }) as any;
     if (process.env.FRAME_TEST_LOG) console.log(JSON.stringify(r3.stages.correct.out.creative));
     const alt = r3.stages.correct.out.creative.find((c: any) => c.finding === 'static-stretch');
-    assert.ok(alt && alt.verdict === 'accepted' && alt.subjective, JSON.stringify(r3.stages.correct.out.creative));
-    assert.ok((await (await api.openProject(dir, false)).timeline()).clips[0]!.fx!.filter((e) => e.type === 'kf').length >= 2, 'punch-ins applied on the kept revision');
+    assert.ok(alt && alt.verdict === 'proposed' && alt.subjective && alt.ops?.some((o: any) => o.op === 'punch'), JSON.stringify(r3.stages.correct.out.creative));
+    assert.ok(!r3.stages.correct.out.creative.some((c: any) => c.verdict === 'accepted' && ['static-stretch', 'repetitive-framing', 'unused-frame-space'].includes(c.finding)), 'decorative fixes are never auto-applied');
+    assert.ok(!((await (await api.openProject(dir, false)).timeline()).clips[0]!.fx ?? []).some((e) => e.type === 'kf'), 'the held take is not punched into automatically');
     // Cinematic: zooms are off by policy, so a punch-in alternative is refused rather than applied.
     const r2 = await produce(ctx, { action: 'start', id: 'cin', asset: 'v1', genre: 'cinematic', constraints: { ratio: '9:16', captions: false } }) as any;
     assert.equal(r2.strategy.story.structure, 'chronological');

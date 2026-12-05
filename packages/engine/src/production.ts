@@ -33,6 +33,7 @@ import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
 import type { ReviewEvidence, ReviewerKind, InspectedFrameEvidence } from '../../render/src/creative-qa.ts';
+import { SUBJECTIVE_REVIEW_CODES } from '../../render/src/creative-qa.ts';
 import {
   loadPreferenceStore,
   recordPreferenceDecisions,
@@ -66,6 +67,13 @@ export type Stage = (typeof STAGES)[number];
 const EDIT_STAGES: Stage[] = ['roughcut', 'assets', 'motion', 'fine', 'finish', 'correct'];
 const MAX_CORRECTION_CYCLES = 2;
 const MAX_CREATIVE = 3;
+/**
+ * Advisory fixes that only add camera motion or decoration (a punch-in on a long hold, alternating zoom on jump cuts,
+ * a crop into empty headroom). Their finding disappears as soon as anything moves, so "the finding is gone" cannot
+ * verify them: that loop rewarded decoration for its own sake. They are proposed for review with their ops, never applied.
+ */
+const DECORATIVE_FIX_CODES = new Set(['static-stretch', 'repetitive-framing', 'unused-frame-space']);
+const proposalOnly = (f: { code: string; detail?: Record<string, unknown> }) => DECORATIVE_FIX_CODES.has(f.code) || SUBJECTIVE_REVIEW_CODES.has(f.code) || f.detail?.reviewRequired === true;
 
 export interface StageOverride { skip?: boolean; ops?: Record<string, unknown>[]; append?: Record<string, unknown>[]; drop?: string[] }
 export interface HouseStyle {
@@ -1656,7 +1664,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       for (const { f, ops } of cands) { tried.add(sig(f)); progressed = await attempt(f, ops, false) || progressed; }
       if (!progressed) break;
     }
-    for (const f of findings.filter((x) => x.class === 'advisory' && x.fixOps?.length && !tried.has(sig(x))).slice(0, MAX_CREATIVE)) await attempt(f, f.fixOps!, true);
+    const creativeCands = findings.filter((x) => x.class === 'advisory' && x.fixOps?.length && !tried.has(sig(x)));
+    for (const f of creativeCands.filter(proposalOnly)) creative.push({ finding: legacySig(f), evidenceId: sig(f), verdict: 'proposed', subjective: true, ops: f.fixOps, purpose: f.msg, reason: 'taste call: offered for review, not applied (its finding would clear for any added motion, so clearing it proves nothing)' });
+    for (const f of creativeCands.filter((x) => !proposalOnly(x)).slice(0, MAX_CREATIVE)) await attempt(f, f.fixOps!, true);
     if ((await p.manifest()).head !== base) await api.edit(ctx, { checkout: base });
     const escalations = buildEscalations(findings, attempts, [...refusedStringsToEscalationRecords(attempts), ...creative]);
     return { cycles, attempts, applied: attempts.filter((x) => x.verdict === 'accepted').map((x) => x.finding), refused: attempts.filter((x) => x.verdict === 'refused').map((x) => `${x.finding}: ${x.reason}`), creative,

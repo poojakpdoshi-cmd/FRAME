@@ -217,6 +217,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       }
     }
     const opticalStatic = c.fit === 'cover' && c.base > 1 && !c.follow?.length && !c.zoom.length && c.push === 0;
+    if (c.flip) chain.push('hflip');
     chain.push(fitChain(c.fit, W, H, c.cx, c.cy, tl.settings.bg, `c${j}`, { c, ...(opticalStatic && { staticOpticalZoom: true }) }));
     const z = opticalStatic ? undefined : zoomExpr(c, p.frames, fps);
     if (z) chain.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
@@ -245,6 +246,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
         const mc: string[] = ['setpts=PTS-STARTPTS'];
         if (c.reverse) mc.push(`trim=duration=${n3(srcDur)}`, 'reverse', 'setpts=PTS-STARTPTS');
         if (c.speedRamp?.length) mc.push(speedRampPtsExpr(c)); else if (c.speed !== 1) mc.push(`setpts=PTS/${n3(c.speed)}`);
+        if (c.flip) mc.push('hflip');
         mc.push(`fps=${fps}`, fitChain(c.fit, W, H, c.cx, c.cy, '#000000', `m${j}`, { c, ...(opticalStatic && { staticOpticalZoom: true }) }));
         if (z) mc.push(perspective(z, c.focus?.y ?? 0.45, c.focus?.x ?? 0.5));
         const matteTf = c.fx?.length ? transformFilter(c.fx, W, H, fps, '#000000') : undefined;

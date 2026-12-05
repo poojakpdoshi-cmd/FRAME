@@ -49,11 +49,13 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
   const safeTop = (opts.safeTop ?? (portrait ? 0.08 : 0.06)) * h;
   const safeBottom = (opts.safeBottom ?? (portrait ? 0.21 : 0.12)) * h;
 
-  let y = c.pos === 'upper'
-    ? h * (portrait ? 0.22 : 0.16)
-    : c.pos === 'middle'
-      ? h * 0.5
-      : h * (portrait ? 0.70 : 0.84);
+  let y = c.y !== undefined
+    ? h * c.y
+    : c.pos === 'upper'
+      ? h * (portrait ? 0.22 : 0.16)
+      : c.pos === 'middle'
+        ? h * 0.5
+        : h * (portrait ? 0.70 : 0.84);
 
   // Clamp within platform safe zones
   y = Math.max(safeTop + halfH, Math.min(h - safeBottom - halfH, y));
@@ -65,8 +67,9 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
       return cy + halfH > zTop && cy - halfH < zBot;
     });
 
-  // Avoid reserved presenter region if provided (without jumping over active graphic overlays)
-  if (opts.reservePresenter) {
+  // Avoid reserved presenter region if provided (without jumping over active graphic overlays).
+  // An explicit `y` is an authored placement decision and is only clamped to the safe area.
+  if (opts.reservePresenter && c.y === undefined) {
     const rp = opts.reservePresenter;
     const rpTop = (rp.y - rp.h / 2) * h;
     const rpBot = (rp.y + rp.h / 2) * h;
@@ -108,6 +111,35 @@ export function makeWidthMeasurer(font: string, size: number, weight = 700): (te
 
 const FILLER = /^(um+|uh+|erm|er|ah|hmm+|mm+|uhm)$/i;
 const SHORT_FUNC = new Set(['a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'and', 'or', 'is', 'at', 'by', 'with']);
+/** Words a caption page or line should not end on: they lean on the next word, so a break after them reads as a stall. */
+const DANGLING = new Set([...SHORT_FUNC, 'but', 'into', 'onto', 'from', 'as', 'that', 'than', 'if', 'so', 'because', 'their', 'our', 'your', 'my',
+  'his', 'her', 'its', 'this', 'these', 'those', 'could', 'can', 'will', 'would', 'should', 'are', 'was', 'were', 'be', 'not', 'no', 'very', 'about']);
+const bareWord = (w: string) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, '');
+/** True when breaking between a and b would split a unit a reader holds together: a multi-word name or an authored emphasis phrase. */
+function boundPair(a: string, b: string, c: Captions): boolean {
+  if (/[.!?,;:]$/.test(a)) return false;
+  const x = bareWord(a), y = bareWord(b);
+  if (!x || !y) return false;
+  const phrase = `${x} ${y}`.toLowerCase();
+  if (c.emphasisWords?.some((ew) => ` ${ew.toLowerCase()} `.includes(` ${phrase} `))) return true;
+  const cap = (t: string) => /^\p{Lu}/u.test(t) && !['I', 'A'].includes(t);
+  if (cap(x) && cap(y)) return true; // Kyber Galaxy, New York
+  if (/^\d[\d,.]*$/.test(x) && /^\p{L}/u.test(y) && y.length <= 8) return true; // 8 feet, 3 days
+  return false;
+}
+/**
+ * Where to end a page that is full: walk back from the end to the latest boundary that neither strands a leaning word
+ * nor splits a bound pair, keeping at least two words on the page. Returns the number of words to keep on the page.
+ */
+function pageBreak(cur: TlWord[], next: TlWord | undefined, c: Captions): number {
+  for (let j = cur.length; j >= 2; j--) {
+    const last = cur[j - 1]!.w, after = j < cur.length ? cur[j]!.w : next?.w;
+    if (DANGLING.has(bareWord(last).toLowerCase())) continue;
+    if (after !== undefined && boundPair(last, after, c)) continue;
+    return j;
+  }
+  return cur.length;
+}
 const normFix = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}']/gu, '');
 const replaceTokenCore = (token: string, rep: string) => {
   const m = /^([^\p{L}\p{N}']*)(.*?)([^\p{L}\p{N}']*)$/u.exec(token);
@@ -233,7 +265,17 @@ export function paginate(
       ? measure(nextToks.join(' ')) > maxWidthPx * 1.9
       : chars + len + 1 > maxChars * 2;
     const speakerTurn = (c.speakerColors || c.speakerLabels) && prev?.speaker && w.speaker && prev.speaker !== w.speaker;
-    if (cur.length && (speakerTurn || cur.length >= c.maxWords || tooWide || (prev && w.s - prev.e > 0.45) || w.s - cur[0]!.s > 2.6)) flush();
+    const full = cur.length >= c.maxWords || tooWide || (cur.length > 0 && w.s - cur[0]!.s > 2.6);
+    if (cur.length && (speakerTurn || (prev && w.s - prev.e > 0.45))) flush();
+    else if (cur.length && full) {
+      // A full page breaks at the nearest natural phrase boundary, carrying the tail into the next page.
+      const keep = pageBreak(cur, w, c);
+      const carry = cur.slice(keep);
+      cur = cur.slice(0, keep);
+      flush();
+      cur = carry;
+      chars = carry.reduce((n, x) => n + displayWord(x.w, cNoFix).length + 1, 0);
+    }
     cur.push(w);
     chars += len + 1;
     if (/[.!?,;:।]$/.test(w.w) && cur.length >= Math.min(2, c.maxWords)) flush();
@@ -275,7 +317,8 @@ function lineBreak(tokens: string[], rawWords: string[], maxWidthPx: number, mea
     if (w2 > maxWidthPx) penalty += (w2 - maxWidthPx) * 3;
     // Prefer breaking after punctuation, discourage stranding short function words at line end
     if (/[,;:।]$/.test(rawWords[i] ?? '')) penalty -= maxWidthPx * 0.25;
-    if (SHORT_FUNC.has((tokens[i] ?? '').toLowerCase())) penalty += maxWidthPx * 0.18;
+    if (DANGLING.has(bareWord(tokens[i] ?? '').toLowerCase())) penalty += maxWidthPx * 0.3;
+    if (rawWords[i + 1] !== undefined && boundPair(rawWords[i] ?? '', rawWords[i + 1]!, {} as Captions)) penalty += maxWidthPx * 0.5;
     if (penalty < bestScore) {
       bestScore = penalty;
       best = i + 1;
@@ -295,7 +338,7 @@ export function compileCaptions(
   if (c.style === 'none' || !words.length) return 0;
   const L = captionLayout(c, doc.w, doc.h, opts);
   const measure = makeWidthMeasurer(font, L.size);
-  const outline = Math.max(3, Math.round(L.size * 0.075));
+  const outline = c.stroke !== undefined ? Math.round(L.size * c.stroke) : Math.max(3, Math.round(L.size * 0.075));
   const boxed = c.style === 'boxed';
   doc.style({
     name: 'Cap',
@@ -306,7 +349,7 @@ export function compileCaptions(
     outline: boxed ? '#111111' : '#000000',
     back: '#000000',
     outlineW: boxed ? Math.round(L.size * 0.22) : outline,
-    shadow: boxed ? 0 : Math.round(L.size * 0.04),
+    shadow: boxed || c.stroke === 0 ? 0 : Math.round(L.size * 0.04),
     borderStyle: boxed ? 3 : 1,
     align: 5,
     spacing: c.upper ? 1 : 0,
@@ -401,7 +444,14 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
   const anim = base ? { ...base, ...(highlight && base.by === 'spoken' && { highlight }) } : undefined;
   const lineH = L.size * 1.22, pad = boxed ? Math.round(L.size * 0.28) : 0;
   const boxW = Math.min(1, (L.maxWidthPx + pad * 2 + L.size * 0.6) / W), boxH = Math.min(0.5, (lineH * 2 + pad * 2 + L.size * 0.3) / H);
-  const style = { id: 'cap', color: c.color, font, size: Math.round(L.size), upper: c.upper, ...(!boxed && { strokeColor: '#000000', strokeWidth: Math.max(2, Math.round(L.size * 0.075)) }) };
+  // Outline: default heavy black stroke; `stroke` scales it, and 0 removes it for ink-on-background captions.
+  const strokeOf = (s: number | undefined) => (boxed ? {} : s === 0 ? {} : { strokeColor: '#000000', strokeWidth: Math.max(2, Math.round(L.size * (s ?? 0.075))) });
+  const style = { id: 'cap', color: c.color, font, size: Math.round(L.size), upper: c.upper, ...(c.tracking !== undefined && { tracking: c.tracking }), ...strokeOf(c.stroke) };
+  // Per-span overrides (authored decisions such as light captions over a dark insert) get their own style.
+  const ranges = (c.ranges ?? []).filter((r) => r.to > r.from);
+  const rangeStyles = ranges.map((r, i) => ({ ...style, id: `cap${i + 1}`, ...(r.color && { color: r.color }), ...(r.stroke !== undefined && { strokeWidth: 0, ...strokeOf(r.stroke) }) }));
+  const rangeOf = (t: number) => ranges.findIndex((r) => t >= r.from && t < r.to);
+  const shadowOf = (on: boolean | undefined) => (on ? { shadow: { color: lum(c.color) > 0.5 ? '#000000A6' : '#FFFFFF59', blur: Math.round(L.size * 0.35), x: 0, y: Math.round(L.size * 0.06) } } : {});
   const out: SceneEntry[] = [];
   for (let i0 = 0; i0 < pages.length; i0 += 24) {
     const chunk = pages.slice(i0, i0 + 24);
@@ -415,16 +465,19 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
       const wordsTxt = p.words.map((wd) => { const d = displayWord(wd.w, cNoFix); return c.emphasis && isEmphasizedWord(wd.w, c) ? `*${d}*` : d; }).join(' ');
       const text = `${prefix}${wordsTxt}`;
       const pageColor = c.speakerColors && pageSp ? speakerHex(pageSp, c) : undefined;
+      const ri = rangeOf(p.s), r = ri >= 0 ? ranges[ri] : undefined;
+      const py = r?.y !== undefined ? Math.max(0.06, Math.min(0.94, r.y)) : L.y / H;
       return {
-        id: `p${i0 + k}`, kind: 'text', style: 'cap', text, x: L.x / W, y: L.y / H, w: boxW, h: boxH,
+        id: `p${i0 + k}`, kind: 'text', style: r ? `cap${ri + 1}` : 'cap', text, x: L.x / W, y: py, w: boxW, h: boxH,
         start: Math.round((p.s - t0) * 1000) / 1000, end: Math.round((end - t0) * 1000) / 1000,
-        wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: c.accent }),
+        wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: r?.accent ?? c.accent }),
         ...(pageColor && { color: pageColor }),
+        ...shadowOf(r?.shadow ?? c.shadow),
         ...(boxed && { bg: '#000000CC', pad, radius: Math.round(L.size * 0.3) }),
         ...(anim && { anim: { ...anim, ...(next - p.e > 0.3 && { out: { at: Math.max(0.05, end - p.s - 0.14), d: 0.14, to: { o: 0 } } }) } }),
       };
     });
-    out.push({ id: `captions-${out.length + 1}`, spec: { v: 1, at: Math.round(t0 * 1000) / 1000, duration: Math.round((t1 - t0) * 1000) / 1000, z: 90, styles: [style], layers } as never });
+    out.push({ id: `captions-${out.length + 1}`, spec: { v: 1, at: Math.round(t0 * 1000) / 1000, duration: Math.round((t1 - t0) * 1000) / 1000, z: 90, styles: [style, ...rangeStyles], layers } as never });
   }
   return out;
 }

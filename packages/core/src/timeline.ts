@@ -118,6 +118,8 @@ export interface Clip {
   focus?: { x: number; y: number };
   /** Additional scale reached at the clip's end (slow push-in). */
   push: number;
+  /** Mirror horizontally: un-mirrors front-camera footage so text in frame (a shirt, a sign) reads correctly. */
+  flip?: boolean;
   zoom: Zoom[];
   /** Transition INTO this clip from the previous one. */
   trans?: Transition;
@@ -224,7 +226,19 @@ export interface Captions {
   speakerColors?: boolean;
   /** Optional compact anonymous speaker prefix tags (`[S1]`, `[S2]`) on caption pages. */
   speakerLabels?: boolean;
+  /** Outline width as a fraction of caption size; 0 = no outline (ink captions on a light background). */
+  stroke?: number;
+  /** Canvas engine: soft drop shadow instead of (or with) the outline. */
+  shadow?: boolean;
+  /** Canvas engine: letter spacing (em). */
+  tracking?: number;
+  /** Explicit vertical centre (fraction of frame height); overrides `pos`, clamped to safe areas. */
+  y?: number;
+  /** Canvas engine: per-span overrides in timeline seconds (colour, position, outline, shadow). */
+  ranges?: CaptionRange[];
 }
+
+export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean }
 
 export interface Timeline {
   v: 1;
