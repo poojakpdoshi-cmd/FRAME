@@ -72,6 +72,23 @@ test('MCP resources (frame://skills/*), prompts, and extended video_help topics 
     assert.match(pGet.result.messages[0].content.text, /Stitch/);
     assert.match(pGet.result.messages[0].content.text, /what:"review"/);
 
+    // Any connecting agent is routed to the director's method, not straight to the genre-default pipeline
+    assert.match(init.result.instructions, /directing-an-edit/);
+    assert.ok(pNames.includes('edit-video'), 'missing genre-free edit-video prompt');
+    const ev = (await srv.handle({ jsonrpc: '2.0', id: 7, method: 'prompts/get', params: { name: 'edit-video', arguments: { request: 'a calm two-minute documentary about a potter' } } })) as any;
+    const evText = ev.result.messages[0].content.text;
+    assert.match(evText, /directing-an-edit/);
+    assert.match(evText, /what:"review"/);
+    assert.match(evText, /a calm two-minute documentary about a potter/);
+    for (const name of ['produce-reel', 'product-demo', 'podcast-edit']) {
+      const t = ((await srv.handle({ jsonrpc: '2.0', id: 8, method: 'prompts/get', params: { name, arguments: { product: 'X', goal: 'g' } } })) as any).result.messages[0].content.text;
+      assert.match(t, /directing-an-edit/, `${name} must start from the method`);
+      assert.doesNotMatch(t, /alternation/, `${name} must not prescribe shot alternation`);
+    }
+    const wf = JSON.parse(((await srv.handle({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'video_help', arguments: { topic: 'workflow' } } })) as any).result.content[0].text);
+    assert.match(wf.start, /directing-an-edit/);
+    assert.ok(wf.directed.some((s: string) => s.includes('what:"review"')));
+
     for (const topic of ['workflow', 'skills', 'production', 'direction', 'design', 'motion', 'presets', 'scene']) {
       const h = (await srv.handle({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'video_help', arguments: { topic } } })) as any;
       assert.equal(h.result.isError, undefined, `video_help ${topic} errored`);

@@ -24,10 +24,10 @@ This file is the canonical source of truth for all AI coding and editing agents 
 ## Production Pipeline
 
 1. **Inspect & Diagnose**: Run `doctor` / `video_doctor` if environment state is unknown; `video_import` media; `video_transcribe` (or `transcribe-batch`); `video_inspect {what:"brief", asset, task}` instead of asking the user to describe the footage. Treat `inferred` items as suggestions with evidence, not facts.
-2. **Creative Direction**: Choose format, pacing, typography, and restraint level. Load `skills/creative-direction/SKILL.md`.
+2. **Creative Direction**: Load `skills/directing-an-edit/SKILL.md` first: it is the method for every edit. Decide the point, what not to add, and one design system. `video_plan {mode:"produce"}` gives an automatic draft from genre defaults; never deliver it without directing and reviewing it.
 3. **Rough Cut & Structure**: `video_plan` or `video_storyboard` / `video_script`.
 4. **Fine Edit & Motion**: `video_edit` with compact TMEP ops (`cut`, `trim`, `broll`, `gfx`, `scene`, `fx`, `transition`, `music`, `sfx`).
-5. **Render & Verify**: `video_render` (preview first, then final), inspect contact sheet / decoded frames and audio levels against `QUALITY_STANDARDS.md`.
+5. **Render, Look & Revise**: `video_render {preview:true}`, then `video_inspect {what:"review"}` and look at the phone-scale sheet; fix the timeline, re-render and `video_inspect {what:"compare"}` the same moments. Passing QA proves the file is sound, not that the edit is good. Then the final `video_render`.
 
 ## Canonical Document Map
 

@@ -25,12 +25,28 @@ const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CAPS = 'io.modelcontextprotocol/clientCapabilities';
 const SERVER_INFO = { name: 'tmep', title: 'FRAME video engine (TMEP)', version: VERSION };
 const INSTRUCTIONS =
-  'FRAME video editing engine. Autonomous production flow: video_import -> video_transcribe(glossary?) -> video_plan(mode:"produce", asset|assets, genre, goal, direction?) -> video_inspect(what:"review") -> video_plan(mode:"produce", action:"critique", findings) -> video_plan(mode:"produce", action:"resume", until:"final"). Direct flow: video_plan(template|script|storyboard|intent) -> video_render(preview:true) -> video_edit(ops) -> video_render. Reference media by asset id; never paste transcripts. Inspect skills via MCP resources (frame://skills/*) and video_help.';
+  'FRAME video editing engine. You are the editor; FRAME measures, renders and shows you the result. ' +
+  'Start by reading frame://skills/directing-an-edit (the method), then: ' +
+  '1 understand: video_import -> video_transcribe -> read the transcript; video_inspect {what:"brief", asset, task} for composition, empty space for type, burned-in text, subject size. ' +
+  '2 decide the point, what NOT to add, and one design system. ' +
+  '3 build: video_plan {script|storyboard|intent} or video_edit {ops}. ' +
+  '4 look: video_render {preview:true} -> video_inspect {what:"review"} and LOOK at the sheet; answer its questions. ' +
+  '5 revise the timeline with video_edit, re-render, video_inspect {what:"compare"} at the same moments; repeat until every answer is yes. ' +
+  '6 video_render {} for the final. ' +
+  'QA findings prove the file is sound, not that the edit is good. video_plan {mode:"produce"} is an automatic draft from genre defaults: use it for a fast first pass only, never as the finished edit. ' +
+  'Refer to media by asset id; never paste transcripts. Prompt "edit-video" gives this loop for any request.';
 
 const SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills');
 const CAPABILITIES = { tools: { listChanged: false }, resources: { listChanged: false }, prompts: { listChanged: false } };
 
 const PROMPTS = [
+  {
+    name: 'edit-video',
+    description: 'Edit any footage to a plain-language request (any genre or style) with the director\'s method: understand, decide, build, look, revise.',
+    arguments: [
+      { name: 'request', description: 'What the creator asked for, in their words', required: true },
+    ],
+  },
   {
     name: 'produce-reel',
     description: 'Produce a polished vertical or social reel from raw talking-head footage using frame.direction/2 and multimodal review.',
@@ -105,10 +121,13 @@ function buildPrompt(name: string, args: Json): { description: string; messages:
   const url = String(args.url ?? '');
   const topic = String(args.topic ?? 'core insights');
   const prodId = String(args.productionId ?? '<productionId>');
+  const request = String(args.request ?? 'edit this footage professionally');
+  const METHOD = 'Read frame://skills/directing-an-edit first and follow it. ';
   const body: Record<string, string> = {
-    'produce-reel': `Read skills index (frame://skills/index) and creative-direction (frame://skills/creative-direction). Import raw clips via video_import, transcribe with domain glossary via video_transcribe, then start video_plan {mode:"produce", genre:"informative", goal:${JSON.stringify(goal)}${product ? `, constraints:{product:${JSON.stringify(product)}}` : ''}}. Inspect section:"script" to author a frame.direction/2 beat sheet (hook, keyword/chapter graphics, shot variety, music, end_card). Resume production, call video_inspect {what:"review"}, review every rendered PNG frame visually, submit findings via action:"critique", and finalize with until:"final".`,
-    'product-demo': `Read frame://skills/product-demo and frame://skills/visual-asset-selection. Import footage and transcribe with glossary:[${JSON.stringify(product)}]. ${url ? `Capture live product UI via video_plan {mode:"produce", action:"capture", url:${JSON.stringify(url)}, hosts:[...], tags:[${JSON.stringify(product.toLowerCase())}]}. ` : ''}Run video_plan {mode:"produce", genre:"product", goal:${JSON.stringify(product)}, constraints:{product:${JSON.stringify(product)}}} with ui/focus beats pinned to verified library assets. Review rendered PNGs via video_inspect {what:"review"}, submit action:"critique", then render until:"final".`,
-    'podcast-edit': `Read frame://skills/podcast. Import all camera/audio assets via video_import, batch-transcribe via video_transcribe {assets:[...]}, start multi-source video_plan {mode:"produce", assets:[...], genre:"podcast", goal:${JSON.stringify(topic)}}. Inspect section:"chapters" and section:"script", refine chapter order or direction beats (lower_third, pull_quote, punch/shot alternation, music), verify loudness and captions via video_inspect {what:"review"}, critique if needed, and export until:"final".`,
+    'edit-video': `Request: ${JSON.stringify(request)}. ${METHOD}Do not choose a preset or genre profile; decide from this footage. 1) Understand: video_import the media, video_transcribe it, read the transcript and write the piece's point in one sentence; video_inspect {what:"brief", asset, task:${JSON.stringify(request)}} for each source (composition, free space for type, burned-in text, subject size). 2) Decide: list two or three approaches, pick one with a reason, and write down what you will NOT add and one design system (fonts, three sizes, ink + accent). Load at most two craft skills via video_help {topic:"skills", need}. 3) Build with video_plan {script|storyboard|intent} or video_edit {ops}. 4) video_render {preview:true}, then video_inspect {what:"review"} and look at every frame of the sheet; answer its critique questions honestly. 5) Fix the timeline with video_edit, re-render, and video_inspect {what:"compare"} the same moments; stop when every answer is yes, not when QA is empty. 6) video_render {} and report what you did, why, and what you could not verify (you cannot hear the audio; say so).`,
+    'produce-reel': `${METHOD}Read creative-direction (frame://skills/creative-direction) if you need more. Import raw clips via video_import, transcribe with domain glossary via video_transcribe, then start video_plan {mode:"produce", genre:"informative", goal:${JSON.stringify(goal)}${product ? `, constraints:{product:${JSON.stringify(product)}}` : ''}}. Inspect section:"script" to author a frame.direction/2 beat sheet (only the beats this footage needs: a hook, graphics or music only where they serve the point). Resume production, call video_inspect {what:"review"}, review every rendered PNG frame visually, submit findings via action:"critique", and finalize with until:"final".`,
+    'product-demo': `${METHOD}Read frame://skills/product-demo and frame://skills/visual-asset-selection. Import footage and transcribe with glossary:[${JSON.stringify(product)}]. ${url ? `Capture live product UI via video_plan {mode:"produce", action:"capture", url:${JSON.stringify(url)}, hosts:[...], tags:[${JSON.stringify(product.toLowerCase())}]}. ` : ''}Run video_plan {mode:"produce", genre:"product", goal:${JSON.stringify(product)}, constraints:{product:${JSON.stringify(product)}}} with ui/focus beats pinned to verified library assets. Review rendered PNGs via video_inspect {what:"review"}, submit action:"critique", then render until:"final".`,
+    'podcast-edit': `${METHOD}Read frame://skills/podcast. Import all camera/audio assets via video_import, batch-transcribe via video_transcribe {assets:[...]}, start multi-source video_plan {mode:"produce", assets:[...], genre:"podcast", goal:${JSON.stringify(topic)}}. Inspect section:"chapters" and section:"script", refine chapter order or direction beats (lower thirds, pull quotes or reframes only where they help; never alternate shots on a schedule), verify loudness and captions via video_inspect {what:"review"}, critique if needed, and export until:"final".`,
     'review-and-critique': `Call video_inspect {what:"review"} on production ${prodId}. Inspect every returned PNG frame against the 6-point rubric (composition/shot variety, headroom/unused space, caption spelling & placement, typography hierarchy/legibility, product/UI clarity, colour consistency). Submit defects and advisories with concrete fixOps via video_plan {mode:"produce", action:"critique", id:${JSON.stringify(prodId)}, findings:[...]}, then run video_plan {mode:"produce", action:"resume", id:${JSON.stringify(prodId)}, until:"final"}.`,
   };
   return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: body[name]! } }] };
