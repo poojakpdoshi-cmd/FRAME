@@ -10,6 +10,7 @@
  */
 import { defaultCaptions, RATIOS, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { textIn } from '../../media/src/layout.ts';
 import { captionLayout } from '../../motion/src/captions.ts';
 import { sentences, keywords, scoreSentence } from '../../speech/src/analyze.ts';
 import { productNames, understand } from './understanding.ts';
@@ -42,9 +43,14 @@ export function editingBrief(a: FootageAnalysis, task: BriefTask = 'generic', wo
   const portrait = a.asset.h >= a.asset.w;
   const ratioKey = portrait ? '9:16' : '16:9';
   const [BW, BH] = RATIOS[ratioKey];
-  const capPos = (inf.presenter && inf.presenter.y > 0.55 ? 'upper' : 'lower') as 'upper' | 'lower';
-  const capBox = captionLayout({ ...defaultCaptions(), pos: capPos }, BW, BH);
-  const captionBand = { pos: capPos, x: r1(capBox.x / BW), y: r1(capBox.y / BH), w: 1, h: r1((capBox.size * 3.0) / BH) };
+  // Captions go where they cover neither the presenter nor text already burned into the source.
+  const bandAt = (pos: 'upper' | 'lower') => { const b = captionLayout({ ...defaultCaptions(), pos }, BW, BH); return { pos, y: b.y / BH, h: (b.size * 3.0) / BH, x: b.x / BW }; };
+  const clashes = (c: { y: number; h: number }) => textIn(inf.layout, c.y - c.h / 2, c.y + c.h / 2);
+  let cap = bandAt((inf.presenter && inf.presenter.y > 0.55 ? 'upper' : 'lower'));
+  if (clashes(cap).length) { const other = bandAt(cap.pos === 'upper' ? 'lower' : 'upper'); if (!clashes(other).length) cap = other; }
+  const clash = clashes(cap)[0];
+  const captionBand = { pos: cap.pos, x: r1(cap.x), y: r1(cap.y), w: 1, h: r1(cap.h), ...(clash && { clash: `both bands overlap burned-in text (y ${clash.y0}–${clash.y1}): mask it, crop past it, or set captions { y } in free space` }) };
+  const layout = inf.layout && (inf.layout.kind === 'boxed' || inf.layout.text.length) ? { kind: inf.layout.kind, ...(inf.layout.picture && { picture: inf.layout.picture }), text: inf.layout.text, notes: inf.layout.notes } : undefined;
   const glossary = words.length ? [...new Set([...productNames(words), ...keywords(words, 8).map((k) => k.k)])].slice(0, 12) : [];
   const uBrief = words.length ? understand(words, a, []) : undefined;
   const sectionSpans = inf.scenes.slice(0, max * 2).map((s, idx) => ({ id: s.id || `sec${idx + 1}`, at: span(s.t0, s.t1), shots: s.shots.length }));
@@ -53,6 +59,7 @@ export function editingBrief(a: FootageAnalysis, task: BriefTask = 'generic', wo
     task,
     media: { dur: a.asset.dur, size: `${a.asset.w}x${a.asset.h}`, fps: a.asset.fps, audio: a.asset.audio, ...(a.asset.truncated && { analyzedSeconds: a.asset.analyzedSeconds }) },
     captionBand,
+    ...(layout && { layout }),
     ...(sectionSpans.length && { sections: sectionSpans }),
     ...(glossary.length && { glossary }),
     ...(uBrief && { understanding: { segments: uBrief.summary.segments, purposes: uBrief.summary.purposes, opportunities: uBrief.opportunities.slice(0, max).map((o) => ({ id: o.id, at: o.at, kind: o.kind, priority: o.priority, purpose: o.purpose })) } }),

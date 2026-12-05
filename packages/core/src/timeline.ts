@@ -488,7 +488,7 @@ export function timelineWords(tl: Timeline, transcripts: Record<string, Word[] |
   return out;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, '').trim();
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}' ]+/gu, '').trim();
 
 /**
  * Resolve a compact time anchor to timeline time:

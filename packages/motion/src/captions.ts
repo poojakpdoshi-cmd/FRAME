@@ -114,7 +114,7 @@ const SHORT_FUNC = new Set(['a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'an
 /** Words a caption page or line should not end on: they lean on the next word, so a break after them reads as a stall. */
 const DANGLING = new Set([...SHORT_FUNC, 'but', 'into', 'onto', 'from', 'as', 'that', 'than', 'if', 'so', 'because', 'their', 'our', 'your', 'my',
   'his', 'her', 'its', 'this', 'these', 'those', 'could', 'can', 'will', 'would', 'should', 'are', 'was', 'were', 'be', 'not', 'no', 'very', 'about']);
-const bareWord = (w: string) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, '');
+const bareWord = (w: string) => w.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}']+$/gu, '');
 /** True when breaking between a and b would split a unit a reader holds together: a multi-word name or an authored emphasis phrase. */
 function boundPair(a: string, b: string, c: Captions): boolean {
   if (/[.!?,;:]$/.test(a)) return false;
@@ -140,9 +140,9 @@ function pageBreak(cur: TlWord[], next: TlWord | undefined, c: Captions): number
   }
   return cur.length;
 }
-const normFix = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}']/gu, '');
+const normFix = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}']/gu, '');
 const replaceTokenCore = (token: string, rep: string) => {
-  const m = /^([^\p{L}\p{N}']*)(.*?)([^\p{L}\p{N}']*)$/u.exec(token);
+  const m = /^([^\p{L}\p{M}\p{N}']*)(.*?)([^\p{L}\p{M}\p{N}']*)$/u.exec(token);
   return m && m[2] ? `${m[1]}${rep}${m[3]}` : rep;
 };
 
@@ -161,7 +161,7 @@ export function applyCaptionFixes(words: TlWord[], fix: [string, string][]): TlW
       if (slice.length !== findNorms.length) return false;
       if (slice.length === 1) {
         const w = slice[0]!;
-        const outer = w.w.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
+        const outer = w.w.replace(/^[^\p{L}\p{M}\p{N}']+|[^\p{L}\p{M}\p{N}']+$/gu, '').toLowerCase();
         return normFix(w.w) === findNorms[0] || outer === rawSingleLower;
       }
       return slice.every((w, j) => normFix(w.w) === findNorms[j]);
@@ -171,8 +171,8 @@ export function applyCaptionFixes(words: TlWord[], fix: [string, string][]): TlW
       const slice = cur.slice(i, i + findNorms.length);
       if (matchesSlice(slice)) {
         const s0 = slice[0]!.s, eLast = slice.at(-1)!.e;
-        const pre = (/^([^\p{L}\p{N}']*)/u.exec(slice[0]!.w)?.[1]) ?? '';
-        const post = (/([^\p{L}\p{N}']*)$/u.exec(slice.at(-1)!.w)?.[1]) ?? '';
+        const pre = (/^([^\p{L}\p{M}\p{N}']*)/u.exec(slice[0]!.w)?.[1]) ?? '';
+        const post = (/([^\p{L}\p{M}\p{N}']*)$/u.exec(slice.at(-1)!.w)?.[1]) ?? '';
         if (!repParts.length) { i += findNorms.length; continue; }
         if (repParts.length === slice.length) {
           repParts.forEach((rp, j) => {
@@ -208,7 +208,7 @@ export function displayWord(w: string, c: Captions): string {
   for (const [find, rep] of c.fix) {
     if (find.trim().includes(' ')) continue;
     const fNorm = normFix(find);
-    const outer = t.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
+    const outer = t.replace(/^[^\p{L}\p{M}\p{N}']+|[^\p{L}\p{M}\p{N}']+$/gu, '').toLowerCase();
     if ((fNorm && normFix(t) === fNorm) || outer === find.trim().toLowerCase()) t = replaceTokenCore(t, rep);
   }
   if (c.script === 'latin' && hasDevanagari(t)) t = transliterateWord(t);

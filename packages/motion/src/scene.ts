@@ -57,7 +57,9 @@ function byId<T extends { id: string }>(values: T[], name: string): Map<string, 
 function keysFor(input: Key[] | undefined, span: number, name: string, onJump: (t: number, msg: string) => void): Key[] {
   if (!input) return [];
   const keys = validateKeys(input);
-  if (keys.some((k, i) => k.t >= span || k.t !== input[i]!.t)) bad(`${name}: keys must be ordered and inside the active interval`);
+  const late = keys.find((k) => k.t >= span);
+  if (late) bad(`${name}: key at t=${late.t} is outside the layer's active span (0–${+span.toFixed(3)} s, relative to the layer start). Put the last key before ${+span.toFixed(3)}, e.g. ${+Math.max(0, span - 0.034).toFixed(3)} (one frame earlier)`);
+  if (keys.some((k, i) => k.t !== input[i]!.t)) bad(`${name}: keys must be in time order`);
   for (const prop of KEY_PROPS) {
     const track = keys.filter((key) => key[prop] !== undefined);
     for (let i = 1; i < track.length; i++) {
@@ -71,7 +73,8 @@ function keysFor(input: Key[] | undefined, span: number, name: string, onJump: (
 function drawKeysFor(draw: DrawKey[], span: number, name: string, onJump: (t: number, msg: string) => void): void {
   draw.forEach((key, i) => {
     if (key.from === undefined && key.to === undefined) bad(`${name}: draw key at t=${key.t} sets neither from nor to`);
-    if (key.t >= span || (i > 0 && key.t - draw[i - 1]!.t < 1e-3)) bad(`${name}: draw keys must be ordered and inside the active interval`);
+    if (key.t >= span) bad(`${name}: draw key at t=${key.t} is outside the layer's active span (0–${+span.toFixed(3)} s, relative to the layer start); use at most ${+Math.max(0, span - 0.034).toFixed(3)}`);
+    if (i > 0 && key.t - draw[i - 1]!.t < 1e-3) bad(`${name}: draw keys must be in time order, at least 1 ms apart`);
   });
   for (const prop of ['from', 'to'] as const) {
     const track = draw.filter((key) => key[prop] !== undefined);
@@ -165,7 +168,7 @@ function textFits(
   w: number,
   h: number,
   opts: { wrap?: boolean; lineHeight?: number; pad?: number; hasBg?: boolean; maxLines?: number; bold?: boolean; italic?: boolean; tracking?: number; upper?: boolean } = {},
-): boolean {
+): { fits: boolean; needW: number; needH: number } {
   let canvas: typeof import('@napi-rs/canvas');
   try {
     canvas = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
@@ -182,16 +185,25 @@ function textFits(
   // Measure with the weight/style the Canvas renderer draws with (bold styles are drawn at 700).
   ctx.font = `${opts.italic ? 'italic ' : ''}${opts.bold ? '700 ' : ''}${size}px "${font.name}"`;
   if (opts.tracking && 'letterSpacing' in ctx) (ctx as unknown as { letterSpacing: string }).letterSpacing = `${opts.tracking}em`;
-  const availW = Math.max(8, w - (opts.hasBg ? (opts.pad ?? 16) * 2 : 0));
-  const availH = Math.max(8, h - (opts.hasBg ? (opts.pad ?? 16) * 2 : 0));
+  const inset = opts.hasBg ? (opts.pad ?? 16) * 2 : 0;
+  const availW = Math.max(8, w - inset);
+  const availH = Math.max(8, h - inset);
   if (opts.wrap) {
     const wrapped = wrapMeasuredText(ctx, display, availW, opts.maxLines, false);
     const totalH = wrapped.length * size * (opts.lineHeight ?? 1.22);
-    return totalH <= availH + 1;
+    return { fits: totalH <= availH + 1, needW: Math.ceil(w), needH: Math.ceil(totalH + inset) };
   }
   const lines = display.split('\n').map((line) => ctx.measureText(line));
-  return lines.every((m) => Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight) <= availW)
-    && lines.reduce((sum, m) => sum + Math.max(size, m.fontBoundingBoxAscent + m.fontBoundingBoxDescent), 0) <= availH;
+  const textW = Math.max(...lines.map((m) => Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight)));
+  const textH = lines.reduce((sum, m) => sum + Math.max(size, m.fontBoundingBoxAscent + m.fontBoundingBoxDescent), 0);
+  return { fits: textW <= availW && textH <= availH, needW: Math.ceil(textW + inset), needH: Math.ceil(textH + inset) };
+}
+
+/** A clipping message that says what would fit, so the fix is one edit rather than a guess. */
+function clipMessage(name: string, fit: { needW: number; needH: number }, layer: { w: number; h: number; bg?: string; pad?: number }, size: number, fw: number, fh: number): string {
+  const up = (v: number) => Math.ceil(v * 1000) / 1000;
+  const pad = layer.bg ? `, with pad ${layer.pad ?? 16} on every side` : '';
+  return `${name}: text clips its box. At ${size} px it needs about w ${up(fit.needW / fw)} × h ${up(fit.needH / fh)} (${fit.needW}×${fit.needH} px${pad}); the box is w ${layer.w} × h ${layer.h}. Enlarge the box, shorten the text, or lower the size${layer.bg ? ' or the pad' : ''}`;
 }
 
 /** Compile agent scene specs to existing ASS layer and media overlay inputs. Throws before queueing edits on invalid scenes. */
@@ -438,9 +450,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               const fontSize = Math.round(style?.size ?? 48);
               const bold = style ? style.font !== 'regular' && style.font !== 'mono' : false;
               const checkText = layer.spans?.length ? layer.spans.map((sp) => sp.text).join('') : layer.text;
-              if (!textFits(checkText, font, fontSize, width, height, { wrap: layer.wrap, lineHeight: layer.lineHeight, pad: layer.pad, hasBg: Boolean(layer.bg), maxLines: layer.maxLines, bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper })) {
-                report('clipping', [layer.id], at, `${name}: text clips its box`);
-              }
+              const fit = textFits(checkText, font, fontSize, width, height, { wrap: layer.wrap, lineHeight: layer.lineHeight, pad: layer.pad, hasBg: Boolean(layer.bg), maxLines: layer.maxLines, bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper });
+              if (!fit.fits) report('clipping', [layer.id], at, clipMessage(name, fit, layer, fontSize, w, h));
               const animAt = layer.anim ? resolveLocalT(tl, words, layer.anim.at, layerStart) : 0;
               const animOut = layer.anim?.out ? { ...layer.anim.out, at: resolveLocalT(tl, words, layer.anim.out.at, layerStart) } : undefined;
               const spokenWords = layer.anim?.by === 'spoken' ? words.filter((w) => w.e >= at && w.s <= at + d) : undefined;
@@ -493,7 +504,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             const color = tagColor((layer.kind !== 'text' && 'fill' in layer && layer.fill ? layer.fill.slice(0, 7) : undefined) ?? style?.color ?? '#FFFFFF');
             let text: string;
             if (layer.kind === 'text') {
-              if (!textFits(layer.text, font, fontSize, width, height)) report('clipping', [layer.id], at, `${name}: text clips its box`);
+              const fit = textFits(layer.text, font, fontSize, width, height);
+              if (!fit.fits) report('clipping', [layer.id], at, clipMessage(name, fit, layer, fontSize, w, h));
               text = `{\\an5\\pos(${w / 2},${h / 2})\\c${color}}${escapeText(layer.text)}`;
             } else {
               const points = layer.kind === 'polygon' ? layer.points.map(({ x, y }): Point => [x * width, y * height])
@@ -755,7 +767,11 @@ function validateFrames(
       if (!layer.bleed && (!within(local, -w / 2, w / 2, -h / 2, h / 2) || !within(screen, safe.l, safe.r, safe.t, safe.b))) {
         report('safe-area', [layer.id], time, `${layer.id}: outside the frame or safe area at ${time.toFixed(3)}s`);
       }
-      if (hasCaption && !layer.overlap && intersects(screen, band(time))) report('caption', [layer.id], time, `${layer.id}: overlaps the caption band at ${time.toFixed(3)}s`);
+      if (hasCaption && !layer.overlap && intersects(screen, band(time))) {
+        // Say where the captions are and that they are on: an agent that never added captions may not know they are the default.
+        const ys = band(time).map(([, y]) => y / h);
+        report('caption', [layer.id], time, `${layer.id}: overlaps the caption band (y ${Math.max(0, Math.min(...ys)).toFixed(2)}–${Math.min(1, Math.max(...ys)).toFixed(2)}) at ${time.toFixed(3)}s. Captions are on unless turned off: move the layer, move the captions (captions { y }), turn them off (captions { style: "none" }), or set overlap: true if the overlap is intended`);
+      }
       // Phase 5: shapes, morphs and motion-path layers collide too (Phase 4 covered rect/text only).
       if (!layer.overlap && (['rect', 'text', 'rrect', 'ellipse', 'polygon', 'path'] as string[]).includes(layer.kind)) {
         for (const other of active) if (intersects(screen, other.box)) {

@@ -53,20 +53,29 @@ interface WcppJson {
  * a space begin a new word; other tokens are sub-word continuations. Special tokens like
  * "[_BEG_]" / "[_TT_123]" are skipped. Falls back to proportional timing per segment when
  * tokens are absent (marks transcript approx).
+ *
+ * Pass the file as a Buffer. whisper.cpp writes each token's raw bytes, and one character of Devanagari, Gujarati,
+ * Tamil, Chinese… (2–4 bytes in UTF-8) often spans two tokens; decoding each token on its own turns both halves into
+ * U+FFFD. From a Buffer, token texts stay bytes (latin1) until a word is complete, then decode once. Only ASCII
+ * whitespace separates words there: 0xA0 is a UTF-8 continuation byte, not a space.
  */
-export function parseWhisperCppJson(json: string | WcppJson): { lang: string; words: Word[]; approx: boolean } {
-  const j: WcppJson = typeof json === 'string' ? JSON.parse(json) : json;
+export function parseWhisperCppJson(json: string | Buffer | WcppJson): { lang: string; words: Word[]; approx: boolean } {
+  const raw = Buffer.isBuffer(json);
+  const j: WcppJson = raw ? JSON.parse(json.toString('latin1')) : typeof json === 'string' ? JSON.parse(json) : json;
+  const dec = (s: string) => (raw && !/[^\x00-\xff]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s);
+  const atrim = (s: string) => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
   if (!Array.isArray(j.transcription)) throw new TmepError('E_ENGINE_FAILED', 'whisper.cpp JSON has no transcription array');
   const words: Word[] = [];
   let approx = false;
   for (const seg of j.transcription) {
-    const toks = (seg.tokens ?? []).filter((t) => !/^\s*\[_[A-Z]+_?\d*\]\s*$/.test(t.text) && !/^\s*\[_/.test(t.text) && t.offsets);
+    const toks = (seg.tokens ?? []).filter((t) => !/^[ \t\r\n]*\[_[A-Z]+_?\d*\][ \t\r\n]*$/.test(t.text) && !/^[ \t\r\n]*\[_/.test(t.text) && t.offsets);
     const segment: Word[] = [];
     if (toks.length) {
       let cur: Word | undefined;
       const probs: number[] = [];
       const flush = () => {
-        if (cur && cur.w.trim()) {
+        if (cur) cur.w = atrim(dec(cur.w));
+        if (cur && cur.w) {
           if (probs.length) cur.p = r2(probs.reduce((a, b) => a + b, 0) / probs.length, 3);
           segment.push(cur);
         }
@@ -75,13 +84,13 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
       for (const t of toks) {
         const s = t.offsets!.from / 1000;
         const e = t.offsets!.to / 1000;
-        const startsWord = /^\s/.test(t.text) || !cur;
-        const isPunct = /^[.,!?;:%)"'\]]+$/.test(t.text.trim());
+        const startsWord = /^[ \t\r\n]/.test(t.text) || !cur;
+        const isPunct = /^[.,!?;:%)"'\]]+$/.test(atrim(t.text));
         if (startsWord && !isPunct) {
           flush();
-          cur = { w: t.text.trim(), s, e };
+          cur = { w: atrim(t.text), s, e };
         } else if (cur) {
-          cur.w += t.text.trim();
+          cur.w += atrim(t.text);
           cur.e = Math.max(cur.e, e);
         }
         if (typeof t.p === 'number') probs.push(t.p);
@@ -97,7 +106,7 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
       segment.forEach((w, i) => { if (w.e === w.s) { zero++; w.e = r2(Math.min(w.s + 0.12, segment[i + 1]?.s ?? w.s + 0.12), 3); if (w.e <= w.s) w.e = w.s + 0.01; } });
       if (zero > Math.max(1, segment.length * 0.5)) approx = true;
       words.push(...segment);
-    } else if (seg.text.trim()) {
+    } else if (atrim(dec(seg.text))) {
       const rawFrom = (seg.offsets?.from ?? 0) / 1000;
       const rawTo = (seg.offsets?.to ?? 0) / 1000;
       // Skip zero-span or negative-span segments (real whisper.cpp hallucinates these on noisy/ambient spans)
@@ -106,7 +115,7 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
       const segFrom = Math.max(rawFrom, minStart);
       if (rawTo <= segFrom + 0.02) continue;
       approx = true;
-      words.push(...spreadWords(seg.text, segFrom, rawTo));
+      words.push(...spreadWords(dec(seg.text), segFrom, rawTo));
     }
   }
   // Ensure strict monotonic start/end invariants for makeTranscript even on quantized boundaries.

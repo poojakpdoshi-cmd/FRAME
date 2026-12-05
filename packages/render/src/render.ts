@@ -777,7 +777,7 @@ export async function contactSheet(video: string, out: string, n = 4, width = 27
 }
 
 /** Extract high-resolution beat-aligned PNG frames (≥ 540 px wide) + contact sheet for multimodal visual review. */
-export async function reviewFrames(video: string, outDir: string, timestamps: number[], width = 640): Promise<{ sheet?: string; frames: { t: number; file: string }[] }> {
+export async function reviewFrames(video: string, outDir: string, timestamps: number[], width = 640, opts: { contact?: boolean } = {}): Promise<{ sheet?: string; frames: { t: number; file: string }[] }> {
   await fsp.mkdir(outDir, { recursive: true });
   const v = await probe(video);
   const w = Math.max(540, Math.round(width));
@@ -789,7 +789,7 @@ export async function reviewFrames(video: string, outDir: string, timestamps: nu
     if (await exists(f)) frames.push({ t, file: f });
   }
   let sheet: string | undefined;
-  if (frames.length) {
+  if (frames.length && opts.contact !== false) {
     sheet = path.join(outDir, 'review-sheet.png');
     await contactSheet(video, sheet, Math.min(8, frames.length), w).catch(() => { sheet = undefined; });
   }

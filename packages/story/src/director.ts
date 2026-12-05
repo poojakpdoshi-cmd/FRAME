@@ -8,6 +8,7 @@
  * background happens unless the user asked for it. Explicit user constraints always win.
  */
 import type { FootageAnalysis } from '../../media/src/footage.ts';
+import { textIn } from '../../media/src/layout.ts';
 import { storyDecision } from './creative.ts';
 import type { Understanding, Opportunity, Segment, StructuredGoal } from './understanding.ts';
 import { designSystem, presenterBox, sectionShotScale, SHOT_SCALE, type Design, type DesignOptions } from './treatments.ts';
@@ -124,14 +125,19 @@ const POLICY: Record<Genre, { pause: number; zoomPerMin: number; zoomOn: Strateg
   sports: { pause: 2.0, zoomPerMin: 4, zoomOn: 'event-candidates', graphics: [], captions: false, transitions: [], budget: 6, jump: 'leave', assets: false, cpm: [8, 40] },
 };
 
-/** Band (upper ≈ 0.12–0.32, lower ≈ 0.68–0.88 of the frame height) with fewer head collisions; lower on a tie. */
+/**
+ * Band (upper ≈ 0.12–0.32, lower ≈ 0.68–0.88 of the frame height) with fewer collisions; lower on a tie. Heads
+ * collide once each; text already burned into the source (a title, someone else's captions) outweighs them, because
+ * type on type is unreadable while a caption under a chin is merely tight.
+ */
 export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
   const heads: number[] = [];
   for (const tr of a.observed.tracks ?? []) if (tr.label === 'person') for (const b of tr.boxes) heads.push(b[2] + b[4] * 0.12);
   for (const f of a.observed.faces ?? []) for (const b of f.boxes) heads.push(b.y);
   const pres = a.inferred.presenter ?? presenterBox(a);
   if (!heads.length && pres) heads.push(pres.y - pres.h * 0.3);
-  const upper = heads.filter((y) => y >= 0.08 && y <= 0.36).length, lower = heads.filter((y) => y >= 0.64 && y <= 0.92).length;
+  const text = (y0: number, y1: number) => textIn(a.inferred.layout, y0, y1).length * 100;
+  const upper = heads.filter((y) => y >= 0.08 && y <= 0.36).length + text(0.1, 0.34), lower = heads.filter((y) => y >= 0.64 && y <= 0.92).length + text(0.64, 0.9);
   return upper < lower ? 'upper' : 'lower';
 }
 

@@ -130,7 +130,9 @@ export async function main(argv: string[]): Promise<number> {
         // tmep produce resume|status|report|revise|approve|preferences --id <id> [--section visual-plan|audio|camera|semantics]
         const action = (args._[0] as string) ?? 'start';
         const jsonArg = (k: string) => (args[k] !== undefined ? (typeof args[k] === 'string' ? JSON.parse(String(args[k])) : args[k]) : undefined);
-        const constraints = Object.fromEntries(['target', 'ratio', 'captions', 'zooms', 'graphics', 'transitions', 'music', 'allowLook', 'maxEffectsPerMinute', 'minimal', 'camera', 'sfx', 'product', 'order'].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+        const constraints: Record<string, unknown> = Object.fromEntries(['target', 'ratio', 'captions', 'zooms', 'graphics', 'transitions', 'music', 'allowLook', 'maxEffectsPerMinute', 'minimal', 'camera', 'sfx', 'product', 'order'].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+        // --brand '{"logo":"i1","colors":["#263c8c"]}': the client's logo (an imported image asset) and colours.
+        if (args.brand !== undefined) constraints.brand = jsonArg('brand');
         const { produce } = await import('../../engine/src/production.ts');
         print(await produce(ctx, {
           action: action as never,
@@ -287,7 +289,9 @@ export async function main(argv: string[]): Promise<number> {
         print(await api.inspect(ctx, { what: args._[0], asset: args.asset as string, from: args.from as number, to: args.to as number, find: args.find as string, words: !!args.words, max: args.max as number, rev: args.rev as number,
           ...(args._[0] === 'scenes' && { scene: args.scene as string, spec: args.spec === undefined ? undefined : JSON.parse(String(args.spec)) }),
           ...((args._[0] === 'footage' || args._[0] === 'brief') && { task: args.task as string, faces: !!args.faces, ocr: !!args.ocr, temporalText: !!args.temporalText, semantic: !!args.semantic, gestures: !!args.gestures, force: !!args.force, maxSeconds: args.maxSeconds as number }),
-          ...(args._[0] === 'qa' && { file: args.file as string, targetLufs: args.targetLufs as number }) }), pretty);
+          ...(args._[0] === 'qa' && { file: args.file as string, targetLufs: args.targetLufs as number }),
+          ...(args._[0] === 'review' && { file: args.file as string, maxFrames: args.maxFrames as number, width: args.width as number }),
+          ...(args._[0] === 'compare' && { file: args.file as string, against: args.against as string, ...(args.at !== undefined && { at: String(args.at).split(',').map(Number) }) }) }), pretty);
         return 0;
       case 'render': {
         if (args.detach) {

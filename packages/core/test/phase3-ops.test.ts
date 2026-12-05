@@ -144,3 +144,14 @@ test('Stage 3.5 workflows: all 8 reusable parameterized workflows compile determ
   const p = layout(baseTl());
   assert.ok(p.length === 2);
 });
+
+test('frame {src} targets every clip cut from a source, whatever its clip id', () => {
+  const tl0 = baseTl();
+  tl0.clips.push(newClip(tl0, 'v1', 7, 9));
+  const { tl } = applyOps(tl0, [{ op: 'frame', src: 'v1', base: 1.4, focus: { x: 0.5, y: 0.4 }, flip: true }], ctx);
+  const v1 = tl.clips.filter((c) => c.src === 'v1'), v2 = tl.clips.filter((c) => c.src === 'v2');
+  assert.equal(v1.length, 2);
+  assert.ok(v1.every((c) => c.base === 1.4 && c.flip === true && c.focus?.y === 0.4));
+  assert.ok(v2.every((c) => c.base === 1 && !c.flip));
+  assert.throws(() => applyOps(baseTl(), [{ op: 'frame', src: 'v9', base: 1.2 }], ctx), /no clip cut from source "v9"/);
+});

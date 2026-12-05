@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { layout, type Timeline, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
-import { backdropLuma, chooseTreatments, designSystem, presenterBox, shotFraming, subjectBoxes } from './treatments.ts';
+import { backdropLuma, chooseTreatments, designSystem, keepClear, presenterBox, shotFraming, subjectBoxes } from './treatments.ts';
 import { autoGraphicOps } from './autographics.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { captionBand } from './director.ts';
@@ -185,7 +185,7 @@ export function buildPlan(i: PlanInputs): EditPlan {
     const tlw = i.words.map((w, k) => ({ ...w, src: i.asset, i: k, k }));
     // #107/#132: compiled to scene compositions in the production's design system, clear of the subject and the
     // captions; the legacy preset is kept (with the reason in the evidence) only when a composition cannot be laid out.
-    const gctx = { ratio: i.ratio as never, captionPos: captionBand(a), ...(i.design && { profile: i.design.profile, ...(i.design.accent && { accent: i.design.accent }) }), avoid: subjectBoxes(a, i.ratio), ...(backdropLuma(a) !== undefined && { backdrop: backdropLuma(a)! }) };
+    const gctx = { ratio: i.ratio as never, captionPos: captionBand(a), ...(i.design && { profile: i.design.profile, ...(i.design.accent && { accent: i.design.accent }) }), avoid: keepClear(a, i.ratio), ...(backdropLuma(a) !== undefined && { backdrop: backdropLuma(a)! }) };
     const graphic = (preset: string, props: Record<string, unknown>, t: number, d: number) => {
       const r = autoGraphicOps(preset, props, `tl:${t}`, d, gctx);
       return 'why' in r ? { ops: [{ op: 'gfx', preset, at: `tl:${t}`, props }], note: [`legacy ${preset}: ${r.why}`] } : { ops: r.ops, note: [`composition ${r.kind}`] };

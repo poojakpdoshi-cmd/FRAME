@@ -65,3 +65,11 @@ test('Phase 7: speaker framing, motivated SFX, split screen left open, minimum l
   assert.deepEqual(fit.ranges.map((r) => r[0]), [0, 13.75, 20, 39]);
   assert.equal(fitRanges([[0, 10]], [], { min: 26, avoid: [[30, 50]] }, [{ t: 40, confidence: 0.9 }]).beats?.length, 0, 'avoid ranges are respected');
 });
+
+test('fitRanges never cuts everything: one long sentence over the target is trimmed, not dropped', () => {
+  // 27 s of continuous speech with no sentence end (e.g. Gujarati with no recognised terminator) and a 25 s target.
+  const words = Array.from({ length: 38 }, (_, i) => ({ w: `शब्द${i}`, s: 0.1 + i * 0.7, e: 0.5 + i * 0.7 }));
+  const r = fitRanges([[0, 27.2]], words, { target: 25 }, []);
+  const total = r.ranges.reduce((s, [a, b]) => s + b - a, 0);
+  assert.ok(r.ranges.length >= 1 && total > 20 && total <= 25.1, JSON.stringify(r));
+});

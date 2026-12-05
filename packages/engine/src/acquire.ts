@@ -196,7 +196,7 @@ const fuzzyWordMatch = (tok: string, words: string[]): boolean => {
 /** Interface parts a requirement names that the captured text does not contain (actions are not visible things). */
 export function shownParts(r: Pick<Requirement, 'parts'>, text: string): string[] {
   const t = text.toLowerCase();
-  const words = t.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = t.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
   const parts = r.parts.map((x) => x.toLowerCase()).filter((x) => !ACTIONS.has(x) && x.length > 2);
   if (!parts.length) return [];
   return parts.filter((x) => !t.includes(x.slice(0, Math.max(4, x.length - 2))) && !fuzzyWordMatch(x, words));

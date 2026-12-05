@@ -21,7 +21,7 @@ export interface Proposal {
   priority: number;
 }
 
-const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}%$.']+/gu, '').replace(/\.$/, '');
+const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}%$.']+/gu, '').replace(/\.$/, '');
 
 interface Sent {
   words: TlWord[];
@@ -75,7 +75,7 @@ export function detectList(sent: Sent): { label: string; t: number }[] | undefin
     .map((it) => {
       const content = it.filter((w) => !STOPWORDS.has(clean(w.w).replace(/[^a-z]/g, '')));
       const pick = content[content.length - 1] ?? it[it.length - 1]!;
-      return { label: pick.w.replace(/[^\p{L}\p{N}'-]+/gu, ''), t: pick.s };
+      return { label: pick.w.replace(/[^\p{L}\p{M}\p{N}'-]+/gu, ''), t: pick.s };
     })
     .filter((x) => x.label.length > 1);
   return out.length >= 3 ? out : undefined;
@@ -116,7 +116,7 @@ export function detectStat(sent: Sent): { value: string; label: string; t: numbe
     const after = ws.slice(i + used, i + used + 4).filter((w) => !STOPWORDS.has(clean(w.w)));
     const label = after
       .slice(0, 2)
-      .map((w) => w.w.replace(/[^\p{L}\p{N}'-]+/gu, ''))
+      .map((w) => w.w.replace(/[^\p{L}\p{M}\p{N}'-]+/gu, ''))
       .join(' ');
     return { value, label, t: ws[i]!.s };
   }
@@ -191,7 +191,7 @@ export function storyboard(words: TlWord[], o: RuleOptions): { accepted: Proposa
         const text = s.words
           .slice(1, 4)
           .filter((w) => !STOPWORDS.has(clean(w.w)))
-          .map((w) => w.w.replace(/[^\p{L}\p{N}'-]+/gu, ''))
+          .map((w) => w.w.replace(/[^\p{L}\p{M}\p{N}'-]+/gu, ''))
           .join(' ');
         props.push({ kind: 'gfx', rule: 'step', preset: 'badge', t: step.t, d: Math.min(2.2, end - step.t), priority: 3, props: { n: step.n, ...(text ? { text } : {}) } });
         if (o.sfx) props.push({ kind: 'sfx', rule: 'step', sfx: 'click', t: step.t, d: 0.1, vol: -14, priority: 3 });
@@ -208,7 +208,7 @@ export function storyboard(words: TlWord[], o: RuleOptions): { accepted: Proposa
     }
     if (o.keywords && o.topKeywords?.length) {
       const hit = s.words.find((w) => o.topKeywords!.includes(clean(w.w)));
-      if (hit) props.push({ kind: 'gfx', rule: 'keyword', preset: 'keyword', t: hit.s, d: 1.4, priority: 1, props: { text: hit.w.replace(/[^\p{L}\p{N}'-]+/gu, '') } });
+      if (hit) props.push({ kind: 'gfx', rule: 'keyword', preset: 'keyword', t: hit.s, d: 1.4, priority: 1, props: { text: hit.w.replace(/[^\p{L}\p{M}\p{N}'-]+/gu, '') } });
     }
   }
   if (o.zoomEvery > 0) {

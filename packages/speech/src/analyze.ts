@@ -21,7 +21,7 @@ export const STOPWORDS = new Set(
   ),
 );
 
-const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, '');
+const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, '').replace(/'/g, '');
 
 /** Split into sentences at terminal punctuation or long pauses. */
 export function sentences(words: Word[], pause = 0.75): Sentence[] {
@@ -79,7 +79,7 @@ export function keywords(words: Word[], top = 12): { k: string; n: number }[] {
 export function extractEmphasisWords(words: Word[], glossary: string[] = [], limit = 10): string[] {
   const scored = new Map<string, number>();
   const bump = (tok: string, pts: number) => {
-    const t = tok.replace(/^[^\p{L}\p{N}%$]+|[^\p{L}\p{N}%$+]+$/gu, '');
+    const t = tok.replace(/^[^\p{L}\p{M}\p{N}%$]+|[^\p{L}\p{M}\p{N}%$+]+$/gu, '');
     if (t.length < 2 || STOPWORDS.has(t.toLowerCase())) return;
     scored.set(t, Math.max(scored.get(t) ?? 0, pts));
   };
@@ -88,7 +88,7 @@ export function extractEmphasisWords(words: Word[], glossary: string[] = [], lim
     const raw = words[i]!.w;
     if (/\d/.test(raw)) bump(raw, 4);
     const prevEnd = i === 0 || /[.!?]["')\]]*$/.test(words[i - 1]!.w);
-    if (!prevEnd && /^\p{Lu}[\p{L}\p{N}-]{2,}/u.test(raw)) bump(raw, 3.5);
+    if (!prevEnd && /^\p{Lu}[\p{L}\p{M}\p{N}-]{2,}/u.test(raw)) bump(raw, 3.5);
   }
   for (const k of keywords(words, limit)) bump(k.k, 2 + Math.min(2, k.n * 0.25));
   return [...scored.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([t]) => t);

@@ -62,7 +62,7 @@ import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { search as librarySearch, type LibraryEntry } from '../../media/src/library.ts';
 import { compilePreset, STYLE_PROFILES } from '../../story/src/presets.ts';
 import { understand as storyUnderstand, STRUCTURES, type StructureId } from '../../story/src/creative.ts';
-import { backdropLuma, subjectBoxes, presenterBox, shotFraming, type Design } from '../../story/src/treatments.ts';
+import { backdropLuma, keepClear, subjectBoxes, presenterBox, shotFraming, type Design } from '../../story/src/treatments.ts';
 import { SFX_KINDS } from '../../render/src/sfx.ts';
 
 export const DIRECTION_VERSIONS = ['frame.direction/1', 'frame.direction/2'] as const;
@@ -451,7 +451,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       const d0 = r2(Math.max(0.1, t1 - t0));
       const q = clipAt(t0);
       const an = q ? c.analyses.get(q.clip.src) : undefined;
-      const avoid = an ? subjectBoxes(an, c.ratio) : [];
+      const avoid = an ? keepClear(an, c.ratio) : [];
       const quiet = (an?.inferred.quietRegions ?? []).filter((q) => q.activity < 0.25).map(({ x, y, w, h }) => ({ x, y, w, h }));
       const backdrop = an && q ? backdropLuma(an, q.clip.in + (t0 - q.start) * q.clip.speed) : undefined;
       const secStyle = findSection(b, t0);

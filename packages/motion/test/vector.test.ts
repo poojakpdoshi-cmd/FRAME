@@ -45,7 +45,7 @@ test('path data, view bounds and draw keys are validated', () => {
   assert.throws(() => compile([{ ...square, id: 'p', d: 'L 1 1' }]), /must match/);
   assert.throws(() => compile([{ ...square, id: 'p', dash: 4 }]), /dash/);
   assert.throws(() => compile([{ ...square, id: 'p', draw: [{ t: 0 }] }]), /neither from nor to/);
-  assert.throws(() => compile([{ ...square, id: 'p', draw: [{ t: 3, to: 1 }] }]), /inside the active interval/);
+  assert.throws(() => compile([{ ...square, id: 'p', draw: [{ t: 3, to: 1 }] }]), /outside the layer's active span.*use at most/);
   assert.deepEqual(diagnose([{ ...square, id: 'p', d: 'M0 0 H120 V100 H0 Z' }]), ['clipping:p']);
   assert.deepEqual(diagnose([{ ...square, id: 'p', draw: [{ t: 0, to: 0 }, { t: 1, to: 1, e: 'hold' }] }]), ['discontinuity:p']);
   // Minified SVG arc flags and a custom view are accepted.

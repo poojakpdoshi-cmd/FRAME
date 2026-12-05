@@ -153,6 +153,19 @@ export function subjectBoxes(a: FootageAnalysis, ratio: string): Box[] {
   return out;
 }
 
+/**
+ * Regions graphics must keep clear of: the subject, plus text already burned into the source (a title, someone
+ * else's captions). The text boxes are in source-frame fractions, so they are added only when the source frame is
+ * shown whole (its aspect matches the output's); a crop moves them.
+ */
+export function keepClear(a: FootageAnalysis, ratio: string): Box[] {
+  const out = subjectBoxes(a, ratio);
+  const [rw, rh] = ratio.split(':').map(Number);
+  const same = rw && rh && a.asset.w && a.asset.h ? Math.abs((a.asset.w / a.asset.h) / (rw / rh) - 1) < 0.08 : false;
+  if (same) for (const t of a.inferred.layout?.text ?? []) out.push({ x: (t.x0 + t.x1) / 2, y: (t.y0 + t.y1) / 2, w: t.x1 - t.x0 + 0.02, h: t.y1 - t.y0 + 0.02 });
+  return out;
+}
+
 /** Unified presenter region (high-confidence face/semantic presenter, else grid activity or union). */
 export function presenterBox(a: FootageAnalysis, ratio = '9:16'): Box | undefined {
   const boxes = subjectBoxes(a, ratio);
@@ -241,7 +254,7 @@ export function steps(ws: { w: string; s: number }[]): { label: string; t: numbe
 
 export function chooseTreatments(opps: Opportunity[], a: FootageAnalysis, design: Design, ctx: { ratio: string; captionPos: 'lower' | 'upper' | 'middle'; library: LibraryEntry[]; words: { w: string; s: number; e: number }[]; source?: string; ranges?: [number, number][]; segments?: { id: string; density?: { wps: number; figures: number } }[] }): Treatment[] {
   const out: Treatment[] = [];
-  const avoid = subjectBoxes(a, ctx.ratio);
+  const avoid = keepClear(a, ctx.ratio);
   const backdrop = backdropLuma(a);
   const srcUsed: [number, number][] = [];
   const tlUsed: [number, number][] = [];

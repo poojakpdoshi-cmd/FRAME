@@ -121,3 +121,26 @@ test('findPython ignores non-runnable WindowsApps store stub binaries', async ()
     await fsp.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('whisper.cpp tokens that split a multibyte character are joined before decoding (Devanagari, Gujarati…)', () => {
+  // whisper.cpp writes each token's raw bytes; one 3-byte Devanagari character can span two tokens.
+  const w1 = Buffer.from(' राजगुरु', 'utf8'), w2a = Buffer.from(' कं', 'utf8'), w2b = Buffer.from('ठ', 'utf8'); // ठ ends in byte 0xA0
+  const tok = (b: Buffer, from: number, to: number) => [Buffer.from('{"text":"'), b, Buffer.from(`","offsets":{"from":${from},"to":${to}},"p":0.9}`)];
+  const json = Buffer.concat([
+    Buffer.from('{"result":{"language":"hi"},"transcription":[{"offsets":{"from":0,"to":2000},"text":"'), w1, w2a, w2b, Buffer.from('","tokens":['),
+    ...tok(w1.subarray(0, 5), 0, 400), Buffer.from(','), ...tok(w1.subarray(5), 400, 1000), Buffer.from(','),
+    ...tok(w2a, 1000, 1500), Buffer.from(','), ...tok(w2b, 1500, 2000), Buffer.from(']}]}'),
+  ]);
+  const r = parseWhisperCppJson(json);
+  assert.deepEqual(r.words.map((w) => w.w), ['राजगुरु', 'कंठ']);
+  assert.equal(r.lang, 'hi');
+  assert.ok(r.words.every((w) => !w.w.includes('\uFFFD')));
+});
+
+test('Indic words keep their vowel signs through keyword extraction (combining marks are part of the word)', async () => {
+  const { keywords } = await import('../src/analyze.ts');
+  const text = 'राज गुरु सिलेक्सन मा फॉर्मल जोडी सिलेक्सन जोडी जोडी सिलेक्सन';
+  const words = text.split(' ').map((w, i) => ({ w, s: i * 0.5, e: i * 0.5 + 0.4 }));
+  const ks = keywords(words, 3).map((k) => k.k);
+  assert.ok(ks.includes('सिलेक्सन') && ks.includes('जोडी'), JSON.stringify(ks));
+});

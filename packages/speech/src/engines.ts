@@ -110,7 +110,7 @@ export async function whisperCppBatch(wavs: string[], workDir: string, o: Engine
       'check the audio and model, then retry the failed asset', res.stderr.slice(-2000));
     for (const out of outputs) {
       try {
-        const parsed = parseWhisperCppJson(await fsp.readFile(`${out}.json`, 'utf8'));
+        const parsed = parseWhisperCppJson(await fsp.readFile(`${out}.json`));
         results.push(makeTranscript('whisper.cpp', parsed.lang, parsed.words, { model: path.basename(model), approx: parsed.approx }));
       } catch (error) {
         results.push((error as NodeJS.ErrnoException).code === 'ENOENT' ? failure : error as Error);

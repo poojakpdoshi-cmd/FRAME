@@ -15,6 +15,7 @@
  */
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { search, type LibraryEntry } from '../../media/src/library.ts';
+import { burnedCaptions } from '../../media/src/layout.ts';
 import { sentences } from '../../speech/src/analyze.ts';
 import { TmepError } from '../../core/src/index.ts';
 
@@ -149,12 +150,12 @@ export function productNames(words: W[], hint?: string): string[] {
   const found = new Map<string, number>();
   for (let k = 0; k < words.length; k++) {
     const startOfSentence = k === 0 || /[.!?]$/.test(words[k - 1]!.w);
-    const tok = words[k]!.w.replace(/[^\p{L}\p{N}'-]/gu, '');
-    const clean = (x: string) => x.replace(/[^\p{L}\p{N}'-]/gu, '');
+    const tok = words[k]!.w.replace(/[^\p{L}\p{M}\p{N}'-]/gu, '');
+    const clean = (x: string) => x.replace(/[^\p{L}\p{M}\p{N}'-]/gu, '');
     // A capitalized compound with a lowercase head ("AI-generated", "AI-powered") is an adjective, not a name.
-    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || /^[\p{L}\p{N}]+-\p{Ll}+$/u.test(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
+    if (!/^\p{Lu}/u.test(tok) || STOPCAPS.has(tok) || /^[\p{L}\p{M}\p{N}]+-\p{Ll}+$/u.test(tok) || (startOfSentence && !(words[k + 1] && /^\p{Lu}/u.test(words[k + 1]!.w) && !STOPCAPS.has(clean(words[k + 1]!.w))))) continue;
     let run = tok, j = k + 1;
-    while (j < words.length && /^\p{Lu}/u.test(words[j]!.w) && !STOPCAPS.has(clean(words[j]!.w)) && !/[.!?,]$/.test(words[j - 1]!.w)) { run += ` ${words[j]!.w.replace(/[^\p{L}\p{N}'-]/gu, '')}`; j++; }
+    while (j < words.length && /^\p{Lu}/u.test(words[j]!.w) && !STOPCAPS.has(clean(words[j]!.w)) && !/[.!?,]$/.test(words[j - 1]!.w)) { run += ` ${words[j]!.w.replace(/[^\p{L}\p{M}\p{N}'-]/gu, '')}`; j++; }
     found.set(run, (found.get(run) ?? 0) + 1); k = j - 1;
   }
   const out = [...found].filter(([n, c]) => c >= 2 || n.includes(' ')).map(([n]) => n);
@@ -190,7 +191,7 @@ export function segmentContent(words: W[], a: FootageAnalysis, opts: { products?
   return all.map((g, k) => {
     const text = g.text, ev: string[] = [], refs: Referent[] = [];
     for (const w of g.w) {
-      const c = w.w.replace(/[^\p{L}\p{N}%'-]/gu, '');
+      const c = w.w.replace(/[^\p{L}\p{M}\p{N}%'-]/gu, '');
       if (UI.test(c)) refs.push({ kind: 'ui', text: c.toLowerCase(), t: w.s });
       else if (ACTION.test(c)) refs.push({ kind: 'action', text: c.toLowerCase(), t: w.s });
       else if (/\d/.test(c)) refs.push({ kind: 'figure', text: c, t: w.s });
@@ -275,7 +276,7 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
       const entry = trMap[s.purpose.label]!;
       let conceptNeed: Opportunity['need'] | undefined;
       if (s.purpose.label === 'concept' || s.purpose.label === 'comparison') {
-        const kw = s.text.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter((w) => w.length > 3).slice(0, 5).join(' ');
+        const kw = s.text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter((w) => w.length > 3).slice(0, 5).join(' ');
         if (kw) {
           const hits = search(library, `${prod ?? ''} ${kw}`, { max: 3, usableOnly: true }).filter((h) => h.score >= 0.35);
           const hit = hits[0] ? { h: hits[0], e: library.find((x) => x.id === hits[0]!.id)! } : undefined;
@@ -314,9 +315,11 @@ export function discoverOpportunities(segs: Segment[], a: FootageAnalysis, libra
   const words = speech.flatMap((s) => s.text.toLowerCase().split(/\W+/).filter((x) => x.length > 3));
   const ocr = (a.observed.text ?? []).filter((x) => (x.y ?? 0.8) > 0.55).flatMap((x) => x.text.toLowerCase().split(/\W+/).filter((y) => y.length > 3));
   const overlap = words.length ? words.filter((w) => ocr.includes(w)).length / words.length : 0;
+  const burned = burnedCaptions(a.inferred.layout);
   const captions = opts.captions !== undefined ? { needed: opts.captions, reason: 'explicit user instruction' }
     : !speech.length ? { needed: false, reason: 'no speech in the footage' }
     : overlap >= 0.5 ? { needed: false, reason: `the footage already carries captions (${Math.round(overlap * 100)} % of spoken words appear as lower-frame text)` }
+    : burned ? { needed: false, reason: `the footage appears to carry its own captions: changing text at y ${burned.y0.toFixed(2)}–${burned.y1.toFixed(2)} in most samples (measured without OCR). A second track would double them; confirm on a frame, then mask them and set captions:true if yours should replace them` }
     : { needed: true, reason: 'speech present; viewers often watch without sound' };
   const purposes: Partial<Record<Purpose, number>> = {};
   for (const s of segs) purposes[s.purpose.label] = (purposes[s.purpose.label] ?? 0) + 1;
@@ -353,7 +356,7 @@ export function deriveProductionContext(
   const contradictions: ContradictionNote[] = [];
   const emotionalArc: NonNullable<ProductionContext['emotionalArc']> = [];
   const uncertainties: NonNullable<ProductionContext['uncertainties']> = [];
-  const normW = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter((x) => x.length > 3);
+  const normW = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter((x) => x.length > 3);
   const segWords = segs.map((s) => new Set(normW(s.text)));
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i]!;

@@ -398,7 +398,7 @@ export function textOverTime(samples: { t: number; text: string; conf: number }[
 // ---------- speech ↔ visual ----------
 
 export function alignSpeech(words: { w: string; s: number; e: number }[], tracks: Track[], textTracks: { text: string; t0: number; t1: number }[], window = 3): SemanticRecord['inferred']['alignment'] {
-  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
   const out: SemanticRecord['inferred']['alignment'] = [];
   for (const w of words) {
     const k = norm(w.w);

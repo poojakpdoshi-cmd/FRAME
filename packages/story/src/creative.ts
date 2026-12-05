@@ -45,7 +45,7 @@ export interface CreativeInput {
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
-const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '');
+const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, '');
 const HOOK_WORDS = /\b(why|how|secret|mistake|mistakes|never|always|stop|best|worst|nobody|everyone|truth|wrong|actually|instead|don't|biggest|only|first|imagine|what if)\b/i;
 const CTA = /\b(follow|subscribe|comment|link in|share|save this|try it|download|sign up|get started|let me know|check out|dm me)\b/i;
 // Short-form openers: name the viewer's situation ("If your …", "When you …") and promise a payoff ("you must see this").

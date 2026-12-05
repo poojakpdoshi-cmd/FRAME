@@ -240,9 +240,14 @@ export function fitRanges(ranges: [number, number][], words: { w: string; s: num
   const kept = (s: number, e: number) => (c.keep ?? []).some(([a, b]) => s < b && e > a);
   const scored = ss.map((x) => ({ s: x.s, e: x.e, score: scoreSentence(x, words as never, kw) + (moments.some((t) => t >= x.s && t <= x.e) ? 2 : 0) })).filter((x) => !kept(x.s, x.e)).sort((a, b) => a.score - b.score);
   let dropped = 0;
+  const lenOf = (r: [number, number][]) => r.reduce((s, [a, b]) => s + b - a, 0);
   for (const x of scored) {
     if (len() <= c.target) break;
-    rs = rs.flatMap(([s, e]) => (e <= x.s - 0.05 || s >= x.e + 0.05 ? [[s, e]] : [...(s < x.s - 0.05 ? [[s, x.s - 0.05]] : []), ...(e > x.e + 0.05 ? [[x.e + 0.05, e]] : [])]) as [number, number][]);
+    const next = rs.flatMap(([s, e]) => (e <= x.s - 0.05 || s >= x.e + 0.05 ? [[s, e]] : [...(s < x.s - 0.05 ? [[s, x.s - 0.05]] : []), ...(e > x.e + 0.05 ? [[x.e + 0.05, e]] : [])]) as [number, number][]);
+    // Dropping a sentence must not gut the edit: when one long sentence (or a language whose sentence ends are not
+    // recognised) is most of the speech, keep it and trim the tail below instead of cutting everything.
+    if (lenOf(next) < c.target * 0.6) continue;
+    rs = next;
     dropped++;
   }
   // When speech segments are absent or exhausted and duration still exceeds `constraints.target`, trim spans cleanly from tail.
@@ -655,9 +660,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         const ff = (await ffmpegInfo()).ffmpeg;
         const samples = await pcm(ff, srcMeta.path, Math.min(180, Math.max(5, Math.ceil(srcMeta.dur))));
         prosody = computeWordProsody(samples, SYNC_RATE, words as never)
-          .filter((x) => x.stress >= 0.72 && x.w.replace(/[^\p{L}\p{N}]/gu, '').length >= 3)
+          .filter((x) => x.stress >= 0.72 && x.w.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length >= 3)
           .sort((u, v) => v.stress - u.stress)
-          .map((x) => x.w.replace(/^[^\p{L}\p{N}%$]+|[^\p{L}\p{N}%$+]+$/gu, ''));
+          .map((x) => x.w.replace(/^[^\p{L}\p{M}\p{N}%$]+|[^\p{L}\p{M}\p{N}%$+]+$/gu, ''));
       } catch {
         prosody = [];
       }

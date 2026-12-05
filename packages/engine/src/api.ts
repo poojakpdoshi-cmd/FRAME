@@ -89,6 +89,7 @@ import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
 import { runInspector } from '../../render/src/inspector.ts';
 import { reviewSampleTimes } from '../../render/src/review-sampling.ts';
+import { compareSheet, phoneSheet, proportionalTimes, CRITIQUE_QUESTIONS } from '../../render/src/review-sheet.ts';
 import { footageFindings, sourceToOutput } from '../../render/src/footage-qa.ts';
 import { editorialFindings, type EditorialOptions } from '../../render/src/editorial-qa.ts';
 import { analyzeFootage, extractFrameText, FOOTAGE_VERSION, type FootageAnalysis } from '../../media/src/footage.ts';
@@ -1043,6 +1044,7 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
     ok: 1, ...(cached && { cached: true }), dur: a.asset.dur, shots: a.observed.shots.length, scenes: a.inferred.scenes.length,
     pacing: a.inferred.pacing.label, silences: a.observed.silences.length, moments: a.inferred.moments.slice(0, detail === 'minimal' ? 3 : 8).map((m) => ({ t: m.t, conf: m.confidence, why: m.evidence.join('; ') })),
     ...(a.inferred.presenter && { presenter: a.inferred.presenter }),
+    ...(a.inferred.layout && (a.inferred.layout.kind === 'boxed' || a.inferred.layout.text.length) && { layout: detail === 'minimal' ? a.inferred.layout.notes : { kind: a.inferred.layout.kind, picture: a.inferred.layout.picture, text: a.inferred.layout.text, empty: a.inferred.layout.empty, notes: a.inferred.layout.notes } }),
     ...(a.observed.transitions?.length && { transitions: a.observed.transitions.map((g) => g.t) }),
     ...(a.inferred.subjects && { subjects: { presenter: a.inferred.subjects.presenter, primary: a.inferred.subjects.primary, moving: a.inferred.subjects.moving.length }, tracks: (a.observed.tracks ?? []).filter((t) => t.n >= 3).length }),
     ...(a.inferred.sceneTypes && { sceneTypes: a.inferred.sceneTypes.map((s) => `${s.shot}:${s.label}`) }),
@@ -1051,7 +1053,7 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -1371,25 +1373,52 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
         videoPath = tmpOut;
       }
       const dir = path.join(p.root, '.tmep', 'review', `frames-r${inp.rev ?? (await p.manifest()).head}`);
-      const pkg = await reviewFrames(videoPath, dir, timestamps, Math.max(540, inp.width ?? 640));
+      const pkg = await reviewFrames(videoPath, dir, timestamps, Math.max(540, inp.width ?? 640), { contact: false });
+      const cuts = placed.slice(1).map((c) => c.start);
+      const describe = (t: number) => {
+        const cut = cuts.find((c) => Math.abs(c - t) <= 0.2);
+        // What is being said around this frame (whether or not it is captioned), so the reviewer can match picture to words.
+        const speech = words.filter((w) => w.e >= t - 0.8 && w.s <= t + 0.8).map((w) => w.w).join(' ');
+        const scenes = (tl.scenes ?? []).filter((sc) => typeof sc.spec.at === 'number' && t >= sc.spec.at && t <= sc.spec.at + sc.spec.duration).map((sc) => sc.id);
+        return { speech, scenes, label: [cut !== undefined ? (t < cut ? 'before cut' : 'after cut') : '', scenes.join(','), speech && `said: "${speech}"`].filter(Boolean).join(' · ') };
+      };
+      // One labelled phone-scale sheet replaces 16 separate images as the thing to look at first.
+      const phone = await phoneSheet(videoPath, path.join(dir, 'phone-sheet.png'), pkg.frames.map((fr) => ({ t: fr.t, label: describe(fr.t).label })), { perSheet: 12 }).catch(() => undefined);
       return {
         ok: 1,
         schema: 'frame.review/1',
         coverage,
         video: path.relative(p.root, videoPath),
-        ...(pkg.sheet && { sheet: pkg.sheet }),
-        frames: pkg.frames.map((fr) => ({
-          t: fr.t,
-          file: fr.file,
-          caption: words.filter((w) => w.e >= fr.t - 0.8 && w.s <= fr.t + 0.8).map((w) => w.w).join(' '),
-          scenes: (tl.scenes ?? []).filter((sc) => typeof sc.spec.at === 'number' && fr.t >= sc.spec.at && fr.t <= sc.spec.at + sc.spec.duration).map((sc) => sc.id),
-        })),
-        rubric: ['composition & framing variety', 'headroom / unused negative space', 'caption accuracy & placement', 'typography legibility & hierarchy', 'product interface clarity', 'color consistency across cuts'],
-        next: 'Inspect the PNG frames visually, then submit issues via video_plan {mode:"produce", action:"critique", id:"<prodId>", findings:[{code, class:"advisory"|"objective", at:[t0,t1], msg, fixOps:[...]}]}',
+        ...(phone && { sheets: phone.sheets.map((f) => path.relative(p.root, f)), sheet: phone.sheets[0], scale: phone.note }),
+        frames: pkg.frames.map((fr) => { const d = describe(fr.t); return { t: fr.t, file: fr.file, speech: d.speech, scenes: d.scenes }; }),
+        rubric: CRITIQUE_QUESTIONS,
+        next: 'Look at the phone sheet first and answer every rubric question per frame; open single frames only to check detail. Fix the timeline, re-render, then compare the same moments: video_inspect {what:"compare", file:"<old.mp4>", against:"<new.mp4>"}. Agent-run productions take findings via video_plan {mode:"produce", action:"critique", id, findings:[{code, class:"advisory"|"objective", at:[t0,t1], msg, fixOps:[...]}]}',
+      };
+    }
+    case 'compare': {
+      if (!inp.file || !inp.against) throw new TmepError('E_INPUT', 'compare needs two rendered videos: file and against', 'video_inspect {what:"compare", file:"renders/v1.mp4", against:"renders/v2.mp4", max:8, at:[1.2, 5.0]}');
+      const roots = ctx.outRoots ?? [p.root];
+      const fa = await resolveSafePath(inp.file, p.root, roots, 'compare file');
+      const fb = await resolveSafePath(inp.against, p.root, roots, 'compare against');
+      const [pa, pb] = await Promise.all([probe(fa), probe(fb)]);
+      const n = Math.min(16, Math.max(2, Math.round(inp.max ?? 8)));
+      const times = inp.at?.length ? { a: inp.at, b: inp.at } : proportionalTimes(pa.dur, pb.dur, n);
+      const dir = path.join(p.root, '.tmep', 'review', `compare-${Date.now()}`);
+      const r = await compareSheet(fa, fb, path.join(dir, 'compare.png'), times.a, { timesB: times.b });
+      const rel = (f: string) => path.relative(p.root, f);
+      return {
+        ok: 1,
+        schema: 'frame.compare/1',
+        a: rel(fa), b: rel(fb), durations: [pa.dur, pb.dur],
+        sheets: r.sheets.map(rel),
+        timing: inp.at?.length ? 'the same times in both' : Math.abs(pa.dur - pb.dur) < 0.05 ? 'the same times in both' : 'the same fractions of each duration (the renders differ in length)',
+        scale: r.note,
+        rubric: CRITIQUE_QUESTIONS,
+        next: 'For each pair, say which frame answers the rubric better and why, in terms of the picture, not the code. A revision is an improvement only if it is better at the moments that matter and worse at none.',
       };
     }
     default:
-      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|footage|brief|library');
+      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
   }
 }
 

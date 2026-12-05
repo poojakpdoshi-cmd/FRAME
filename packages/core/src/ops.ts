@@ -62,7 +62,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   move: obj({ op: str(), clip: str(), index: num({ int: true, min: 0 }) }),
   remove: obj({ op: str(), id: str() }),
   speed: obj({ op: str(), clip: str().optional(), x: num({ min: 0.25, max: 4 }), from: anchor.optional(), to: anchor.optional(), ease: bool().optional() }),
-  frame: obj({ op: str(), clip: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional(), flip: bool().optional() }),
+  frame: obj({ op: str(), clip: str().optional(), src: str().optional(), fit: fit.optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), base: num({ min: 1, max: 3 }).optional(), push: num({ min: 0, max: 1 }).optional(), focus: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional(), flip: bool().optional() }),
   zoom: obj({ op: str(), at: anchor, d: num({ min: 0.1, max: 30 }).default(0.9), to: num({ min: 1, max: 3 }).default(1.15), mode: oneOf(['punch', 'smooth'] as const).default('punch') }),
   transition: obj({
     op: str(), type: oneOf(TRANSITIONS), d: num({ min: 0, max: 2 }).default(0.35), clip: str().optional(), at: anchor.optional(), all: bool().default(false),
@@ -366,7 +366,7 @@ export function normalizeOp(raw: unknown): Record<string, unknown> {
 }
 
 const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'hmm', 'mm', 'uhm']);
-const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '');
+const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, '');
 
 export function isFiller(w: string): boolean {
   return FILLERS.has(clean(w));
@@ -623,7 +623,9 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `speed x${op.x} (${targets.length} clips)`;
     }
     case 'frame': {
-      const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
+      // src: every clip cut from that source. Clip ids are reassigned whenever the cut list is re-run, a source id is not.
+      const targets = op.clip ? [findClip(tl, op.clip as string)] : op.src ? tl.clips.filter((c) => c.src === op.src) : tl.clips;
+      if (op.src && !op.clip && !targets.length) throw new TmepError('E_NOT_FOUND', `no clip cut from source "${op.src}"`, `sources in the edit: ${[...new Set(tl.clips.map((c) => c.src))].join(', ') || 'none'}`);
       for (const c of targets) {
         for (const k of ['fit', 'cx', 'cy', 'base', 'push', 'focus', 'flip'] as const) if (op[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = op[k];
       }

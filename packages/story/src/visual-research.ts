@@ -33,12 +33,12 @@ export interface VisualBrief {
 }
 
 const STOP = new Set(['the', 'and', 'that', 'this', 'with', 'from', 'your', 'have', 'what', 'when', 'they', 'them', 'then', 'just', 'like', 'into', 'about', 'there', 'their', 'will', 'would', 'which', 'were', 'been', 'does', 'only', 'more', 'most', 'some', 'than', 'very', 'really', 'here', 'thing', 'things', 'okay', 'actually', 'basically', 'honestly']);
-const content = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s-]+/gu, ' ').split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w));
+const content = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s-]+/gu, ' ').split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w));
 
 /** "@phrase" of up to three words starting at the first word matching `key` (else the segment's first words). */
 function anchorFor(text: string, key?: string): string {
   const ws = text.split(/\s+/).filter(Boolean);
-  const k = key ? ws.findIndex((w) => w.toLowerCase().replace(/[^\p{L}\p{N}%$]/gu, '').startsWith(key.toLowerCase().replace(/[^\p{L}\p{N}%$]/gu, '').slice(0, 6))) : -1;
+  const k = key ? ws.findIndex((w) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}%$]/gu, '').startsWith(key.toLowerCase().replace(/[^\p{L}\p{M}\p{N}%$]/gu, '').slice(0, 6))) : -1;
   const i = k >= 0 ? k : 0;
   return `@${ws.slice(i, i + 3).join(' ').replace(/[.,!?;:]+$/, '')}`;
 }
@@ -59,7 +59,7 @@ function procedural(g: Segment, concepts: string[], takeaway: string): VisualOpt
   if ((g.purpose.label === 'claim' || g.purpose.label === 'proof') && g.referents.some((r) => r.kind === 'figure')) {
     // The figure that carries the claim: a ratio or percentage beats a bare number; resolutions (4K, 1080p) are not claims.
     const ws = text.split(/\s+/);
-    const nextOf = (f: string) => (ws[ws.findIndex((w) => w.includes(f)) + 1] ?? '').toLowerCase().replace(/[^\p{L}%]/gu, '');
+    const nextOf = (f: string) => (ws[ws.findIndex((w) => w.includes(f)) + 1] ?? '').toLowerCase().replace(/[^\p{L}\p{M}%]/gu, '');
     const rank = (f: string) => /^\d+(\.\d+)?(k|p)$/i.test(f) ? -1 : /[%x]$/i.test(f) || /^(percent|times|x)$/.test(nextOf(f)) ? 2 : /^[$₹€£]/.test(f) ? 1 : 0;
     const raw = g.referents.filter((r) => r.kind === 'figure').map((r) => r.text).sort((a, b) => rank(b) - rank(a))[0]!;
     const next = nextOf(raw);

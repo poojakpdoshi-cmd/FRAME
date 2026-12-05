@@ -52,7 +52,7 @@ export interface EditorialOptions {
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
-const norm = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}%.]+/gu, ' ').trim();
+const norm = (s: string) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}%.]+/gu, ' ').trim();
 const STOP = new Set('the a an and or of to in on for with is are was were be this that it its at by from as your you we our'.split(' '));
 const GOAL_STOP = new Set('show explain make help build create learn use watch how why what when where which who the this that these their developers users people teams founders creators customers videos reels shorts clips audio music design fast simple clean best new more better every automate automation workflow walkthrough guide tutorial tips steps demo demos calm restrained minimal'.split(' '));
 const GENRE_FLOORS: Record<string, { minPerMin: number; captions: boolean }> = {
@@ -404,7 +404,7 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const keySet = new Set<string>([
       ...(o.glossary ?? []),
       ...(c.product ? [c.product] : []),
-      ...words.filter((w) => /\d{2,}/.test(w.w)).map((w) => w.w.replace(/[^\p{L}\p{N}%]/gu, '')),
+      ...words.filter((w) => /\d{2,}/.test(w.w)).map((w) => w.w.replace(/[^\p{L}\p{M}\p{N}%]/gu, '')),
     ].filter((x) => x.length >= 2));
     if (keySet.size) {
       add({

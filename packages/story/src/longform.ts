@@ -39,7 +39,7 @@ export interface LongformPlan {
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const STOP = new Set('a an and are as at be but by for from has have i in is it its of on or so that the this to was we were will with you your my me our they them then there here what when just like really very okay ok um uh'.split(' '));
-const tokens = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter((w) => (w.length > 2 || /\d/.test(w)) && !STOP.has(w));
+const tokens = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s']/gu, ' ').split(/\s+/).filter((w) => (w.length > 2 || /\d/.test(w)) && !STOP.has(w));
 const numbers = (s: string) => (s.match(/\d+(?:[.,]\d+)?/g) ?? []).join(',');
 const jaccard = (a: string[], b: string[]) => { const A = new Set(a), B = new Set(b); const i = [...A].filter((x) => B.has(x)).length; return i / Math.max(1, A.size + B.size - i); };
 const cosine = (a: Map<string, number>, b: Map<string, number>) => { let d = 0, na = 0, nb = 0; for (const [k, v] of a) { d += v * (b.get(k) ?? 0); na += v * v; } for (const v of b.values()) nb += v * v; return d / Math.max(1e-9, Math.sqrt(na * nb)); };

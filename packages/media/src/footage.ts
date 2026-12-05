@@ -17,10 +17,11 @@ import path from 'node:path';
 import { TmepError } from '../../core/src/index.ts';
 import { ffmpegInfo, probe } from './ffmpeg.ts';
 import { run } from './exec.ts';
+import { frameLayout, type FrameLayout } from './layout.ts';
 import { analyzeSemantics, eventCandidates, textOverTime, type SemanticRecord, type Track } from './semantic.ts';
 
 export const FOOTAGE_SCHEMA = 'frame.footage/1';
-export const FOOTAGE_VERSION = '7a.1';
+export const FOOTAGE_VERSION = '7a.2';
 
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Shot { id: string; t0: number; t1: number; cutScore: number; /** How the shot begins (absent on the first shot). */ boundary?: 'cut' | 'gradual'; keyframe: number; luma: number; motion: number; detail: number; signature: number[] }
@@ -78,6 +79,8 @@ export interface FootageAnalysis {
     gestureCues?: SemanticRecord['inferred']['gestureCues'];
     /** Moments where independent signals coincide; candidates only, never recognized event types. */
     events?: SemanticRecord['inferred']['events'];
+    /** Where the picture sits in the frame, burned-in text, empty space (six samples, no OCR). */
+    layout?: FrameLayout;
   };
 }
 
@@ -470,7 +473,7 @@ export async function readText(bin: string, file: string, times: number[], tmp: 
     const words = r.stdout.split('\n').slice(1).map((l) => l.split('\t')).filter((c) => {
       if (c.length < 12) return false;
       const w = c[11]!.trim(), conf = Number(c[10]);
-      return w.length >= 2 ? conf >= 70 : /^[\p{L}\p{N}]$/u.test(w) && conf >= 80;
+      return w.length >= 2 ? conf >= 70 : /^[\p{L}\p{M}\p{N}]$/u.test(w) && conf >= 80;
     });
     if (words.length) {
       // tesseract runs on 640-px-wide keyframes; geometry is kept as frame fractions (typography profile).
@@ -504,9 +507,10 @@ export async function analyzeFootage(file: string, opts: FootageOptions = {}): P
   const seconds = Math.min(pr.dur, maxSeconds);
   const fps = samplingFps(seconds, pr.fps ?? 30);
   const t0 = Date.now();
-  const [stats, levels] = await Promise.all([
+  const [stats, levels, layout] = await Promise.all([
     videoStats(info.ffmpeg, file, fps, maxSeconds, opts.signal),
     pr.audio ? audioLevels(info.ffmpeg, file, maxSeconds, opts.signal) : Promise.resolve([] as number[]),
+    frameLayout(info.ffmpeg, file, seconds, pr.w, pr.h, opts.signal).catch(() => undefined),
   ]);
   const tVideo = Date.now() - t0;
   const cuts = detectCuts(stats, fps);
@@ -548,6 +552,7 @@ export async function analyzeFootage(file: string, opts: FootageOptions = {}): P
   const provenance: FootageAnalysis['provenance'] = [
     { analyzer: 'frame.video-stats', version: FOOTAGE_VERSION, method: `${GW}x${GH} gray @ ${fps} fps: histogram + level-normalized structural cuts, gradual transitions (blend vs camera-motion test), frame difference, Laplacian detail, 3×3 activity`, params: { fps, maxSeconds }, ms: tVideo },
   ];
+  if (layout) provenance.push({ analyzer: 'frame.layout', version: FOOTAGE_VERSION, method: layout.basis, params: { samples: 6 }, ms: tVideo });
   if (pr.audio) provenance.push({ analyzer: 'frame.audio-levels', version: FOOTAGE_VERSION, method: 'mono 16 kHz RMS per 0.5 s; silence = 6 dB above an adaptive floor, ≥ 0.6 s', params: {}, ms: tVideo });
 
   const observed: FootageAnalysis['observed'] = { shots, motion, audio: levels.map(r3), silences, transitions: gradual.map((g) => ({ ...g, kind: 'gradual' as const })), camera, quality, gridActivity };
@@ -564,6 +569,7 @@ export async function analyzeFootage(file: string, opts: FootageOptions = {}): P
     scenes: groupScenes(shots, silences),
     moments: findMoments(motion, levels, cuts.map((c) => c.t)),
     quietRegions: quietRegions(gridActivity),
+    ...(layout && { layout }),
     pacing: (() => {
       const cpm = seconds > 0 ? ((cuts.length + gradual.length) / seconds) * 60 : 0;
       return { cutsPerMinute: r3(cpm), meanShotSec: r3(shots.length ? seconds / shots.length : seconds), label: cpm >= 20 ? 'high' : cpm >= 6 ? 'medium' : 'low' };
