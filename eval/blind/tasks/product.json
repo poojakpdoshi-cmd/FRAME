@@ -1,0 +1,11 @@
+{
+  "id": "product",
+  "title": "Retail product reel for a menswear shop",
+  "brief": "Rajguru Selection is a menswear shop. This raw phone clip shows our formal shirt-and-trouser combos on the counter, and our team member talking to camera. Make a 20–30 second vertical Reel that makes people want these combos and remember the shop's name. Our logo is attached (transparent PNG). Don't invent prices, offers or claims that aren't in the clip.",
+  "deliverable": { "ratio": "9:16", "seconds": [20, 30] },
+  "footage": ["product-clip"],
+  "stills": ["product-logo"],
+  "speech": true,
+  "autoGenre": "product",
+  "tests": "product as hero, brand identity without clutter, honest claims, handheld retail footage, speech that may be in Hindi or Hinglish"
+}
