@@ -76,3 +76,27 @@ What I could verify: rendered frames (contact sheets at 1/6 and phone-size crops
 Known weaknesses: the GitHub page is a screenshot at low legibility (it works as proof, not as a read); the restored footage is clearer than before but is still 478x850 phone footage; the first words of each clip come from approximate times.
 
 Files: `eval/directed/pointgrab2.ts` (the whole edit with reasons), `projects/pointgrab-v2/transcripts/retime.mjs` (the retimed words), `projects/pointgrab-v2/renders/pointgrab2-final.mp4`.
+
+## 6. The remaining sessions (investigated 2026-12-06)
+
+Sessions not covered above. They were read from their transcripts only, the same way as above.
+
+| Session | Verdict from the user | Workflow |
+|---|---|---|
+| OpenMotion reel (Nov 18, about 1 h) | Approved after 2 corrections ("mistake in between 7-11 seconds", "it is stucking"), then "i wanna share this video in same quality" | Per-project scripts: `timeline.mjs`, `scene.html` (HTML/CSS graphics captured in Chrome), `audio.mjs`, `render.mjs`, `verify.mjs` |
+| ProofShot / next reel (Nov 23, about 50 min) | Corrections only: the studio background "looking ai generated"; asked for the white-wall version | The same per-project script pattern plus `envelope.mjs`, `checkvoice.mjs` and `background.html`; a 4K master |
+| Rajguru Selection, 2 reels (Nov 22-23) | Shared, then 1 correction: "remove background noise" | FFmpeg plus ASS subtitles (`make_ass.js`), libplacebo; no HTML. This is the same technology FRAME uses |
+| Scratch reel "UNSLOP" (Nov 22, 20 min) | "nice work but i wanna share the video" | FFmpeg and whisper enhancement only |
+| Scratch reel, Nov 29 (newreeltoday footage) | **Negative**: "this was so bad so far because there are many mistakes" | whisper, FFmpeg, canvas; it was redone in local-ai-run-reel, which the user approved |
+
+What these sessions add to sections 2-3:
+
+1. **Every correction the user asked for was a measured-sound fault, not a design fault.** The faults:
+   - OpenMotion: the phone started recording audio 0.2-0.4 s late in 3 clips, and cuts chosen from the audio landed mid-word in 7 places ("OpenMotion" repeated, "all" chopped).
+   - Rajguru: normalising to -14 LUFS raised the shop noise between words.
+
+   The fixes were to correct each clip's audio delay, and to add a check that measures the sound on both sides of every cut in the rendered file. FRAME's clipped-word check reads the transcript, not the rendered sound, so it cannot see this fault.
+2. **The ordinary workflow is not one fixed tool.** The Rajguru reels the user shared were made with FFmpeg and ASS, which is FRAME's own stack. So the stack is not what separates an approved edit from FRAME. What every approved session had was a verification script for its own known risks, written in the session and run before delivery.
+3. **User intervention.** Approved sessions needed 0 to 2 corrections. Each one was a measurable defect that the session had not checked for.
+
+These are hypotheses until the controlled comparison tests them; no FRAME change is made from them alone.
