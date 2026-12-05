@@ -1694,6 +1694,9 @@ export function help(
           };
     case 'workflow':
       return {
+        start: 'Read frame://skills/directing-an-edit (or skills/directing-an-edit/SKILL.md) first. You are the editor: FRAME measures and renders; you decide and you look.',
+        directed: ['video_import {paths}', 'video_transcribe {asset} and read the words', 'video_inspect {what:"brief", asset, task}', 'decide: point, what not to add, one design system', 'video_plan {script|storyboard|intent} or video_edit {ops}', 'video_render {preview:true}', 'video_inspect {what:"review"}: look at the sheet, answer its questions', 'video_edit fixes -> re-render -> video_inspect {what:"compare"}', 'video_render {}'],
+        autoDraft: 'the produce pipeline below makes an automatic draft from genre defaults; treat it as a first pass to direct and revise, not a finished edit',
         steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, until:"strategy"}', 'video_help {topic:"skills", need:"..."}', 'video_plan {mode:"produce", action:"revise", id, understanding?, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}', 'video_plan {mode:"produce", action:"approve", id, name}'],
         directEdit: ['video_plan {template|script|storyboard|intent}', 'video_render {preview:true}', 'video_edit {ops}', 'video_render {}'],
         sections: 'inspect selectively via action:"status" section: script | semantics | visual-plan | camera | audio | requirements | temporal | quality | critique',
