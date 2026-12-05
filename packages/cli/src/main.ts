@@ -53,6 +53,7 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
 
   init [dir]                         create a project (default: current dir)
   import <files...>                  register media -> asset ids (v1, a1, i1)
+  restore <asset> [--height px] [--strength 0-2] [--flip]   deblock+denoise+sharp upscale a low-res clip into a NEW asset (original kept)
   reference <asset> [--threshold 0.3] [--sampleFps 15] [--maxSeconds 120]  analyze reference cuts
   transcribe-batch <asset...> [--engine auto|whisper.cpp|faster-whisper] [--lang en] [--model base] [--force]
   transcribe <asset> [--engine auto|whisper.cpp|faster-whisper|import] [--lang auto|en|hi|hinglish] [--model base] [--file subs.srt] [--force]
@@ -61,7 +62,7 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   storyboard <plan.json> [--out file.mp4] [--preview] [--compile-only]
   edit <op> [<op>...]                ops as strings, e.g. "cut 3.2 4.0" "zoom @phrase to=1.2" "fx panleft c2"  (or --json '[...]')
   undo [n] | redo [n] | checkout <rev>
-  inspect [project|assets|timeline|transcript|silence|diff|log|jobs|scenes] [--asset v1] [--from s] [--to s] [--find q] [--words]
+  inspect [project|assets|timeline|transcript|silence|speech|diff|log|jobs|scenes] [--asset v1] [--from s] [--to s] [--find q] [--words]
   inspect scenes [--scene id | --spec json]
   inspect footage --asset v1 [--faces] [--ocr] [--temporalText] [--semantic [--gestures]] [--force]   local footage analysis (cached)
   inspect brief --asset v1 [--task informative|sports|cinematic|product|podcast|educational|generic] [--max n]
@@ -122,6 +123,9 @@ export async function main(argv: string[]): Promise<number> {
         print({ ok: 1, project: dir }, pretty);
         return 0;
       }
+      case 'restore':
+        print(await api.restore(ctx, { asset: String(args._[0]), ...(args.height !== undefined && { height: Number(args.height) }), ...(args.strength !== undefined && { strength: Number(args.strength) }), ...(args.flip ? { flip: true } : {}) }), pretty);
+        return 0;
       case 'import':
         print(await api.importMedia(ctx, { paths: args._ }), pretty);
         return 0;

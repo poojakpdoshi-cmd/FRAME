@@ -64,6 +64,8 @@ import {
   resolveContainedPath,
 } from '../../core/src/index.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
+import { restoreVideo } from '../../media/src/restore.ts';
+import { speechMap, alignAudit } from '../../media/src/speech.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { type Transcript, makeTranscript, parseSubtitles, parseTranscriptJson, transcriptText } from '../../speech/src/transcript.ts';
@@ -217,6 +219,23 @@ export async function importMedia(ctx: Ctx, inp: { paths: string[] }): Promise<R
     );
   }
   return { ok: 1, assets: out };
+}
+
+// ---------------------------------------------------------------- footage restoration
+/** Restore a low-res / blocky clip (deblock, denoise, one sharp upscale, light sharpen) into a NEW imported asset. The original stays. */
+export async function restore(ctx: Ctx, inp: { asset: string; height?: number; strength?: number; flip?: boolean; noGpu?: boolean }): Promise<Record<string, unknown>> {
+  const p = await openProject(ctx.project, true, ctx.projectRoots);
+  const a = await p.asset(inp.asset);
+  if (a.kind !== 'video') throw new TmepError('E_INPUT', 'restore requires a video asset');
+  const out = p.workPath('restored', `${a.id}-restored.mp4`);
+  const r = await restoreVideo(a.path, out, {
+    ...(inp.height !== undefined && { height: inp.height }),
+    ...(inp.strength !== undefined && { strength: inp.strength }),
+    ...(inp.flip && { flip: true }),
+    ...(inp.noGpu && { noGpu: true }),
+  });
+  const imp = await importMedia(ctx, { paths: [out] });
+  return { ok: 1, action: 'restore', from: a.id, res: `${r.w}x${r.h}`, scaler: r.scaler, ...(r.note && { note: r.note }), assets: imp.assets };
 }
 
 // ---------------------------------------------------------------- reference-reel analysis
@@ -1225,6 +1244,16 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const total = r.silences.reduce((x, s) => x + s.e - s.s, 0);
       return shape(ctx.detail, { n: r.silences.length, total: r2(total) }, { longest: r.silences.sort((x, y) => y.e - y.s - (x.e - x.s)).slice(0, 5).map((s) => `${r2(s.s)}-${r2(s.e)}`) });
     }
+    case 'speech': {
+      // Where the voice actually is (measured), and whether the transcript's word times agree. Run before placing captions or graphics.
+      if (!inp.asset) throw new TmepError('E_INPUT', 'speech needs asset');
+      const a = await p.asset(inp.asset);
+      if (a.kind === 'image' || !a.audio) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+      const map = await speechMap((await ffmpegInfo()).ffmpeg, a.path);
+      const words = (await transcriptsFor(p, [a.id]))[a.id] ?? [];
+      const audit = alignAudit(words, map);
+      return { ok: 1, asset: a.id, dur: map.dur, speech: map.spans.map((g) => `${g.s}-${g.e}`), leadTrim: map.leadTrim, tailTrim: map.tailTrim, floorDb: map.floorDb, align: audit };
+    }
     case 'audio': {
       const ffBin = (await ffmpegInfo()).ffmpeg;
       const summarizeEv = (ev: AudioEvidence) => (ctx.detail === 'debug' ? ev : { ...ev, noiseFloor: { ...ev.noiseFloor, psd: undefined } });
@@ -1422,7 +1451,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       };
     }
     default:
-      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
+      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
   }
 }
 

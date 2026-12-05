@@ -15,7 +15,7 @@ type Path2D = InstanceType<Skia['Path2D']>;
 type Ctx = ReturnType<InstanceType<Skia['Canvas']>['getContext']>;
 type SkiaImage = Awaited<ReturnType<Skia['loadImage']>>;
 
-export const VECTOR_VERSION = 'v4';
+export const VECTOR_VERSION = 'v5';
 
 export interface DrawKey { t: number; from?: number; to?: number; e?: Ease }
 export interface CanvasGradientSpec {
@@ -759,7 +759,19 @@ export function drawVectorFrame(
               traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.28);
               c.fill();
             }
-            paintText(u.text, -uw / 2, 0, unitCol);
+            if (A.by === 'line' && !(active && H?.color) && accentMask.some(Boolean)) {
+              // A whole-line unit still honours *accent* markup: paint it as runs of one colour (the unit's first character alone must not decide the line's colour).
+              let sx = -uw / 2, a = 0;
+              while (a < u.text.length) {
+                const col = accentMask[lineBase + u.index + a];
+                let b = a + 1;
+                while (b < u.text.length && accentMask[lineBase + u.index + b] === col) b++;
+                const run = u.text.slice(a, b);
+                paintText(run, sx, 0, col);
+                sx += c.measureText(run).width;
+                a = b;
+              }
+            } else paintText(u.text, -uw / 2, 0, unitCol);
             c.restore();
           }
         });

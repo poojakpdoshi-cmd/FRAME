@@ -114,6 +114,16 @@ Each was caught only by looking at frames.
 - A dropped header stayed on screen: `scene` ops replace by id but never delete. Add `remove { id }`.
 - Mask seam: solid-black graphics rendered lighter than footage black (a colour-range bug, now fixed). Check band edges against the picture.
 
+## 11. What separated approved edits from rejected ones (evidence: docs/SUCCESSFUL_SESSIONS_VS_FRAME.md)
+
+Before designing, in this order:
+1. **Restore low-resolution or chat-app footage** (`frame restore`), then use the restored asset everywhere. Never let the renderer enlarge blocks.
+2. **Measure the voice** (`frame inspect speech` per asset). If the verdict is `words-before-voice`, fix the transcript or trim to the first word before placing any caption or graphic. Start each cut about 0.15 s before the first word.
+3. **Make the picture specific.** A viewer must recognise what they see: a believable page, the real product page, the real component name, a visible before and after. Placeholder boxes and abstract diagrams explain nothing. Use `packages/motion/src/kit.ts` (window, button, text, cursor, badge) so a concrete card is a few calls; supply your own `KitTheme`.
+4. **Study a reference or the creator's earlier approved work** and ask for the creator's format preference once. Keep personal taste in the THEME and the preference store, never in shared defaults.
+5. The first frame is composed (nothing fading in from empty). The first caption starts with the first word.
+6. Review rendered frames at phone size; judge story, timing and sharpness, not only collisions.
+
 ## Worked example
 
 `eval/directed/nvidia.ts` (speech-led, restrained, borrowed footage) and `eval/directed/pointgrab.ts` (expressive: an animated concept diagram timed to the speech, a matte-depth disc, a title lockup) are complete directed edits with every decision commented with its reason. The reasons transfer; copy none of its numbers.
