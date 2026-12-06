@@ -108,6 +108,9 @@ async function build(c: Case): Promise<Built> {
     });
   }
   if (c.loud) tl.loudness = -14;
+  // This file tests mixing (stems, chunks, effects), not the choice of mastering. The reference is the single-pass mixer, so
+  // master single-pass here too; two-pass mastering (the default since AUDIO_VERSION a4) is tested on its own.
+  tl.master = { ...tl.master, twoPass: false };
   if (c.silent) {
     for (const clip of tl.clips) clip.mute = true;
     tl.loudness = 0;

@@ -124,6 +124,14 @@ Before designing, in this order:
 5. The first frame is composed (nothing fading in from empty). The first caption starts with the first word.
 6. Review rendered frames at phone size; judge story, timing and sharpness, not only collisions.
 
+## 12. Know what was said before designing anything (evidence: docs/SUCCESSFUL_SESSIONS_VS_FRAME.md §7)
+
+On the same Gujarati shop clip, the approved hand edit beat the FRAME edit on *information*, not on rendering: it had the real sizes, "imported material", product names, the address and the handle. The FRAME edit had a transcript that dropped two sentences, so its graphics said generic things and one wrong thing.
+1. **Read `video_transcribe`'s `content` verdict.** `review` means words are missing or the language is not English. FRAME already escalates (clean audio, phrase-by-phrase, Hindi mode for Gujarati/Marathi/Punjabi…) and keeps the best reading (`tried` shows each attempt); if `content.reasons` still lists missing speech, run again with `byPhrase:true` or another `tryLangs`.
+2. **Treat every number, size, price, name and claim as unverified until the user confirms it.** Ask once, in one question, listing what you heard ("pant 28–44 waist, shirt L–6XL?"). Never translate a vague word into a stronger claim ("imported" is not "high-quality").
+3. **Ask for the facts a business reel needs** and the footage cannot give: shop name spelling, handle, address, phone, offer. A profile screenshot is ideal. Without them, keep the end card to the name and logo.
+4. **Information beats decoration.** A viewer of a product reel wants what it is, the sizes, where to buy. Put those on screen before any decorative motion.
+
 ## Worked example
 
 `eval/directed/nvidia.ts` (speech-led, restrained, borrowed footage) and `eval/directed/pointgrab.ts` (expressive: an animated concept diagram timed to the speech, a matte-depth disc, a title lockup) are complete directed edits with every decision commented with its reason. The reasons transfer; copy none of its numbers.

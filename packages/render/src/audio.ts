@@ -43,7 +43,7 @@ import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 /** Sample rate of every stem and of the final mix. */
 export const SR = 48000;
 /** Part of every audio cache key: bump when the same timeline must produce different audio. */
-export const AUDIO_VERSION = 'a3';
+export const AUDIO_VERSION = 'a4'; // a4: two-pass mastering by default; limited gain when the target needs more than the peak headroom
 
 const n3 = (x: number) => String(Math.round(x * 1000) / 1000);
 const STEREO = 'aformat=sample_fmts=fltp:channel_layouts=stereo';
@@ -575,7 +575,14 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
   const tp = tl.master?.tp ?? tgt?.tp ?? -1.5;
   const lra = tl.master?.lra ?? tgt?.lra ?? 11;
   if (lufs < 0 && !mix.silent) {
-    if (mix.loudnormMeasured) {
+    const m0 = mix.loudnormMeasured;
+    const gain = m0 ? lufs - Number(m0.input_i) : NaN, headroom = m0 ? tp - Number(m0.input_tp) : NaN;
+    if (m0 && Number.isFinite(gain) && Number.isFinite(headroom) && gain > headroom + 0.3 && gain < 20) {
+      // The gain the target needs would push peaks past the ceiling. loudnorm's linear mode then silently falls back to its
+      // dynamic mode and lands short (a shop clip with clatter peaks at +0.15 dBTP, -18.5 LUFS, mastered to -14 came out at
+      // -15.8). Apply the exact gain through a peak limiter instead, with margin for inter-sample peaks.
+      post.push(`volume=${n3(gain)}dB`, `alimiter=limit=${n3(10 ** ((tp - 0.6) / 20))}:attack=1:release=60:level=false`, `aresample=${SR}`);
+    } else if (mix.loudnormMeasured) {
       const m = mix.loudnormMeasured;
       post.push(
         `loudnorm=I=${lufs}:TP=${tp}:LRA=${lra}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`,
@@ -804,7 +811,9 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
   // or effects) makes loudnorm output NaN and the AAC encoder abort. Detect it on the PCM stems.
   const hasMusic = !!(music && (music.kind === 'audio' || music.audio));
   const silent = targetLufs < 0 && !windows.length && !hasMusic && !job.tl.master?.roomToneFile && (job.tl.master?.roomTone === undefined || job.tl.master?.roomToneMode === 'off') && (await stemsSilent(job.work, job.signal));
-  if (job.tl.master?.twoPass && targetLufs < 0 && !silent) {
+  // Two-pass (measure, then normalise linearly) by default: single-pass loudnorm is a sliding-window AGC that lands short of the
+  // target on short programmes (a 28 s Reel set to -14 came out at -15.8 LUFS). twoPass:false keeps the old behaviour.
+  if ((job.tl.master?.twoPass ?? true) && targetLufs < 0 && !silent) {
     const pass1 = finalMixArgs(job.tl, {
       speechList: 'speech.txt',
       ...(windows.length ? { sfxList: 'sfx.txt' } : {}),

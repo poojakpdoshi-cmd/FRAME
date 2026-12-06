@@ -253,3 +253,19 @@ test('a timeline without sound effects has no effect bus at all', () => {
   const args = finalMixArgs(timeline(), { speechList: 'speech.txt', totalSamples: SR * 10, out: 'out.m4a' }).args;
   assert.equal(args.filter((a) => a === '-i').length, 1, 'speech only');
 });
+
+test('mastering reaches the loudness target even when the peaks leave too little headroom', () => {
+  // Measured on a real shop clip: -18.45 LUFS with clatter peaks at +0.15 dBTP. Reaching -14 needs +4.45 dB, which the
+  // -1.5 dBTP ceiling cannot take, so loudnorm's linear mode fell back and the Reel came out at -15.8 LUFS.
+  const tl = { ...timeline(), loudness: -14 } as Timeline;
+  const measured = (i: string, tp: string) => ({ input_i: i, input_tp: tp, input_lra: '3.6', input_thresh: '-28.5', target_offset: '0.1' });
+  const graph = (m: ReturnType<typeof measured>) => finalMixArgs(tl, { speechList: 'speech.txt', totalSamples: SR * 10, out: 'out.m4a', loudnormMeasured: m }).args.join(' ');
+  const tight = graph(measured('-18.45', '0.15'));
+  assert.match(tight, /volume=4\.45dB/, 'the exact gain the target needs');
+  assert.match(tight, /alimiter=limit=0\.\d+/, 'through a peak limiter');
+  assert.doesNotMatch(tight, /loudnorm=/, 'not the loudnorm that would fall back and undershoot');
+  // Enough headroom: the measured, linear loudnorm as before.
+  const roomy = graph(measured('-18', '-8'));
+  assert.match(roomy, /loudnorm=I=-14:.*linear=true/);
+  assert.doesNotMatch(roomy, /alimiter/);
+});

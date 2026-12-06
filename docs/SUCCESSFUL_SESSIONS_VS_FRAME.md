@@ -100,3 +100,32 @@ What these sessions add to sections 2-3:
 3. **User intervention.** Approved sessions needed 0 to 2 corrections. Each one was a measurable defect that the session had not checked for.
 
 These are hypotheses until the controlled comparison tests them; no FRAME change is made from them alone.
+
+## 7. Same footage, both workflows: the Rajguru clip (2026-12-06)
+
+No unedited footage was left on the machine, so this compares the two finished edits that already existed for one clip. The hand edit was approved and shared by the user. Claude made the FRAME edit on 2026-12-05 without seeing the hand edit. The briefs were similar but not identical, and the FRAME edit was not reviewed by the user, so this is evidence about causes, not a blind verdict. The side-by-side sheets are in `outputs/frame-recovery/eval/product/claude/.tmep/review/compare-*`.
+
+| | Hand edit (approved) | FRAME edit |
+|---|---|---|
+| Content | "ekdum **imported** material", sizes "pant 28–44 waist, shirt L–6XL", product names per combo, address, phone, handle | "High-quality material" (**wrong**: a mistranslation of a garbled word), no sizes, generic lines |
+| Captions | romanised Gujarati, key word in accent colour | none, because the transcript could not be trusted |
+| Design | richer and a little busier: the logo stays on screen | cleaner and more restrained |
+| Loudness | -14.2 LUFS, -4.1 dBFS peak | -15.8 LUFS (missed -14) |
+
+**Cause: missing understanding, not missing expression.** Every element of the hand edit (cards, accent captions, logo, address panel) is drawable in FRAME, and the hand edit used FFmpeg and ASS subtitles, the same technology FRAME uses. The differences came from two places:
+
+1. **What was said.** The hand session cleaned the audio, tried Gujarati and Hindi modes (Hindi read Gujarati better), re-recognised phrase by phrase, wrote romanised Gujarati, and asked the user to confirm the sizes it heard. FRAME ran one pass on raw audio. That pass dropped "premium quality rayon … reasonable rate" and the sizes, and its timing audit still said "ok".
+2. **What the business is.** The address, phone number and handle came from a profile screenshot the user gave the hand session.
+
+**Changed in FRAME because of this (demonstrated, measured on this clip):**
+
+- **`transcribe` returns a `content` verdict.** It measures coverage of the measured speech, word density, degenerate output and word loops, and gives the reasons.
+- **For non-English speech, `transcribe` escalates by itself.** It tries cleaned audio and, for Gujarati, Marathi, Punjabi and similar languages, Hindi mode, then keeps the best reading. It re-recognises phrase by phrase when speech is skipped. You can also ask for this directly with `clean`, `byPhrase` and `tryLangs`. The code is in `packages/speech/src/robust.ts` with tests.
+  - **Result on this clip:** the automatic run chose cleaned audio in Hindi mode, which recovered both missing sentences ("imported", "premium quality … reasonable rate", "28 to 44 waist pants").
+  - **What did not work:** cleaned audio in Gujarati mode collapsed into one looping "word", and Hindi mode on raw audio looped and missed the sizes. The scoring rejects both.
+  - **Cost:** about 3 recognition passes instead of 1, roughly 2 minutes per pass on this CPU for a 28 s clip.
+- **`inspect speech` reports the same content check next to the timing audit.**
+- **Mastering is two-pass by default.** When the target needs more gain than the peaks allow, the gain now goes through a peak limiter; before, loudnorm silently fell back and undershot. On this clip the output moved from -15.8 to -14.3 LUFS, with peaks at -2.0 dBFS.
+- **Skill §12:** know what was said before designing, confirm numbers, names and claims with the user, ask for the business facts, and put information before decoration.
+
+**Still not established:** whether an agent using FRAME now matches the hand edit. That needs a new edit of new footage, judged by someone who made neither edit.

@@ -38,8 +38,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'video_transcribe',
-    description: 'Local speech-to-text, word timestamps, cached. Pass asset or assets[] (batch), glossary[] for proper nouns/jargon, or file(srt/vtt/json). engine auto|whisper.cpp|faster-whisper|import.',
-    schema: obj({ asset: str().optional(), assets: arr(str()).optional(), engine: str().optional(), lang: str().optional(), model: str().optional(), file: str().optional(), prompt: str().optional(), glossary: arr(str()).optional(), force: bool().optional(), wait: num().optional(), ...project }),
+    description: 'Local speech-to-text, word timestamps, cached. Pass asset or assets[] (batch), glossary[] for proper nouns/jargon, or file(srt/vtt/json). engine auto|whisper.cpp|faster-whisper|import. Result content.verdict "review" means words are missing or untrustworthy: then use clean:true (denoise first), byPhrase:true (recognise each phrase alone; automatic when speech is skipped) and tryLangs (e.g. ["gu","hi"]), and confirm facts with the user.',
+    schema: obj({ asset: str().optional(), assets: arr(str()).optional(), clean: bool().optional(), byPhrase: bool().optional(), tryLangs: arr(str()).optional(), engine: str().optional(), lang: str().optional(), model: str().optional(), file: str().optional(), prompt: str().optional(), glossary: arr(str()).optional(), force: bool().optional(), wait: num().optional(), ...project }),
   },
   {
     name: 'video_plan',

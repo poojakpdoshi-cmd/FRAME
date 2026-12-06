@@ -224,7 +224,10 @@ export async function main(argv: string[]): Promise<number> {
         return result.ok ? 0 : 1;
       }
       case 'transcribe':
-        print(await api.transcribe(ctx, { asset: String(args._[0] ?? ''), engine: args.engine as string, lang: args.lang as string, model: args.model as string, file: args.file as string, prompt: args.prompt as string, force: !!args.force }), pretty);
+        // --clean (denoise before recognition), --by-phrase (recognise each measured phrase on its own), --try-langs gu,hi
+        print(await api.transcribe(ctx, { asset: String(args._[0] ?? ''), engine: args.engine as string, lang: args.lang as string, model: args.model as string, file: args.file as string, prompt: args.prompt as string, force: !!args.force,
+          ...(args.clean !== undefined && { clean: !!args.clean }), ...(args['by-phrase'] !== undefined && { byPhrase: !!args['by-phrase'] }),
+          ...(args['try-langs'] !== undefined && { tryLangs: String(args['try-langs']).split(',').map((x) => x.trim()).filter(Boolean) }) }), pretty);
         return 0;
       case 'plan':
         print(

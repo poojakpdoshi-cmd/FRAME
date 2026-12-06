@@ -69,6 +69,7 @@ import { speechMap, alignAudit } from '../../media/src/speech.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
 import { type Transcript, makeTranscript, parseSubtitles, parseTranscriptJson, transcriptText } from '../../speech/src/transcript.ts';
+import { cleanSpeechWav, phraseChunks, cutWav, mergeChunkWords, contentCheck, transcriptScore, type ContentCheck } from '../../speech/src/robust.ts';
 import { transcribeWhisperCpp, transcribeFasterWhisper, whisperCppBatch, fasterWhisperBatch, findWhisperCpp, resolveGgmlModel, hasFasterWhisper, engineStatus, hasSherpa, transcribeSherpa, sherpaModel } from '../../speech/src/engines.ts';
 import { sentences, speechStats, keywords, searchSentences } from '../../speech/src/analyze.ts';
 import { planTimeline } from '../../story/src/planner.ts';
@@ -303,12 +304,13 @@ export async function transcriptsFor(p: Project, ids: Iterable<string>): Promise
   return out;
 }
 
-interface SpeechOptions { engine?: string; lang?: string; model?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal }
+interface SpeechOptions { engine?: string; lang?: string; model?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal; clean?: boolean; byPhrase?: boolean | 'auto'; tryLangs?: string[] }
 
 function transcriptKey(a: Asset, engine: string, inp: SpeechOptions, fileHash?: string): string {
   // sherpa-onnx models come from an environment directory: the directory is part of the key.
   const model = inp.model ?? (engine === 'sherpa-onnx' ? sherpaModel() ?? null : null);
-  return hashOf({ a: a.hash, engine, lang: inp.lang ?? 'auto', model, prompt: inp.prompt ?? null, ...(inp.glossary?.length && { glossary: inp.glossary }), f: fileHash ?? null });
+  return hashOf({ a: a.hash, engine, lang: inp.lang ?? 'auto', model, prompt: inp.prompt ?? null, ...(inp.glossary?.length && { glossary: inp.glossary }), f: fileHash ?? null,
+    ...(inp.clean && { clean: 1 }), ...(inp.byPhrase === true && { byPhrase: 1 }), ...(inp.tryLangs?.length && { tryLangs: inp.tryLangs }) });
 }
 
 async function speechWav(p: Project, a: Asset, signal?: AbortSignal): Promise<string> {
@@ -337,7 +339,37 @@ async function saveTranscriptText(p: Project, a: Asset, lines: ReturnType<typeof
   return txt;
 }
 
-export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string; lang?: string; model?: string; file?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+/** Languages Whisper often reads better in Hindi mode (shared Devanagari-adjacent vocabulary, far more Hindi training data). */
+const INDIC_VIA_HINDI = new Set(['gu', 'mr', 'pa', 'ne', 'bn', 'ur', 'sd', 'raj']);
+
+/** One recognition pass over a 16 kHz mono wav, whole or phrase by phrase. */
+async function recognise(p: Project, engine: string, wav: string, key: string, o: { lang?: string; model?: string; prompt?: string; signal?: AbortSignal }, phrases?: { s: number; e: number; core: [number, number] }[], ff?: string): Promise<Transcript> {
+  const opts = { lang: o.lang, model: o.model, prompt: o.prompt, signal: o.signal };
+  if (!phrases) {
+    if (engine === 'whisper.cpp') return transcribeWhisperCpp(wav, p.workPath(`wcpp-${key}`), opts);
+    if (engine === 'faster-whisper') return transcribeFasterWhisper(wav, opts);
+    if (engine === 'sherpa-onnx') return transcribeSherpa(wav, { lang: o.lang, model: o.model, signal: o.signal });
+    throw new TmepError('E_INPUT', `unknown engine "${engine}"`, 'engines: auto, whisper.cpp, faster-whisper, sherpa-onnx, import');
+  }
+  const dir = p.workPath(`phrases-${key}-${randomUUID().slice(0, 8)}`);
+  await fsp.mkdir(dir, { recursive: true });
+  try {
+    const wavs: string[] = [];
+    for (const [i, c] of phrases.entries()) wavs.push(await cutWav(ff!, wav, c.s, c.e, path.join(dir, `p${i}.wav`), o.signal));
+    let parts: (Transcript | Error)[];
+    if (engine === 'whisper.cpp') parts = await whisperCppBatch(wavs, dir, opts);
+    else if (engine === 'faster-whisper') parts = await fasterWhisperBatch(wavs, dir, opts);
+    else parts = await Promise.all(wavs.map((w) => transcribeSherpa(w, { lang: o.lang, model: o.model, signal: o.signal }).catch((e: Error) => e)));
+    const ok = parts.find((x): x is Transcript => !(x instanceof Error));
+    if (!ok) throw parts[0] as Error;
+    const words = mergeChunkWords(phrases, parts.map((x) => (x instanceof Error ? undefined : x.words)));
+    return makeTranscript(ok.engine, ok.lang, words, { model: ok.model, approx: parts.some((x) => !(x instanceof Error) && x.approx) });
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string; lang?: string; model?: string; file?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal; clean?: boolean; byPhrase?: boolean | 'auto'; tryLangs?: string[] }): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project);
   const a = await p.asset(inp.asset);
   if (a.kind === 'image') throw new TmepError('E_INPUT', `${a.id} is an image`);
@@ -368,11 +400,43 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
       const parsed = isJson ? parseTranscriptJson(text) : { words: parseSubtitles(text), lang: undefined, approx: true };
       tr = makeTranscript('import', inp.lang && inp.lang !== 'auto' ? inp.lang : (parsed.lang ?? 'und'), parsed.words, { approx: parsed.approx });
     } else {
-      const wav = await speechWav(p, a, inp.signal);
-      if (engine === 'whisper.cpp') tr = await transcribeWhisperCpp(wav, p.workPath(`wcpp-${key}`), { lang: inp.lang, model: inp.model, prompt: effectivePrompt, signal: inp.signal });
-      else if (engine === 'faster-whisper') tr = await transcribeFasterWhisper(wav, { lang: inp.lang, model: inp.model, prompt: effectivePrompt, signal: inp.signal });
-      else if (engine === 'sherpa-onnx') tr = await transcribeSherpa(wav, { lang: inp.lang, model: inp.model, signal: inp.signal });
-      else throw new TmepError('E_INPUT', `unknown engine "${engine}"`, 'engines: auto, whisper.cpp, faster-whisper, sherpa-onnx, import');
+      // Recognition the way the approved hand edits did it: optionally on cleaned audio, optionally phrase by phrase, optionally
+      // in several language modes, keeping the transcript that covers the most measured speech with the most confidence.
+      const ff = (await ffmpegInfo()).ffmpeg;
+      const rawWav = await speechWav(p, a, inp.signal);
+      let cleanWav: string | undefined;
+      const cleaned = async () => {
+        if (!cleanWav) { const out = p.cachePath('wav', `${a.hash}.clean.wav`); cleanWav = (await exists(out)) ? out : await cleanSpeechWav(ff, rawWav, out, inp.signal); }
+        return cleanWav;
+      };
+      // Speech is measured once, on the original audio, so every attempt is judged against the same spans.
+      const map = await speechMap(ff, rawWav);
+      const phrases = map.spans.length ? phraseChunks(map.spans, map.dur) : undefined;
+      const tried: { lang: string; clean: boolean; byPhrase: boolean; tr: Transcript; check: ContentCheck; score: number }[] = [];
+      const attempt = async (lang: string | undefined, clean: boolean, byPhrase: boolean) => {
+        if (tried.some((x) => x.lang === (lang ?? 'auto') && x.clean === clean && x.byPhrase === byPhrase)) return;
+        const t = await recognise(p, engine, clean ? await cleaned() : rawWav, key, { lang, model: inp.model, prompt: effectivePrompt, signal: inp.signal }, byPhrase ? phrases : undefined, ff);
+        const check = contentCheck(t.words, map, t.lang);
+        tried.push({ lang: lang ?? 'auto', clean, byPhrase, tr: t, check, score: transcriptScore(check) });
+      };
+      const auto = (inp.byPhrase ?? 'auto') === 'auto';
+      const weak = (c: ContentCheck) => c.coverage < 0.85 || c.degenerate || c.density < 1;
+      for (const lang of inp.tryLangs?.length ? inp.tryLangs : [inp.lang]) {
+        await attempt(lang, !!inp.clean, inp.byPhrase === true && !!phrases);
+        const last = tried[tried.length - 1]!;
+        // A pass that leaves measured speech without words is retried phrase by phrase.
+        if (auto && phrases && weak(last.check)) await attempt(lang, !!inp.clean, true);
+      }
+      // Non-English speech, nothing chosen by the caller: escalate the way the approved hand edits did. On a Gujarati shop clip the
+      // default pass dropped two sentences; cleaned audio read in Hindi mode recovered them (sizes, "imported", "reasonable rate").
+      const first = tried.reduce((x, y) => (y.score > x.score ? y : x));
+      const detected = first.tr.lang;
+      if (auto && !inp.tryLangs?.length && inp.clean === undefined && !/^(en|und)$/i.test(detected) && a.dur <= 600) {
+        await attempt(inp.lang, true, false);
+        if (INDIC_VIA_HINDI.has(detected)) await attempt('hi', true, false);
+      }
+      const best = tried.reduce((x, y) => (y.score > x.score ? y : x));
+      tr = { ...best.tr, ...(tried.length > 1 && { tried: tried.map((x) => ({ lang: x.lang, clean: x.clean, byPhrase: x.byPhrase, detected: x.tr.lang, score: x.score, coverage: x.check.coverage, meanP: x.check.meanP, density: x.check.density, words: x.tr.words.length, ...(x.check.degenerate && { degenerate: true }), ...(x === best && { chosen: true }) })) }) } as Transcript;
     }
     validateTranscript(tr, a);
     await writeJson(cacheFile, tr, false);
@@ -381,9 +445,17 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
   const lines = sentences(tr.words);
   const txt = await saveTranscriptText(p, a, lines);
   const st = speechStats(tr.words);
+  // What the words are worth, not only when they are: timing audits cannot see a skipped sentence or a misheard word.
+  let check: ContentCheck | undefined;
+  if (tr.engine !== 'import') {
+    try { check = contentCheck(tr.words, await speechMap((await ffmpegInfo()).ffmpeg, await speechWav(p, a, inp.signal)), tr.lang); } catch { check = undefined; }
+  }
+  const tried = (tr as Transcript & { tried?: unknown[] }).tried;
   return shape(
     ctx.detail,
-    { ok: 1, id: a.id, words: st.words, lang: tr.lang, ...(cached ? { cached: true } : {}) },
+    { ok: 1, id: a.id, words: st.words, lang: tr.lang, ...(cached ? { cached: true } : {}),
+      ...(check && { content: { verdict: check.verdict, coverage: check.coverage, ...(check.verdict !== 'ok' && { reasons: check.reasons, note: check.note }) } }),
+      ...(tried && { tried }) },
     { engine: tr.engine, speech: st.speech, pauses: st.pauses, fillers: st.fillers, wpm: st.wpm, sentences: lines.length, top: keywords(tr.words, 6).map((k) => k.k), ...(tr.approx ? { approx: true } : {}) },
     { file: path.relative(ctx.project, txt), cache: cacheFile, ms: Date.now() - t0, model: tr.model },
   );
@@ -1252,7 +1324,10 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const map = await speechMap((await ffmpegInfo()).ffmpeg, a.path);
       const words = (await transcriptsFor(p, [a.id]))[a.id] ?? [];
       const audit = alignAudit(words, map);
-      return { ok: 1, asset: a.id, dur: map.dur, speech: map.spans.map((g) => `${g.s}-${g.e}`), leadTrim: map.leadTrim, tailTrim: map.tailTrim, floorDb: map.floorDb, align: audit };
+      // Timing agreement is not content agreement: also report speech the transcript has no words for, and when to re-read it.
+      const tr = await loadTranscript(p, a);
+      const content = words.length ? contentCheck(words, map, tr?.lang ?? a.lang ?? 'und') : undefined;
+      return { ok: 1, asset: a.id, dur: map.dur, speech: map.spans.map((g) => `${g.s}-${g.e}`), leadTrim: map.leadTrim, tailTrim: map.tailTrim, floorDb: map.floorDb, align: audit, ...(content && { content }) };
     }
     case 'audio': {
       const ffBin = (await ffmpegInfo()).ffmpeg;
