@@ -93,7 +93,9 @@ async function setup(t: Task, name: string, out: string, frame: string, footageF
   const imp = frameCli(frame, ['import', ...files], dir) as { assets?: { id: string; kind?: string }[]; ids?: string[] };
   const ids = (imp.assets?.map((a) => a.id) ?? imp.ids ?? []) as string[];
   const videos = ids.filter((x) => x.startsWith('v'));
-  if (t.speech && videos.length) frameCli(frame, ['transcribe-batch', ...videos], dir);
+  // One clip at a time: single-asset transcribe escalates non-English speech (cleaned audio, Hindi mode, phrase by phrase)
+  // and returns a content verdict. Older FRAME checkouts simply ignore what they lack.
+  if (t.speech) for (const v of videos) frameCli(frame, ['transcribe', v], dir);
   await fsp.writeFile(path.join(dir, 'TASK.md'), taskMd(t, name));
   await fsp.writeFile(path.join(dir, 'setup.json'), JSON.stringify({ task: t.id, entry: name, frame: gitHead(frame), frameDir: frame, assets: ids, videos, at: new Date().toISOString() }, null, 2));
   return dir;
