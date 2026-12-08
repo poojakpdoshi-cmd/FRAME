@@ -95,6 +95,27 @@ function quietRuns(env: Envelope, a: number, b: number, thr: number): [number, n
   return out;
 }
 
+/**
+ * The splice point in [from, to] where the audio on both sides is quietest (a boundary between two
+ * frames, scored by the louder of the two). Among points within 3 dB of the quietest, the one nearest
+ * `prefer` wins, so uniform silence keeps the planned breath.
+ */
+function quietest(env: Envelope, from: number, to: number, prefer: number): number {
+  const hop = env.hop;
+  const k0 = Math.ceil(from / hop - 1e-9), k1 = Math.floor(to / hop + 1e-9);
+  if (k1 < k0) return prefer;
+  const score = (k: number) => Math.max(env.db[k - 1] ?? -120, env.db[k] ?? -120);
+  let min = Infinity;
+  for (let k = k0; k <= k1; k++) min = Math.min(min, score(k));
+  let best = prefer, dist = Infinity;
+  for (let k = k0; k <= k1; k++) {
+    if (score(k) > min + 3) continue;
+    const d = Math.abs(k * hop - prefer);
+    if (d < dist - 1e-9) { dist = d; best = k * hop; }
+  }
+  return best;
+}
+
 /** Remove protected windows from a span; returns the remaining parts. */
 function subtract(span: [number, number], guards: [number, number][]): [number, number][] {
   let parts: [number, number][] = [span];
@@ -200,12 +221,16 @@ export function planPace(words: Word[], range: [number, number], env: Envelope |
       for (const [s, e] of subtract(run, guards)) {
         const atHead = s <= a + env.hop / 2 + 1e-9 && e <= firstOnset + 1e-9;
         const atTail = e >= b - env.hop / 2 - 1e-9 && s >= lastOnset;
+        // Splice where it is quietest within two breaths of each edge: a cut that lands inside a breath or
+        // a mouth click leaves a fragment that sounds like a syllable ("…trash, [t͡s] just" heard as "let's").
+        const cutIn = () => quietest(env, s + 0.01, Math.min(e, s + 2 * breath), s + breath);
+        const cutOut = () => quietest(env, Math.max(s, e - 2 * breath), e, e - breath);
         if (atHead || atTail) {
           if (!ends) continue;
-          if (atHead) add(a, e - breath, 'head', `dead air before "${after(e) ?? 'speech'}" (${r3(e - a)}s)`);
-          else add(s + breath, b, 'tail', `dead air after "${before(s) ?? 'speech'}" (${r3(b - s)}s)`);
+          if (atHead) add(a, cutOut(), 'head', `dead air before "${after(e) ?? 'speech'}" (${r3(e - a)}s)`);
+          else add(cutIn(), b, 'tail', `dead air after "${before(s) ?? 'speech'}" (${r3(b - s)}s)`);
         } else if (e - s >= o.maxPause - 1e-9) {
-          add(s + breath, e - breath, 'pause', `pause ${r3(e - s)}s after "${before(s) ?? '?'}" (quiet ${r3(s)}-${r3(e)})`);
+          add(cutIn(), cutOut(), 'pause', `pause ${r3(e - s)}s after "${before(s) ?? '?'}" (quiet ${r3(s)}-${r3(e)})`);
         }
       }
     }

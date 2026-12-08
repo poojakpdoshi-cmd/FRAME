@@ -28,6 +28,17 @@ test('cuts a pause found in the audio even when the transcript stretched the wor
   assert.match(c!.why, /People/);
 });
 
+test('splices at the quietest point, never inside a breath or click before the next word', () => {
+  // Owner's reel: "trash," ends 0.50, a breath/click 0.80-0.94 (quiet by threshold but audible), a dip, "just" at 1.00.
+  const words = [W('trash,', 0.1, 0.9), W('just', 1.0, 1.3)];
+  const e = env(1.3, [[0.1, 0.5, -10], [0.5, 0.8, -75], [0.8, 0.94, -40], [0.94, 1.0, -72], [1.0, 1.3, -10]], -75);
+  const [c] = planPace(words, [0.1, 1.3], e, { ...opts, ends: false }).cuts;
+  assert.ok(c, 'a pause cut');
+  // The kept audio before "just" starts in the dip, not mid-breath.
+  assert.ok(c!.e >= 0.94, `cut ends at ${c!.e}, inside the breath`);
+  assert.ok(c!.e <= 0.96 + 1e-9, 'onset guard respected');
+});
+
 test('keeps a pause shorter than maxPause', () => {
   const words = [W('one', 0.1, 0.4), W('two', 0.6, 0.9)];
   const e = env(1, [[0.1, 0.4, -10], [0.6, 0.9, -10]]);
