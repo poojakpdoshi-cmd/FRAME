@@ -143,6 +143,13 @@ Use `frame storyboard` with `template:"custom"` scenes (Visual Scene layers: pat
 6. **Every sound effect marks a visual event.** Re-add `sfx` after each storyboard recompile. Measure the final file's loudness (about -14 LUFS for Reels).
 7. **Render a preview, then pull a contact sheet of about 15 frames and judge it as a stranger.** The first render of the example passed every automatic check and still had four faults: tree-like "scatter" lines, a missing red, dead air, and tiny text.
 
+## 14. Style packs (a saved look and structure: styles/story-explainer/GUIDE.md)
+
+Read `styles/<id>/GUIDE.md` before designing; it holds the pack's structure and panel rules.
+1. **Apply the look with `stylePackOps(loadStylePack(id))`** (`packages/story/src/style-pack.ts`). It gives ordinary `captions`, `color` and `loudness` ops. Add `{op:'layout', kind:'split'|'full', at, until}` once the cut is final (timeline seconds). Build panels with `packages/motion/src/panels.ts`.
+2. **Show the claim, don't repeat the spoken words.** A panel shows the number, the comparison or the steps; it never re-types the caption.
+3. **Check the result:** `video_inspect {what:"style", style:"<id>"}` (CLI `frame inspect style --style <id> [--file x.mp4]`). Each finding carries a runnable fix op.
+
 ## Worked example
 
 `examples/animated-explainer/DIRECTING.md` is a footage-free explainer with every decision explained and the first render's faults listed. `eval/directed/nvidia.ts` (speech-led, restrained, borrowed footage) and `eval/directed/pointgrab.ts` (expressive: an animated concept diagram timed to the speech, a matte-depth disc, a title lockup) are complete directed edits with every decision commented with its reason. The reasons transfer; copy none of its numbers.

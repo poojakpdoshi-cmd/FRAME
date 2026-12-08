@@ -17,6 +17,7 @@ Use for explainers, educational breakdowns, technical commentary, and tutorials 
    - `punch`/`shot` alternation across consecutive clips so the camera never stays locked on one static medium shot (`repetitive-framing`).
    - Ducked `music` bed + legible `captions` positioned away from presenter/graphics.
 4. For scripted/storyboarded explainers without live footage first, pass `video_plan {script: "..."}` or `video_plan {storyboard: {...}}`.
+5. For talking-head explainers, start from the `story-explainer` style pack (`styles/story-explainer/GUIDE.md`; see directing-an-edit section 14).
 
 ## Craft Standards & Prohibitions
 - **No caption-only talking heads**: pair explanations with conceptual diagrams, numbers, or screen proof.
