@@ -71,6 +71,8 @@ export function styleCheck(tl: Timeline, pack: StylePack, o: { lufs?: number } =
   for (const w of wins) { marks.add(w.at); marks.add(w.until); }
   for (const s of tl.scenes ?? []) if (typeof s.spec.at === 'number') marks.add(s.spec.at);
   for (const g of tl.gfx) { const t = resolveRef(placed, g.ref); if (t !== undefined) marks.add(t); }
+  // A b-roll cutaway changes the picture when it comes in and when it leaves (scene media layers are covered by their scene).
+  for (const b of tl.broll) { if (b.scene) continue; const t = resolveRef(placed, b.ref); if (t !== undefined) { marks.add(t); marks.add(t + b.d); } }
   const pts = [...marks].filter((t) => t >= 0 && t <= dur).sort((a, b) => a - b);
   let gapAt = 0, gap = 0;
   for (let i = 1; i < pts.length; i++) if (pts[i]! - pts[i - 1]! > gap) { gap = pts[i]! - pts[i - 1]!; gapAt = pts[i - 1]!; }

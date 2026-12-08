@@ -96,3 +96,14 @@ test('bare timeline', () => {
   assert.equal(share.value, 0);
   assert.equal(r.ok, false);
 });
+
+test('a b-roll cutaway is a visual change', () => {
+  const tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 12));
+  const before = styleCheck(tl, pack).findings.find((x) => x.rule === 'static');
+  assert.equal(before?.value, 12);
+  tl.broll.push({ id: 'b1', src: 'v1', in: 0, ref: { at: 5 }, d: 2, fit: 'cover' } as never);
+  const after = styleCheck(tl, pack).findings.find((x) => x.rule === 'static');
+  assert.equal(after?.value, 5);
+  assert.equal(after?.at, 0);
+});
