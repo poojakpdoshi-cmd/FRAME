@@ -60,7 +60,7 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   plan [--reference v2] [--template reel] [--src v1,v2] [--target 30] [--ratio 9:16] [--title "..."] [--music a1] [--no-sfx] [--no-graphics]
   script <file.txt> [--wpm 150] [--narration a1] [--compile-only | --render [--preview] [--out file.mp4]]
   storyboard <plan.json> [--out file.mp4] [--preview] [--compile-only]
-  edit <op> [<op>...]                ops as strings, e.g. "cut 3.2 4.0" "zoom @phrase to=1.2" "fx panleft c2"  (or --json '[...]')
+  edit <op> [<op>...] [--dry-run]    ops as strings, e.g. "clean" "cut 3.2 4.0" "zoom @phrase to=1.2" (or --json '[...]'); --dry-run reports without saving
   undo [n] | redo [n] | checkout <rev>
   inspect [project|assets|timeline|transcript|silence|speech|diff|log|jobs|scenes] [--asset v1] [--from s] [--to s] [--find q] [--words]
   inspect scenes [--scene id | --spec json]
@@ -281,7 +281,7 @@ export async function main(argv: string[]): Promise<number> {
       }
       case 'edit': {
         const ops = args.json ? (JSON.parse(String(args.json)) as unknown[]) : args._;
-        print(await api.edit(ctx, { ops, note: args.note as string }), pretty);
+        print(await api.edit(ctx, { ops, note: args.note as string, ...(args['dry-run'] ? { dryRun: true } : {}) }), pretty);
         return 0;
       }
       case 'undo':

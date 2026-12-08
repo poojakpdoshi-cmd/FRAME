@@ -2,15 +2,23 @@
  * Style check: measures a timeline against a style pack's numbers and names the op that fixes each miss.
  * Everything is read off the timeline (no render), except loudness, which needs a measured value.
  */
-import { duration, layout, resolveRef, srcToTl, type Timeline } from '../../core/src/index.ts';
-import type { StylePack } from '../../story/src/style-pack.ts';
+import { duration, layout, resolveRef, srcToTl, planPace, type Timeline, type Word, type Envelope } from '../../core/src/index.ts';
+import { stylePackPace, type StylePack } from '../../story/src/style-pack.ts';
 
 export interface StyleFinding { rule: string; value: number; limit: number | [number, number]; at?: number; fix: string }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const EPS = 1e-6;
 
-export function styleCheck(tl: Timeline, pack: StylePack, o: { lufs?: number } = {}): { ok: boolean; findings: StyleFinding[] } {
+export interface StyleCheckInput {
+  /** Measured integrated loudness of a render. */
+  lufs?: number | undefined;
+  /** Source transcripts and speech-energy envelopes: enable the `pace` rule. */
+  transcripts?: Record<string, Word[] | undefined>;
+  envelopes?: Record<string, Envelope | undefined>;
+}
+
+export function styleCheck(tl: Timeline, pack: StylePack, o: StyleCheckInput = {}): { ok: boolean; findings: StyleFinding[] } {
   const out: StyleFinding[] = [];
   const dur = duration(tl);
   const wins = [...(tl.layout ?? [])].sort((a, b) => a.at - b.at);
@@ -78,6 +86,23 @@ export function styleCheck(tl: Timeline, pack: StylePack, o: { lufs?: number } =
   for (let i = 1; i < pts.length; i++) if (pts[i]! - pts[i - 1]! > gap) { gap = pts[i]! - pts[i - 1]!; gapAt = pts[i - 1]!; }
   if (gap > pack.pacing.maxStatic + EPS) {
     out.push({ rule: 'static', value: r2(gap), limit: pack.pacing.maxStatic, at: r2(gapAt), fix: `punch at ${r2(gapAt + gap / 2)} d 0.6 to 1.08` });
+  }
+
+  // pace: speech the style would still cut (pauses, dead clip ends, fillers, stutters, retakes).
+  if (o.transcripts) {
+    const pace = stylePackPace(pack);
+    let secs = 0, worst = 0, worstAt = 0;
+    for (const p of placed) {
+      const tr = o.transcripts[p.clip.src];
+      if (!tr?.length) continue;
+      for (const c of planPace(tr, [p.clip.in, p.clip.out], o.envelopes?.[p.clip.src], pace).cuts) {
+        secs += (c.e - c.s) / (p.clip.speed || 1);
+        if (c.e - c.s > worst) { worst = c.e - c.s; worstAt = srcToTl([p], p.clip.src, c.s) ?? p.start; }
+      }
+    }
+    if (secs >= 0.1 - EPS) {
+      out.push({ rule: 'pace', value: r2(secs), limit: pace.maxPause, at: r2(worstAt), fix: `clean maxPause=${pace.maxPause} breath=${pace.breath}` });
+    }
   }
 
   // split-without-panel: split seconds with no backdrop scene (a layer reaching the top edge).

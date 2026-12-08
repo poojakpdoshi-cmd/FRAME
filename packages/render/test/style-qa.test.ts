@@ -107,3 +107,33 @@ test('a b-roll cutaway is a visual change', () => {
   assert.equal(after?.value, 5);
   assert.equal(after?.at, 0);
 });
+
+// pace: untightened speech is a style miss, with the op that fixes it.
+const paceEnv = (dur: number, speech: [number, number][]) => {
+  const db = Array.from({ length: Math.round(dur / 0.01) }, () => -65);
+  for (const [a, b] of speech) for (let k = Math.round(a / 0.01); k < Math.round(b / 0.01); k++) db[k] = -10;
+  return { hop: 0.01, db };
+};
+const paceWords = [{ w: 'hello', s: 0.1, e: 1.4 }, { w: 'world', s: 1.5, e: 2.0 }];
+const paceIn = { transcripts: { v1: paceWords }, envelopes: { v1: paceEnv(2, [[0.1, 0.5], [1.5, 2.0]]) } };
+
+test('pace: a long pause left in the cut is flagged with clean as the fix', () => {
+  const tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0.1, 2.0));
+  const f = styleCheck(tl, pack, paceIn).findings.find((x) => x.rule === 'pace');
+  assert.ok(f, 'pace finding');
+  assert.equal(f.limit, 0.25);
+  assert.ok(f.value >= 0.8, `removable seconds ${f.value}`);
+  assert.equal(f.at, 0.46);
+  assert.equal(f.fix, 'clean maxPause=0.25 breath=0.06');
+});
+
+test('pace: quiet once clean has run, and skipped without transcripts', () => {
+  let tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0.1, 2.0));
+  tl = applyOps(tl, [{ op: 'clean', maxPause: 0.25, breath: 0.06 }], { transcripts: paceIn.transcripts, envelopes: paceIn.envelopes, assets: { v1: { dur: 2, kind: 'video' } } }).tl;
+  assert.equal(styleCheck(tl, pack, paceIn).findings.find((x) => x.rule === 'pace'), undefined);
+  const raw = emptyTimeline('9:16', 30);
+  raw.clips.push(newClip(raw, 'v1', 0.1, 2.0));
+  assert.equal(styleCheck(raw, pack).findings.find((x) => x.rule === 'pace'), undefined);
+});

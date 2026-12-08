@@ -62,6 +62,8 @@ import {
   isUncOrDevicePath,
   parseAllowedRoots,
   resolveContainedPath,
+  computeEnvelope,
+  type Envelope,
 } from '../../core/src/index.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { restoreVideo } from '../../media/src/restore.ts';
@@ -103,7 +105,7 @@ import { diarizeAudio, diarizeAvailability, reconcileAudioVisualSpeakers, type D
 import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut.ts';
 import { modelStatus, installModels } from '../../media/src/models.ts';
 import { LIBRARY_SCHEMA, ASSET_KINDS, classifyAudioMood, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, locateInLibrary, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
-import { beatGrid } from '../../media/src/sync.ts';
+import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
 import { embedFile } from '../../media/src/semantic.ts';
 import { editingBrief, BRIEF_TASKS, type BriefTask } from '../../story/src/brief.ts';
 import { buildPlan, refreshPlan, applyOverrides, compilePlan, type EditPlan, type Override } from '../../story/src/plan.ts';
@@ -678,7 +680,27 @@ async function opContext(p: Project, tl: Timeline) {
   const assets: Record<string, { dur: number; kind: string; path?: string }> = {};
   for (const a of await p.assets()) assets[a.id] = { dur: a.dur, kind: a.kind, path: a.path };
   const transcripts = await transcriptsFor(p, tl.clips.map((c) => c.src));
-  return { assets, transcripts, presets: PRESET_NAMES, sfxKinds: SFX_KINDS };
+  return { assets, transcripts, presets: PRESET_NAMES, sfxKinds: SFX_KINDS, envelopes: undefined as Record<string, Envelope | undefined> | undefined };
+}
+
+/** Speech-energy envelopes (10 ms RMS, dBFS) that `clean` reads pauses from; cached by asset hash. */
+async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
+  const out: Record<string, Envelope | undefined> = {};
+  let ff: string | undefined;
+  for (const id of new Set(ids)) {
+    const a = await p.asset(id).catch(() => undefined);
+    if (!a?.audio) continue;
+    const key = p.cachePath('an', `${a.hash}-env1.json`);
+    let e = await readJsonOr<Envelope | undefined>(key, undefined);
+    if (!e) {
+      ff ??= (await ffmpegInfo()).ffmpeg;
+      // No envelope means `clean` falls back to word gaps for this source, and says so.
+      e = await pcm(ff, a.path, Math.ceil(a.dur) + 1).then((x) => computeEnvelope(x, SYNC_RATE, 0.01)).catch(() => undefined);
+      if (e) await writeJson(key, e, false);
+    }
+    out[id] = e;
+  }
+  return out;
 }
 
 export async function compile(ctx: Ctx, input: Record<string, unknown> & { dryRun?: boolean; expectedRev?: number }): Promise<Record<string, unknown>> {
@@ -788,6 +810,10 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
           o.roomToneFile = await resolveSafePath(o.roomToneFile, p.root, ctx.mediaRoots ? [...ctx.mediaRoots, p.root] : [p.root], 'room tone file');
         }
       }
+    }
+    // `clean` reads pauses from the audio as well as the words: load (or compute once) each source's envelope.
+    if (inp.ops!.some((raw) => (typeof raw === 'string' ? /^\s*clean\b/.test(raw) : (raw as { op?: unknown } | null)?.op === 'clean'))) {
+      c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
     }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
@@ -1437,7 +1463,8 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; as
         const renderedPath = await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'style file');
         lufs = (await runInspector(tl, [], { renderedPath, targetLufs: pack.sound.lufs })).metrics.integratedLufs;
       }
-      const r = styleCheck(tl, pack, { lufs });
+      const srcs = tl.clips.map((c) => c.src);
+      const r = styleCheck(tl, pack, { lufs, transcripts: await transcriptsFor(p, srcs), envelopes: await envelopesFor(p, srcs) });
       return { ok: r.ok ? 1 : 0, style: pack.id, findings: r.findings };
     }
     case 'qa': {

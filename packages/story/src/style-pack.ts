@@ -68,7 +68,8 @@ const packSchema = obj({
     /** Beat kinds kept full-face. */
     fullFor: arr(str()),
   }),
-  pacing: obj({ maxStatic: num({ min: 0.5 }), shot: pair }),
+  /** maxPause/breath: how tight the speech is cut (`clean`); a reel is tighter than a vlog or a podcast. */
+  pacing: obj({ maxStatic: num({ min: 0.5 }), shot: pair, maxPause: num({ min: 0.1, max: 3 }).optional(), breath: num({ min: 0, max: 0.3 }).optional() }),
   sound: obj({ lufs: num({ min: -40, max: 0 }), sfx: arr(str()), maxSfxPerMin: num({ min: 0 }) }),
   checks: obj({ captionBand: pair }),
 });
@@ -76,7 +77,7 @@ const packSchema = obj({
 export type StylePack = Omit<Infer<typeof packSchema>, 'look' | 'layout' | 'pacing' | 'sound' | 'checks'> & {
   look: { theme: KitTheme; captions: Infer<typeof captionsSchema>; grade?: Infer<typeof gradeSchema> | undefined };
   layout: { hookFull: [number, number]; splitShare: [number, number]; maxSplitRun: number; fullFor: string[] };
-  pacing: { maxStatic: number; shot: [number, number] };
+  pacing: { maxStatic: number; shot: [number, number]; maxPause?: number | undefined; breath?: number | undefined };
   sound: { lufs: number; sfx: string[]; maxSfxPerMin: number };
   checks: { captionBand: [number, number] };
 };
@@ -120,9 +121,18 @@ export function loadStylePack(id: string, root: string = defaultRoot()): StylePa
   return readPack(id, root);
 }
 
-/** The ops that put a pack's look on a timeline: captions, optional grade, master loudness. */
+/** The pack's pace: how `clean` tightens the speech for this style. */
+export function stylePackPace(p: StylePack): { maxPause: number; breath: number } {
+  return { maxPause: p.pacing.maxPause ?? 0.3, breath: p.pacing.breath ?? 0.06 };
+}
+
+/**
+ * The ops that put a pack on a timeline: the style's pace (`clean`) first, because cutting shifts every
+ * later time, then captions, optional grade and master loudness. Re-applying is safe: `clean` finds nothing
+ * left to cut on a timeline it already tightened.
+ */
 export function stylePackOps(p: StylePack): Record<string, unknown>[] {
-  const ops: Record<string, unknown>[] = [{ op: 'captions', ...p.look.captions }];
+  const ops: Record<string, unknown>[] = [{ op: 'clean', ...stylePackPace(p) }, { op: 'captions', ...p.look.captions }];
   if (p.look.grade) ops.push({ op: 'color', ...p.look.grade });
   ops.push({ op: 'loudness', lufs: p.sound.lufs });
   return ops;

@@ -32,7 +32,9 @@ test('malformed pack throws E_INPUT', () => {
 
 test('ops apply to a fresh timeline', () => {
   const ops = stylePackOps(loadStylePack('story-explainer'));
-  assert.deepEqual(ops.map((o) => o.op), ['captions', 'color', 'loudness']);
+  // Pace first: cutting shifts every later time, so the cut is settled before anything is placed on it.
+  assert.deepEqual(ops.map((o) => o.op), ['clean', 'captions', 'color', 'loudness']);
+  assert.deepEqual(ops[0], { op: 'clean', maxPause: 0.25, breath: 0.06 });
   const { tl } = applyOps(emptyTimeline('9:16', 10), ops, { transcripts: {}, assets: {} });
   assert.equal(tl.captions.engine, 'canvas');
   assert.equal(tl.captions.emphasisFont, 'serif-italic');

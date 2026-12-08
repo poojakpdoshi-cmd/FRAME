@@ -33,6 +33,7 @@ import {
 } from './timeline.ts';
 import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
+import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
 import {
   FX_KINDS, FX_PRESETS, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
   parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx,
@@ -44,6 +45,8 @@ export interface OpContext {
   assets: Record<string, { dur: number; kind: string }>;
   presets?: string[];
   sfxKinds?: string[];
+  /** Speech-energy envelopes per source (for `clean`); without one, `clean` falls back to word gaps. */
+  envelopes?: Record<string, Envelope | undefined>;
 }
 
 const anchor = union([num(), str({ min: 1 })]);
@@ -57,6 +60,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
   delete: obj({ op: str(), text: str({ min: 1 }).optional(), fillers: bool().optional(), pad: num({ min: 0, max: 0.5 }).default(0.03) }),
   tighten: obj({ op: str(), max: num({ min: 0.05, max: 5 }).default(0.35), pad: num({ min: 0, max: 0.5 }).default(0.08) }),
+  clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true) }),
   keep: obj({ op: str(), src: str(), ranges: arr(arr(num(), { min: 2, max: 2 }), { min: 1 }), append: bool().default(false) }),
   add: obj({ op: str(), src: str(), in: num({ min: 0 }).default(0), out: num({ min: 0 }).optional(), index: num({ int: true, min: 0 }).optional() }),
   trim: obj({ op: str(), clip: str(), in: num({ min: 0 }).optional(), out: num({ min: 0 }).optional() }),
@@ -369,12 +373,7 @@ export function normalizeOp(raw: unknown): Record<string, unknown> {
   return res.value;
 }
 
-const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'hmm', 'mm', 'uhm']);
 const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, '');
-
-export function isFiller(w: string): boolean {
-  return FILLERS.has(clean(w));
-}
 
 /**
  * Add a transition into clip `i` with "handles": extend both clips into surrounding
@@ -548,6 +547,30 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         throw new FrameError('E_RANGE', `"${op.text}" matched but no timeline footage was removed`, 'the matched words may be outside every clip range');
       }
       return `delete ${uniq.length}x ${r2(removed)}s`;
+    }
+    case 'clean': {
+      // Pace intelligence: plan every clip from its own words and audio, then remove the cuts.
+      const o = { maxPause: op.maxPause as number, breath: op.breath as number, retakes: op.retakes as boolean, fillers: op.fillers as boolean, stutters: op.stutters as boolean, ends: op.ends as boolean };
+      const cuts = new Map<string, { src: string } & PaceCut>();
+      const bases = new Set<string>();
+      for (const c of tl.clips) {
+        const tr = ctx.transcripts[c.src];
+        if (!tr?.length) continue;
+        const plan = planPace(tr, [c.in, c.out], ctx.envelopes?.[c.src], o);
+        bases.add(plan.basis);
+        for (const cut of plan.cuts) cuts.set(`${c.src}:${cut.s}:${cut.e}`, { src: c.src, ...cut });
+      }
+      const list = [...cuts.values()];
+      const before = duration(tl);
+      for (const x of list) removeSrcRange(tl, x.src, x.s, x.e);
+      const secs = before - duration(tl);
+      const by = new Map<string, number>();
+      for (const x of list) by.set(x.kind, (by.get(x.kind) ?? 0) + 1);
+      const kinds = [...by].map(([k, n]) => `${k} ${n}`).join(', ');
+      const shown = list.slice(0, 24).map((x) => `  ${x.src} ${r2(x.s)}-${r2(x.e)} ${x.kind}: ${x.why}`);
+      const more = list.length > shown.length ? [`  … ${list.length - shown.length} more`] : [];
+      const head = `clean ${list.length} cuts ${r2(secs)}s${kinds ? ` (${kinds})` : ''} basis ${[...bases].join('+') || 'none'}`;
+      return [head, ...shown, ...more].join('\n');
     }
     case 'tighten': {
       const max = op.max as number;

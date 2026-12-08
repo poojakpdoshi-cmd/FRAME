@@ -9,7 +9,7 @@ description: Execute frame-exact cuts, J/L-cuts, speed ramps, freeze frames, sta
 Use for rough-cut assembly, tightening pauses/fillers, split audio/video transitions, speed control, stabilization, and preventing jump-cut monotony.
 
 ## Supported Operations (`video_edit` & `frame.direction/2`)
-- **Transcript & Time Cutting**: `cut`, `delete` (`text`, `fillers`), `tighten` (`max`, `pad`), `keep` (`ranges`), `add`, `trim`, `move`, `remove`.
+- **Transcript & Time Cutting**: `clean` (`maxPause`, `breath`; tightens pauses found in the audio as well as the words, trims clip heads/tails, drops fillers, stutters and retakes; every cut is listed with its reason; run it first, preview with `--dry-run`), `cut`, `delete` (`text`, `fillers`), `tighten` (`max`, `pad`), `keep` (`ranges`), `add`, `trim`, `move`, `remove`.
 - **Audio-Visual Splits & Timing**: `jcut {clip, d}` (audio leads picture), `lcut {clip, d}` (audio trails over next shot), `freeze {at, d}` (hold frame cleanly), `speed {clip, x}`, `ramp {clip, keys}` (bezier/keyframed speed ramps), `reverse {clip}`.
 - **Camera, Punch & Framing**: `frame {clip, fit, cx, cy, base, push, focus}` (`cover|contain|blur`), `reframe {clip, cx, cy, keys, follow}`, `punch {at, to, d}` (held crop/scale shift — ideal for breaking same-framing jump cuts), `zoom {at, d, to, mode:"punch"|"smooth"}`, `matchcut {fromClip, toClip, scale, d}`, `stabilize {clip, smoothing, shakiness, accuracy}`.
 - **Transitions**: `transition` (`fade`, `dissolve`, `wipeleft`, `wiperight`, `slideleft`, `smoothleft`, `circleopen`, `wipe-circle`, `wipe-diagonal`, `zoomin`, `radial`, `luma`, plus `TRANSITION_PRESETS`).
