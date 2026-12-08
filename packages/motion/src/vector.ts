@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import { sampleKeys, ease, TmepError, type Ease, type Key } from '../../core/src/index.ts';
+import { sampleKeys, ease, FrameError, type Ease, type Key } from '../../core/src/index.ts';
 import { pointAt, lerpShape, shapeToPath, type MorphShape, type Polyline } from './paths.ts';
 
 type Skia = typeof import('@napi-rs/canvas');
@@ -168,7 +168,7 @@ export function canvasModule(): Skia {
     skia = require('@napi-rs/canvas') as Skia;
     return skia;
   } catch {
-    throw new TmepError('E_INPUT', 'Visual Scene Canvas layers require @napi-rs/canvas');
+    throw new FrameError('E_INPUT', 'Visual Scene Canvas layers require @napi-rs/canvas');
   }
 }
 
@@ -238,7 +238,7 @@ export function pathBounds(d: string): [number, number, number, number] {
   try {
     return new Path2D(d).computeTightBounds();
   } catch {
-    throw new TmepError('E_INPUT', 'invalid SVG path data');
+    throw new FrameError('E_INPUT', 'invalid SVG path data');
   }
 }
 
@@ -890,7 +890,7 @@ export async function rasterizeVectorRun(run: VectorRun, W: number, H: number, d
     return states.join('|');
   };
   for (let f = 0; f < run.frames; f++) {
-    if (signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled');
+    if (signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled');
     const state = drawFrame(f);
     if (state !== last || !png) {
       png = canvas.encodeSync('png');

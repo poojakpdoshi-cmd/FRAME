@@ -13,7 +13,7 @@ import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { TmepError, asTmepError, formatIssues, VERSION, resolveContainedPath, parseAllowedRoots, type Detail } from '../../core/src/index.ts';
+import { FrameError, asFrameError, formatIssues, VERSION, resolveContainedPath, parseAllowedRoots, type Detail } from '../../core/src/index.ts';
 import { produce } from '../../engine/src/production.ts';
 import * as api from '../../engine/src/api.ts';
 import { startJob, waitJob, cancelJob, jobView } from '../../render/src/jobs.ts';
@@ -23,7 +23,7 @@ export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-
 export const MODERN_VERSIONS = ['2026-07-28'];
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CAPS = 'io.modelcontextprotocol/clientCapabilities';
-const SERVER_INFO = { name: 'tmep', title: 'FRAME video engine (TMEP)', version: VERSION };
+const SERVER_INFO = { name: 'frame', title: 'FRAME video engine', version: VERSION };
 const INSTRUCTIONS =
   'FRAME video editing engine. You are the editor; FRAME measures, renders and shows you the result. ' +
   'Start by reading frame://skills/directing-an-edit (the method), then: ' +
@@ -159,10 +159,10 @@ export class McpServer {
   private readonly inFlight = new Map<string | number, { ctrl: AbortController; p?: Awaited<ReturnType<typeof api.openProject>>; jobId?: string }>();
 
   constructor(o: ServerOptions = {}) {
-    this.cwd = path.resolve(o.cwd ?? process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT ?? process.cwd());
+    this.cwd = path.resolve(o.cwd ?? process.env.FRAME_PROJECT ?? process.cwd());
     this.allowedRoots = [this.cwd, ...(o.allowedRoots ?? []).map((r) => path.resolve(r))];
     this.mediaRoots = [...(o.mediaRoots ?? []).map((r) => path.resolve(r)), ...parseAllowedRoots()];
-    this.detail = o.detail ?? ((process.env.FRAME_DETAIL ?? (process.env.FRAME_DETAIL ?? process.env.TMEP_DETAIL) ?? 'standard') as Detail);
+    this.detail = o.detail ?? ((process.env.FRAME_DETAIL ?? 'standard') as Detail);
     this.notify = o.notify ?? (() => {});
   }
 
@@ -232,7 +232,7 @@ export class McpServer {
       }
     } catch (e) {
       if (e instanceof RpcError) return this.err(id, e.code, e.message);
-      const te = asTmepError(e);
+      const te = asFrameError(e);
       return this.err(id, -32603, te.message);
     }
   }
@@ -247,7 +247,7 @@ export class McpServer {
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
     const parsed = tool.schema.parse(params.arguments ?? {});
-    if (!parsed.ok) return this.toolError(new TmepError('E_INPUT', formatIssues(parsed.issues)), 'minimal');
+    if (!parsed.ok) return this.toolError(new FrameError('E_INPUT', formatIssues(parsed.issues)), 'minimal');
     const args = parsed.value as Json;
     const detail = (args.detail as Detail) ?? this.detail;
     const progressToken = ((params._meta ?? {}) as Json).progressToken;
@@ -286,13 +286,13 @@ export class McpServer {
       const result = await this.dispatch(name, args, ctx, progressToken, flight);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (e) {
-      return this.toolError(asTmepError(e), detail);
+      return this.toolError(asFrameError(e), detail);
     } finally {
       if (reqId !== undefined) this.inFlight.delete(reqId);
     }
   }
 
-  private toolError(e: TmepError, detail: Detail): Json {
+  private toolError(e: FrameError, detail: Detail): Json {
     return { content: [{ type: 'text', text: JSON.stringify({ ok: 0, err: e.toJSON(detail === 'debug') }) }], isError: true };
   }
 
@@ -308,7 +308,7 @@ export class McpServer {
         if (Array.isArray(a.assets) && a.assets.length) {
           return api.transcribeBatch(ctx, a as never);
         }
-        if (typeof a.asset !== 'string' || !a.asset) throw new TmepError('E_INPUT', 'video_transcribe needs asset or assets[]');
+        if (typeof a.asset !== 'string' || !a.asset) throw new FrameError('E_INPUT', 'video_transcribe needs asset or assets[]');
         // speech recognition can exceed client tool timeouts: run as a job, wait briefly
         const p = await api.openProject(ctx.project, true, ctx.projectRoots);
         const job = await startJob(p, 'transcribe', 0, { asset: a.asset }, (signal) => api.transcribe(ctx, { ...(a as Record<string, unknown> as { asset: string }), signal }));
@@ -409,5 +409,5 @@ export function serveStdio(o: ServerOptions = {}): void {
     });
   });
   rl.on('close', () => process.exit(0));
-  process.stderr.write(`tmep MCP server ${VERSION} ready (cwd ${path.resolve(o.cwd ?? (process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT) ?? process.cwd())})\n`);
+  process.stderr.write(`frame MCP server ${VERSION} ready (cwd ${path.resolve(o.cwd ?? (process.env.FRAME_PROJECT) ?? process.cwd())})\n`);
 }

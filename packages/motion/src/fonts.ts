@@ -2,7 +2,7 @@
  * Cross-platform font resolution.
  *
  * libass on Windows FFmpeg builds frequently cannot use fontconfig defaults, which
- * silently falls back to an ugly font. TMEP therefore scans OS font folders itself
+ * silently falls back to an ugly font. FRAME therefore scans OS font folders itself
  * (parsing the OpenType `name`/`OS/2` tables, no dependencies), picks the first font
  * available from a preset's font stack, copies that file into the render job's
  * fonts/ folder and passes `fontsdir=fonts` to libass. Output is identical across
@@ -108,7 +108,7 @@ export function fontDirs(): string[] {
   const home = os.homedir();
   const frameHome = process.env.FRAME_HOME || path.join(home, '.frame');
   const frameFonts = path.join(frameHome, 'fonts');
-  const extra = ((process.env.FRAME_FONTS_DIR ?? process.env.TMEP_FONTS_DIR) ?? '').split(path.delimiter).filter(Boolean);
+  const extra = ((process.env.FRAME_FONTS_DIR) ?? '').split(path.delimiter).filter(Boolean);
   if (process.platform === 'win32') {
     const win = process.env.WINDIR ?? 'C:\\Windows';
     return [...extra, frameFonts, path.join(win, 'Fonts'), path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Microsoft', 'Windows', 'Fonts')];

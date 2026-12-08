@@ -32,7 +32,7 @@ import { ffmpegInfo } from '../packages/media/src/ffmpeg.ts';
 import { maybeScript } from '../packages/render/src/stage.ts';
 import { legacyAudioArgs } from './legacy-audio.ts';
 
-const FIX = path.join(os.tmpdir(), 'tmep-audio-fixture');
+const FIX = path.join(os.tmpdir(), 'frame-audio-fixture');
 const PCM = ['-c:a', 'pcm_f32le', '-ar', String(SR), '-ac', '2'];
 const FPS = 30;
 let skip: string | undefined;
@@ -89,7 +89,7 @@ interface Built {
  * Sources vary per clip so chunk boundaries, which follow clip content, really occur.
  */
 async function build(c: Case): Promise<Built> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'tmep-audio-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'frame-audio-'));
   const ctx: api.Ctx = { project: dir, detail: 'standard' };
   const paths = [path.join(FIX, 'clip.mp4'), ...(c.music ? [path.join(FIX, 'music.wav')] : [])];
   await api.importMedia(ctx, { paths });

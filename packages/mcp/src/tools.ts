@@ -3,7 +3,7 @@
  *  - 10 tools; names match ^[a-zA-Z0-9_-]{1,64}$ (Claude, Antigravity, OpenAI reject dots)
  *    and stay short so "server + tool" fits Cursor's 60-char limit.
  *  - Short descriptions; detailed references are fetched on demand via video_help.
- *  - Every tool accepts optional `project` (path; defaults to TMEP_PROJECT or the
+ *  - Every tool accepts optional `project` (path; defaults to FRAME_PROJECT or the
  *    server's working directory) and `detail` (minimal|standard|debug).
  */
 import { obj, str, num, bool, oneOf, arr, any, union, record, type Schema } from '../../core/src/schema.ts';

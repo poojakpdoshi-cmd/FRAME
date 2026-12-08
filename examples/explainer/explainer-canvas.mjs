@@ -72,7 +72,7 @@ export function createExplainer(plan, config={}) {
   }
   function draw(frame,{captions=true}={}){
     const t=frame/plan.fps;ctx.globalAlpha=1;rect(0,0,1080,1920,C.bg);
-    text('TMEP / EXPLAINED',86,112,26,C.muted,600);line(86,148,934,148);
+    text('FRAME / EXPLAINED',86,112,26,C.muted,600);line(86,148,934,148);
     // Presenter mode scales the visual region into the top band, preserving captions below.
     ctx.save();if(config.presenter){ctx.translate(32,80);ctx.scale(.92,.78);}
     let i=plan.starts.findLastIndex(s=>t>=s);i=Math.max(0,i);

@@ -1,5 +1,5 @@
 import fs from 'node:fs';import {spawnSync} from 'node:child_process';import path from 'node:path';
-const dir=path.resolve('../quality-prototype'),v=process.argv[2]||'v1',file=path.join(dir,`TMEP-quality-prototype-${v}.mp4`);
+const dir=path.resolve('../quality-prototype'),v=process.argv[2]||'v1',file=path.join(dir,`FRAME-quality-prototype-${v}.mp4`);
 function run(args){const r=spawnSync('ffmpeg',args,{maxBuffer:40*1024*1024});if(r.status)throw Error(r.stderr.toString());return r.stdout;}
 const info=JSON.parse(spawnSync('ffprobe',['-v','error','-show_streams','-show_format','-of','json',file]).stdout);if(info.streams[0].nb_frames!=='900'||info.streams[0].r_frame_rate!=='60/1')throw Error('format');
 run(['-v','error','-i',file,'-f','null','-']);run(['-v','error','-y','-i',file,'-vf','fps=1,scale=216:384,tile=5x3','-frames:v','1',path.join(dir,`${v}-contact-sheet.png`)]);

@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 
 import { tmpdir as _osTmpdir } from 'node:os';
 import { ChromePage, findChrome } from './chrome.ts';
@@ -138,12 +138,12 @@ export async function authorizedNameIsPublic(host: string, cache: Map<string, bo
 /** Validate a capture URL against the authorization; returns the parsed URL or throws E_INPUT/E_PERMISSION. */
 export function checkCaptureUrl(raw: string, hosts: string[]): URL {
   let u: URL;
-  try { u = new URL(raw); } catch { throw new TmepError('E_INPUT', `not a URL: ${String(raw).slice(0, 80)}`); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new TmepError('E_INPUT', `capture needs http(s), not ${u.protocol}`);
-  if (u.username || u.password) throw new TmepError('E_INPUT', 'credentials in capture URLs are refused');
+  try { u = new URL(raw); } catch { throw new FrameError('E_INPUT', `not a URL: ${String(raw).slice(0, 80)}`); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new FrameError('E_INPUT', `capture needs http(s), not ${u.protocol}`);
+  if (u.username || u.password) throw new FrameError('E_INPUT', 'credentials in capture URLs are refused');
   const host = u.hostname.toLowerCase();
-  if (u.protocol === 'http:' && !LOOPBACK.has(host)) throw new TmepError('E_INPUT', 'plain http is allowed only for loopback hosts; use https');
-  if (!hosts.map((h) => h.toLowerCase()).includes(host)) throw new TmepError('E_SECURITY', `host ${host} is not authorized for capture`, 'authorize it: constraints.capture.hosts:["' + host + '"]');
+  if (u.protocol === 'http:' && !LOOPBACK.has(host)) throw new FrameError('E_INPUT', 'plain http is allowed only for loopback hosts; use https');
+  if (!hosts.map((h) => h.toLowerCase()).includes(host)) throw new FrameError('E_SECURITY', `host ${host} is not authorized for capture`, 'authorize it: constraints.capture.hosts:["' + host + '"]');
   return u;
 }
 
@@ -287,7 +287,7 @@ async function encodeCapturedFrames(framesDir: string, out: string, fps: number)
   const { ffmpeg } = await ffmpegInfo();
   await fsp.mkdir(path.dirname(out), { recursive: true });
   const r = await _runExec(ffmpeg, ['-v', 'error', '-y', '-framerate', String(fps), '-i', path.join(framesDir, '%04d.png'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { timeoutMs: 120_000 });
-  if (r.code !== 0) throw new TmepError('E_ENGINE_FAILED', `failed to encode captured recording: ${r.stderr.slice(0, 300)}`);
+  if (r.code !== 0) throw new FrameError('E_ENGINE_FAILED', `failed to encode captured recording: ${r.stderr.slice(0, 300)}`);
   const files = (await fsp.readdir(framesDir)).filter((f) => f.endsWith('.png'));
   return { dur: Math.round((files.length / fps) * 1000) / 1000, w: 0, h: 0 };
 }
@@ -364,9 +364,9 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
     while (!loadFired && Date.now() < deadline && !redirectedOff && !rebound && !navRes.errorText) {
       await new Promise((r) => setTimeout(r, 40));
     }
-    if (rebound) throw new TmepError('E_SECURITY', `authorized host ${rebound} resolves to a private address (DNS rebinding or an internal host)`, 'authorize the IP literal or a loopback name explicitly if an internal page is intended');
-    if (redirectedOff) throw new TmepError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
-    if (navRes.errorText && !finalNav) throw new TmepError('E_SECURITY', `navigation refused (${navRes.errorText})`);
+    if (rebound) throw new FrameError('E_SECURITY', `authorized host ${rebound} resolves to a private address (DNS rebinding or an internal host)`, 'authorize the IP literal or a loopback name explicitly if an internal page is intended');
+    if (redirectedOff) throw new FrameError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
+    if (navRes.errorText && !finalNav) throw new FrameError('E_SECURITY', `navigation refused (${navRes.errorText})`);
     for (let i = 0; i < 20 && inflight.size > 0; i++) await Promise.race([Promise.allSettled([...inflight]), new Promise((r) => setTimeout(r, 50))]);
     if (o.waitFor) {
       const waitDeadline = Date.now() + Math.min(timeout, 10_000);
@@ -425,13 +425,13 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
       }
     }
     const finalUrl = finalNav || await page.eval<string>('location.href').catch(() => u.href);
-    if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new TmepError('E_SECURITY', 'the page redirected to an unauthorized host');
+    if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new FrameError('E_SECURITY', 'the page redirected to an unauthorized host');
     if (o.highlight && o.bakeHighlight) {
       await page.eval(`(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(`${o.highlight}{outline:4px solid #22D3EE !important;outline-offset:3px !important;border-radius:6px}`)}; document.head.appendChild(s); })()`).catch(() => undefined);
     }
     const info = await page.eval<{ missingSelector?: string; authRequired?: boolean; authReason?: string; title?: string; text?: string; regions?: CaptureRegion[]; highlightBox?: Capture['highlightBox']; w?: number; h?: number; rect?: { left: number; top: number; width: number; height: number } }>(inspectDomScript(o.selector, o.highlight, o.redact ?? []));
-    if (info?.authRequired) throw new TmepError('E_SECURITY', 'sign-in required: needs a user/agent capture', info.authReason ?? 'sign in locally or capture the screen manually and fulfill the requirement');
-    if (info?.missingSelector) throw new TmepError('E_NOT_FOUND', `selector ${info.missingSelector} not found on the page`);
+    if (info?.authRequired) throw new FrameError('E_SECURITY', 'sign-in required: needs a user/agent capture', info.authReason ?? 'sign in locally or capture the screen manually and fulfill the requirement');
+    if (info?.missingSelector) throw new FrameError('E_NOT_FOUND', `selector ${info.missingSelector} not found on the page`);
     await fsp.mkdir(path.dirname(out), { recursive: true });
     let kind: 'image' | 'video' = 'image';
     let dur: number | undefined;
@@ -444,11 +444,11 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
       const ssParams: Record<string, unknown> = { format: 'png', optimizeForSpeed: true, ...(clip ? { clip } : o.fullPage && metrics?.cssContentSize ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height, scale: 1 } } : {}) };
       const r = (await page.send('Page.captureScreenshot', ssParams)) as { data: string };
       const buf = Buffer.from(r.data, 'base64');
-      if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+      if (buf.length > maxBytes) throw new FrameError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
       await fsp.writeFile(out, buf);
     }
     const buf = await fsp.readFile(out);
-    if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+    if (buf.length > maxBytes) throw new FrameError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
     return {
       blocked: blocked.slice(0, 50), text: info?.text ?? '', file: out, kind,
       w: Math.round((info?.w ?? vw) * (kind === 'image' ? dpr : 1)), h: Math.round((info?.h ?? vh) * (kind === 'image' ? dpr : 1)),
@@ -471,13 +471,13 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
   const u = checkCaptureUrl(raw, o.hosts);
   if (o.engine === 'cdp') {
     if (findChrome()) return captureWithCdp(u, out, o);
-    throw new TmepError('E_ENGINE_MISSING', 'CDP capture requested but no Chromium/Edge executable was found', 'install Chrome/Edge or set FRAME_CHROME');
+    throw new FrameError('E_ENGINE_MISSING', 'CDP capture requested but no Chromium/Edge executable was found', 'install Chrome/Edge or set FRAME_CHROME');
   }
   const pw: { chromium: { launch: (o: Record<string, unknown>) => Promise<any> } } | undefined = o.engine === 'playwright' ? await loadPlaywright() : await loadPlaywright();
   if (!pw?.chromium) {
-    if (o.engine === 'playwright') throw new TmepError('E_ENGINE_MISSING', 'Playwright capture requested but playwright is not installed');
+    if (o.engine === 'playwright') throw new FrameError('E_ENGINE_MISSING', 'Playwright capture requested but playwright is not installed');
     if (findChrome()) return captureWithCdp(u, out, o);
-    throw new TmepError('E_ENGINE_MISSING', 'browser capture needs a local Playwright or Chromium/Edge executable', 'or capture the screen yourself and fulfill the requirement with a file');
+    throw new FrameError('E_ENGINE_MISSING', 'browser capture needs a local Playwright or Chromium/Edge executable', 'or capture the screen yourself and fulfill the requirement with a file');
   }
   const { vw, vh, dpr, timeout, maxBytes } = captureSize(o);
   const exe = process.env.FRAME_CHROMIUM ?? (await fsp.access('/opt/pw-browsers/chromium').then(() => undefined, () => undefined));
@@ -521,10 +521,10 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     if (typeof ctx.routeWebSocket === 'function') await ctx.routeWebSocket(/.*/, (ws: any) => { let h = ''; try { h = new URL(ws.url()).hostname.toLowerCase(); } catch { /* invalid */ } if (!allowed.has(h)) { blocked.push(ws.url()); ws.close(); } else ws.connectToServer(); });
     page.on('download', (d: any) => d.cancel().catch(() => undefined));
     await page.goto(u.href, { timeout, waitUntil: 'load' }).catch((e: Error) => { if (!redirectedOff && !rebound) throw e; });
-    if (rebound) throw new TmepError('E_SECURITY', `authorized host ${rebound} resolves to a private address (DNS rebinding or an internal host)`, 'authorize the IP literal or a loopback name explicitly if an internal page is intended');
-    if (redirectedOff) throw new TmepError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
+    if (rebound) throw new FrameError('E_SECURITY', `authorized host ${rebound} resolves to a private address (DNS rebinding or an internal host)`, 'authorize the IP literal or a loopback name explicitly if an internal page is intended');
+    if (redirectedOff) throw new FrameError('E_SECURITY', `the page redirected to an unauthorized destination (${redirectedOff.slice(0, 120)})`);
     const finalUrl = finalNav || page.url();
-    if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new TmepError('E_SECURITY', 'the page redirected to an unauthorized host');
+    if (!allowed.has(new URL(finalUrl).hostname.toLowerCase())) throw new FrameError('E_SECURITY', 'the page redirected to an unauthorized host');
     if (o.waitFor) {
       await page.waitForFunction(`Boolean(document.querySelector(${JSON.stringify(o.waitFor)}) || document.body?.innerText.includes(${JSON.stringify(o.waitFor)}))`, null, { timeout: Math.min(timeout, 10_000) }).catch(() => undefined);
     }
@@ -559,8 +559,8 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
     }
     if (o.highlight && o.bakeHighlight) await page.addStyleTag({ content: `${o.highlight}{outline:4px solid #22D3EE !important;outline-offset:3px !important;border-radius:6px}` }).catch(() => undefined);
     const info = await page.evaluate(inspectDomScript(o.selector, o.highlight, o.redact ?? []));
-    if (info?.authRequired) throw new TmepError('E_SECURITY', 'sign-in required: needs a user/agent capture', info.authReason ?? 'sign in locally or capture the screen manually and fulfill the requirement');
-    if (info?.missingSelector) throw new TmepError('E_NOT_FOUND', `selector ${info.missingSelector} not found on the page`);
+    if (info?.authRequired) throw new FrameError('E_SECURITY', 'sign-in required: needs a user/agent capture', info.authReason ?? 'sign in locally or capture the screen manually and fulfill the requirement');
+    if (info?.missingSelector) throw new FrameError('E_NOT_FOUND', `selector ${info.missingSelector} not found on the page`);
     await fsp.mkdir(path.dirname(out), { recursive: true });
     let kind: 'image' | 'video' = 'image';
     let dur: number | undefined;
@@ -569,13 +569,13 @@ export async function captureUrl(raw: string, out: string, o: CaptureOptions): P
       kind = 'video'; dur = enc.dur;
     } else {
       const target = o.selector ? await page.$(o.selector) : null;
-      if (o.selector && !target) throw new TmepError('E_NOT_FOUND', `selector ${o.selector} not found on the page`);
+      if (o.selector && !target) throw new FrameError('E_NOT_FOUND', `selector ${o.selector} not found on the page`);
       const buf: Buffer = target ? await target.screenshot({ type: 'png', timeout }) : await page.screenshot({ type: 'png', fullPage: !!o.fullPage, timeout });
-      if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+      if (buf.length > maxBytes) throw new FrameError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
       await fsp.writeFile(out, buf);
     }
     const buf = await fsp.readFile(out);
-    if (buf.length > maxBytes) throw new TmepError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
+    if (buf.length > maxBytes) throw new FrameError('E_MEDIA', `capture is ${buf.length} bytes (limit ${maxBytes})`);
     return {
       blocked: blocked.slice(0, 50), text: info?.text ?? '', file: out, kind,
       w: Math.round((info?.w ?? vw) * (kind === 'image' ? dpr : 1)), h: Math.round((info?.h ?? vh) * (kind === 'image' ? dpr : 1)),

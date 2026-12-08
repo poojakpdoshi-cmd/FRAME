@@ -4,7 +4,7 @@ All numbers on this page were measured in this repository's development environm
 (Linux VM, 2 vCPU, 7.8 GB RAM, Node 22.23, FFmpeg 6.1.1) on 2026-11-08. Re-run them on
 your machine; results are written to `bench/results/latest.json`.
 
-## 1. Token usage: TMEP vs a conventional agent workflow
+## 1. Token usage: FRAME vs a conventional agent workflow
 
 ```bash
 node bench/token-bench.ts               # offline heuristic token estimates
@@ -15,7 +15,7 @@ ANTHROPIC_API_KEY=... node bench/token-bench.ts --anthropic   # exact counts via
 20 s 9:16 reel with word-by-word animated captions, a title, motion graphics for key
 points, punch zooms and SFX; then make the captions boxed and zoom on "faster".
 
-**TMEP workflow (real):** the actual MCP server handles 6 real tool calls (import,
+**FRAME workflow (real):** the actual MCP server handles 6 real tool calls (import,
 transcribe, plan, preview render, edit, final render). Payloads are the exact JSON-RPC
 arguments and results; both renders complete and are ffprobe-verified.
 
@@ -23,7 +23,7 @@ arguments and results; both renders complete and are ffprobe-verified.
 file-write tool. Every payload is a real artifact for the same input and the same edit:
 the actual `ffprobe -show_format -show_streams` JSON, the word-level transcript (compact
 faster-whisper-style JSON), the ASS subtitle/graphics file and the FFmpeg commands that
-TMEP itself rendered successfully, and real FFmpeg log tails. The model is assumed to write
+FRAME itself rendered successfully, and real FFmpeg log tails. The model is assumed to write
 each artifact once, perfectly, with no retries, no exploration and partial (not full) file
 rewrites on the iteration. Real agents do worse, so this is a lower bound for the baseline.
 
@@ -38,26 +38,26 @@ Claude counts (not run here: no API key in this environment).
 
 | Workflow | Tool calls | Output tokens | Tool-result tokens | Static context per turn | Cumulative input | Largest single message |
 |---|---|---|---|---|---|---|
-| TMEP, `detail=standard` | 6 | **217** | 482 | 1,968 | **16,301** | `video_plan` result (107) |
-| TMEP, `detail=minimal` | 6 | **217** | 180 | 1,968 | **15,173** | `video_plan` call (45) |
+| FRAME, `detail=standard` | 6 | **217** | 482 | 1,968 | **16,301** | `video_plan` result (107) |
+| FRAME, `detail=minimal` | 6 | **217** | 180 | 1,968 | **15,173** | `video_plan` call (45) |
 | Conventional (scripted lower bound) | 7 | 17,937 | 5,145 | 330 | 99,750 | writing the ASS file (10,449) |
 
 What this shows, for this task:
 
-- The model **writes ~83x fewer tokens** with TMEP (217 vs 17,937). Output tokens are the
+- The model **writes ~83x fewer tokens** with FRAME (217 vs 17,937). Output tokens are the
   slow and expensive part of agent loops.
-- **Cumulative input is ~6.1x lower** (16.3k vs 99.8k) even though TMEP's tool definitions
-  (~2k tokens) are re-sent every turn; that fixed cost is now TMEP's largest component.
+- **Cumulative input is ~6.1x lower** (16.3k vs 99.8k) even though FRAME's tool definitions
+  (~2k tokens) are re-sent every turn; that fixed cost is now FRAME's largest component.
 - The conventional workflow's cost scales with *content length* (transcript size, caption
-  events, graphics); TMEP's scales with the *number of decisions*.
+  events, graphics); FRAME's scales with the *number of decisions*.
 
 What it does not show:
 
 - It is one task on one synthetic clip. Longer footage widens the gap (transcript and ASS
-  grow linearly; TMEP calls do not); a trivial cut-only task would narrow it.
+  grow linearly; FRAME calls do not); a trivial cut-only task would narrow it.
 - No live LLM was run. Model quality, retries and planning tokens are not measured on
   either side. The baseline's correctness is not evaluated (its artifacts are known-good
-  because TMEP rendered them).
+  because FRAME rendered them).
 - Wall time of the conventional workflow is not reported: it would be dominated by LLM
   generation speed, which was not measured.
 

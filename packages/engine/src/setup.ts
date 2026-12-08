@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { run } from '../../media/src/exec.ts';
 import { ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { MODELS, modelStatus, installModels } from '../../media/src/models.ts';
@@ -22,7 +22,7 @@ import { DIARIZE_MODELS } from '../../media/src/diarize.ts';
 import { findPython, findWhisperCpp, resolveGgmlModel } from '../../speech/src/engines.ts';
 import { discoverFontFamilies, fontIndex, OFL_FONT_PACK, resolveFont } from '../../motion/src/fonts.ts';
 
-export const frameHome = (): string => process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame');
+export const frameHome = (): string => process.env.FRAME_HOME ?? path.join(os.homedir(), '.cache', 'frame');
 
 export interface VerifiedFile { path: string; bytes: number; sha256: string }
 export interface Download {
@@ -113,7 +113,7 @@ export async function detect(): Promise<ComponentState[]> {
   out.push({ id: 'whisper-model', group: 'speech', required: false, capability: 'model for whisper.cpp (multilingual small)', installed: !!ggml, detail: ggml ? ggml : 'no ggml model found', ...(!ggml && { downloads: [GGML_SMALL] }), licence: 'MIT' });
   const sherpa = await pyHas('sherpa_onnx, numpy');
   out.push({ id: 'sherpa-onnx', group: 'speech', required: false, capability: 'Parakeet / multilingual Whisper engine (needs Python 3.9–3.13)', installed: sherpa.ok, detail: sherpa.ok ? `sherpa_onnx + numpy importable (${sherpa.py})` : sherpa.py ? `Python found (${sherpa.py}) but sherpa_onnx/numpy missing` : 'no Python found',
-    ...(!sherpa.ok && { manual: sherpa.py ? [...(sherpa.py === homePaths().venvPython ? [] : [`${sherpa.py} -m venv "${path.join(frameHome(), 'py')}"`]), `"${homePaths().venvPython}" -m pip install sherpa-onnx==2.0.3 numpy`] : ['install Python 3.12 (python.org), then re-run tmep setup'] }), licence: 'Apache-2.0' });
+    ...(!sherpa.ok && { manual: sherpa.py ? [...(sherpa.py === homePaths().venvPython ? [] : [`${sherpa.py} -m venv "${path.join(frameHome(), 'py')}"`]), `"${homePaths().venvPython}" -m pip install sherpa-onnx==2.0.3 numpy`] : ['install Python 3.12 (python.org), then re-run frame setup'] }), licence: 'Apache-2.0' });
   for (const [id, m] of Object.entries(SPEECH_MODELS)) {
     const dir = path.join(homePaths().speech, m.dir), have = await exists(path.join(dir, path.basename(m.download.files![0]!.path)));
     out.push({ id: `speech-${id}`, group: 'speech', required: false, capability: `sherpa-onnx model: ${m.note}`, installed: have, detail: have ? dir : 'not installed', ...(!have && { downloads: [m.download] }), licence: m.download.licence });
@@ -168,7 +168,7 @@ export async function detect(): Promise<ComponentState[]> {
   // Vision: MediaPipe runtime + pinned models (Phase 5 manager).
   const mp = await pyHas('mediapipe');
   out.push({ id: 'mediapipe', group: 'vision', required: false, capability: 'subjects, faces, framing, active speaker, scene types', installed: mp.ok, detail: mp.ok ? 'mediapipe importable' : 'mediapipe for Python not found',
-    ...(!mp.ok && { manual: mp.py ? [`"${homePaths().venvPython}" -m pip install mediapipe   (≈ 580 MB with dependencies; create the venv as above first)`] : ['install Python 3.12, then re-run tmep setup'] }), licence: 'Apache-2.0' });
+    ...(!mp.ok && { manual: mp.py ? [`"${homePaths().venvPython}" -m pip install mediapipe   (≈ 580 MB with dependencies; create the venv as above first)`] : ['install Python 3.12, then re-run frame setup'] }), licence: 'Apache-2.0' });
   const ms = await modelStatus();
   const missing = ms.models.filter((m) => !m.verified);
   out.push({ id: 'vision-models', group: 'vision', required: false, capability: 'MediaPipe models (objects, faces, pose, gestures, scene, face landmarks, embeddings)', installed: !missing.length, detail: missing.length ? `${missing.length}/${ms.models.length} missing (${missing.map((m) => m.name).join(', ')})` : `${ms.models.length} verified in ${ms.dir}`,
@@ -218,8 +218,8 @@ export async function plan(only?: string[]): Promise<SetupPlan> {
   const ready = { core: all.filter((c) => c.group === 'core' || c.id === 'fonts').every((c) => c.installed), speech: speechReady(all), vision: !!all.find((c) => c.id === 'mediapipe')?.installed && !!all.find((c) => c.id === 'vision-models')?.installed };
   const degraded = all.filter((c) => !c.installed && !c.required && c.group !== 'acceleration').map((c) => `${c.id}: ${c.capability}`);
   const next: string[] = [];
-  if (!ready.core) next.push('install the required items listed with manual commands, then re-run `tmep setup`');
-  if (!ready.speech) next.push(isWin ? '`tmep setup --only speech-windows --confirm` (whisper.cpp + small model, ≈ 491 MB) — or import subtitles with `tmep transcribe <asset> --file subs.srt`' : '`tmep setup --only sherpa-onnx,speech-parakeet --confirm` after creating the Python venv — or import subtitles');
+  if (!ready.core) next.push('install the required items listed with manual commands, then re-run `frame setup`');
+  if (!ready.speech) next.push(isWin ? '`frame setup --only speech-windows --confirm` (whisper.cpp + small model, ≈ 491 MB) — or import subtitles with `frame transcribe <asset> --file subs.srt`' : '`frame setup --only sherpa-onnx,speech-parakeet --confirm` after creating the Python venv — or import subtitles');
   if (dls.length) next.push(`approve downloads with --confirm (${(downloadBytes / 1e6).toFixed(0)} MB to download, ≈ ${(diskBytes / 1e6).toFixed(0)} MB disk)`);
   return { home: frameHome(), ready, components: comps, downloadBytes, diskBytes, degraded, next };
 }
@@ -234,7 +234,7 @@ export async function download(d: Download, opts: { signal?: AbortSignal; fetchI
   const have = await fsp.stat(part).then((s) => s.size, () => 0);
   const f = opts.fetchImpl ?? fetch;
   const res = await f(d.url, { headers: have > 0 ? { Range: `bytes=${have}-` } : {}, signal: opts.signal });
-  if (!res.ok && res.status !== 206) throw new TmepError('E_DOWNLOAD', `${name}: HTTP ${res.status} from ${new URL(d.url).host}`, 'check the network or proxy, or install offline (see docs/INSTALL.md)');
+  if (!res.ok && res.status !== 206) throw new FrameError('E_DOWNLOAD', `${name}: HTTP ${res.status} from ${new URL(d.url).host}`, 'check the network or proxy, or install offline (see docs/INSTALL.md)');
   const append = res.status === 206 && have > 0;
   const ws = createWriteStream(part, { flags: append ? 'a' : 'w' });
   const reader = res.body!.getReader();
@@ -242,8 +242,8 @@ export async function download(d: Download, opts: { signal?: AbortSignal; fetchI
     for (;;) { const { done, value } = await reader.read(); if (done) break; if (!ws.write(value)) await new Promise<void>((r) => ws.once('drain', () => r())); }
   } finally { await new Promise<void>((r) => ws.end(() => r())); }
   const size = (await fsp.stat(part)).size;
-  if (d.bytes && size !== d.bytes) { if (size > d.bytes) await fsp.rm(part, { force: true }); throw new TmepError('E_DOWNLOAD', `${name}: ${size} of ${d.bytes} bytes${size > d.bytes ? ' (oversized, discarded)' : ' (incomplete; run again to resume)'}`); }
-  if (d.sha256) { const got = await sha256(part); if (got !== d.sha256) { await fsp.rm(part, { force: true }); throw new TmepError('E_DOWNLOAD', `${name}: sha256 ${got.slice(0, 12)}… does not match the pinned ${d.sha256.slice(0, 12)}…; discarded`); } }
+  if (d.bytes && size !== d.bytes) { if (size > d.bytes) await fsp.rm(part, { force: true }); throw new FrameError('E_DOWNLOAD', `${name}: ${size} of ${d.bytes} bytes${size > d.bytes ? ' (oversized, discarded)' : ' (incomplete; run again to resume)'}`); }
+  if (d.sha256) { const got = await sha256(part); if (got !== d.sha256) { await fsp.rm(part, { force: true }); throw new FrameError('E_DOWNLOAD', `${name}: sha256 ${got.slice(0, 12)}… does not match the pinned ${d.sha256.slice(0, 12)}…; discarded`); } }
   await fsp.rename(part, final);
   return final;
 }
@@ -265,10 +265,10 @@ export async function extract(file: string, d: Download): Promise<void> {
     const r = d.extract === 'zip'
       ? (isWin ? await run('powershell', ['-NoProfile', '-Command', `Expand-Archive -Force -LiteralPath '${file}' -DestinationPath '${stage}'`], { timeoutMs: 600000 }) : await run('unzip', ['-o', '-q', file, '-d', stage], { timeoutMs: 600000 }))
       : await run('tar', ['-xjf', file, '-C', stage], { timeoutMs: 1800000 });
-    if (r.code !== 0) throw new TmepError('E_DOWNLOAD', `could not extract ${path.basename(file)}`, 'the archive is kept; run setup again, or extract it manually into ' + dir, r.stderr.slice(-500));
+    if (r.code !== 0) throw new FrameError('E_DOWNLOAD', `could not extract ${path.basename(file)}`, 'the archive is kept; run setup again, or extract it manually into ' + dir, r.stderr.slice(-500));
     for (const f of d.files ?? []) {
       const got = await sha256(path.join(stage, f.path)).catch(() => '');
-      if (got !== f.sha256) throw new TmepError('E_DOWNLOAD', `${f.path}: checksum mismatch after extraction`, 'nothing was installed; run setup again');
+      if (got !== f.sha256) throw new FrameError('E_DOWNLOAD', `${f.path}: checksum mismatch after extraction`, 'nothing was installed; run setup again');
     }
     for (const e of await fsp.readdir(stage)) {
       const target = path.join(dir, e);
@@ -295,7 +295,7 @@ export async function install(only: string[], opts: { confirm?: boolean; signal?
       else if (d.unpinned) {
         // Not pinned: check it is a ggml model at all, then record the hash that was received.
         const fh = await fsp.open(file, 'r'); const b = Buffer.alloc(4); await fh.read(b, 0, 4, 0); await fh.close();
-        if (!['lmgg', 'ggml', 'GGUF'].includes(b.toString('latin1'))) { await fsp.rm(file, { force: true }); throw new TmepError('E_DOWNLOAD', `${path.basename(file)} is not a ggml model; discarded`); }
+        if (!['lmgg', 'ggml', 'GGUF'].includes(b.toString('latin1'))) { await fsp.rm(file, { force: true }); throw new FrameError('E_DOWNLOAD', `${path.basename(file)} is not a ggml model; discarded`); }
         await fsp.writeFile(`${file}.sha256`, `${await sha256(file)}  ${path.basename(file)}  (unpinned: recorded on download)\n`);
       }
     }

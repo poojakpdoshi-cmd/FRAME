@@ -3,7 +3,7 @@
  * All engines are reduced to: words [{w, s, e, p?}] in source seconds.
  */
 import type { Word } from '../../core/src/index.ts';
-import { TmepError, r2 } from '../../core/src/index.ts';
+import { FrameError, r2 } from '../../core/src/index.ts';
 
 export interface Transcript {
   v: 1;
@@ -18,7 +18,7 @@ export interface Transcript {
 
 export function makeTranscript(engine: string, lang: string, words: Word[], extra: { model?: string; approx?: boolean } = {}): Transcript {
   if (words.some(w => !Number.isFinite(w.s) || !Number.isFinite(w.e) || w.s < 0 || w.e <= w.s))
-    throw new TmepError('E_INPUT', 'transcript contains invalid word timestamps');
+    throw new FrameError('E_INPUT', 'transcript contains invalid word timestamps');
   const clean = words
     .map((w) => ({ ...w, w: w.w.trim(), s: r2(w.s, 3), e: r2(Math.max(w.e, w.s + 0.01), 3) }))
     .filter((w) => w.w.length > 0)
@@ -26,7 +26,7 @@ export function makeTranscript(engine: string, lang: string, words: Word[], extr
   // Enforce monotonic, non-overlapping word times (engines occasionally overlap).
   for (let i = 1; i < clean.length; i++) {
     const prev = clean[i - 1]!;
-    if (clean[i]!.s <= prev.s) throw new TmepError('E_INPUT', 'transcript contains simultaneous word starts; realignment required');
+    if (clean[i]!.s <= prev.s) throw new FrameError('E_INPUT', 'transcript contains simultaneous word starts; realignment required');
     if (clean[i]!.s < prev.e) prev.e = clean[i]!.s;
   }
   return { v: 1, engine, model: extra.model, lang, approx: extra.approx ?? false, words: clean, createdAt: new Date().toISOString() };
@@ -64,7 +64,7 @@ export function parseWhisperCppJson(json: string | Buffer | WcppJson): { lang: s
   const j: WcppJson = raw ? JSON.parse(json.toString('latin1')) : typeof json === 'string' ? JSON.parse(json) : json;
   const dec = (s: string) => (raw && !/[^\x00-\xff]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s);
   const atrim = (s: string) => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
-  if (!Array.isArray(j.transcription)) throw new TmepError('E_ENGINE_FAILED', 'whisper.cpp JSON has no transcription array');
+  if (!Array.isArray(j.transcription)) throw new FrameError('E_ENGINE_FAILED', 'whisper.cpp JSON has no transcription array');
   const words: Word[] = [];
   let approx = false;
   for (const seg of j.transcription) {
@@ -149,14 +149,14 @@ export function spreadWords(text: string, s: number, e: number): Word[] {
 // ---------- faster-whisper helper output ----------
 export function parseFasterWhisperJson(json: string): { lang: string; words: Word[] } {
   const j = JSON.parse(json) as { language?: string; words?: { w: string; s: number; e: number; p?: number }[] };
-  if (!Array.isArray(j.words)) throw new TmepError('E_ENGINE_FAILED', 'faster-whisper helper returned no words');
+  if (!Array.isArray(j.words)) throw new FrameError('E_ENGINE_FAILED', 'faster-whisper helper returned no words');
   return { lang: j.language ?? 'und', words: j.words.map((w) => ({ w: w.w, s: w.s, e: w.e, p: w.p })) };
 }
 
 // ---------- subtitle / JSON import ----------
 const tc = (s: string): number => {
   const m = /(?:(\d+):)?(\d+):(\d+)[.,](\d+)/.exec(s.trim());
-  if (!m) throw new TmepError('E_INPUT', `bad timecode "${s}"`);
+  if (!m) throw new FrameError('E_INPUT', `bad timecode "${s}"`);
   return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(`0.${m[4]}`);
 };
 
@@ -181,7 +181,7 @@ export function parseSubtitles(text: string): Word[] {
 
 /**
  * Generic JSON import. Accepts:
- *  - {words:[{w|word|text, s|start, e|end}]}            (TMEP / WhisperX-like)
+ *  - {words:[{w|word|text, s|start, e|end}]}            (FRAME / WhisperX-like)
  *  - {segments:[{start,end,text,words?:[{word,start,end}]}]}  (openai-whisper / faster-whisper dumps)
  *  - whisper.cpp -ojf output
  */
@@ -209,7 +209,7 @@ export function parseTranscriptJson(text: string): { words: Word[]; lang?: strin
     }
     return { words, lang: j.language as string | undefined, approx };
   }
-  throw new TmepError('E_INPUT', 'unrecognized transcript JSON', 'expected {words:[...]}, {segments:[...]} or whisper.cpp -ojf output');
+  throw new FrameError('E_INPUT', 'unrecognized transcript JSON', 'expected {words:[...]}, {segments:[...]} or whisper.cpp -ojf output');
 }
 
 export function transcriptText(words: Word[]): string {

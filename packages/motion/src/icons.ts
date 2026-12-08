@@ -1,5 +1,5 @@
 /**
- * Original vector icon set (authored for TMEP, MIT licensed with the project).
+ * Original vector icon set (authored for FRAME, MIT licensed with the project).
  * Icons are ASS drawing commands in a 100x100 box centred on (0,0), built from
  * primitives. libass fills with the non-zero rule: overlaps fill, reversed contours
  * (hole=true) cut holes.

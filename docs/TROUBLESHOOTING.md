@@ -1,11 +1,11 @@
 # Troubleshooting
 
-Run `node bin/tmep.js setup` first: it names what is missing and the exact command to fix it.
+Run `node bin/frame.js setup` first: it names what is missing and the exact command to fix it.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `E_ENGINE_MISSING: no local speech engine installed` | no speech engine is installed (FRAME doesn't bundle one) | `tmep setup` → Windows `--only speech-windows --confirm`; or import subtitles: `tmep transcribe v1 --file subs.srt` |
-| `E_ENGINE_FAILED: sherpa-onnx failed` | Python packages missing (sherpa-onnx, numpy) | `tmep setup --only sherpa-onnx` prints the pip command for FRAME's venv |
+| `E_ENGINE_MISSING: no local speech engine installed` | no speech engine is installed (FRAME doesn't bundle one) | `frame setup` → Windows `--only speech-windows --confirm`; or import subtitles: `frame transcribe v1 --file subs.srt` |
+| `E_ENGINE_FAILED: sherpa-onnx failed` | Python packages missing (sherpa-onnx, numpy) | `frame setup --only sherpa-onnx` prints the pip command for FRAME's venv |
 | `E_FFMPEG_MISSING` | FFmpeg not on PATH | install it (see INSTALL.md) and open a new terminal, or set `FRAME_FFMPEG` / `FRAME_FFPROBE` |
 | Captions not burned although requested | transcript from an unverified engine or approximate timing | review the transcript or import subtitles; the production's `ask` list says which |
 | `E_DOWNLOAD ... incomplete; run again to resume` | interrupted download | run the same command again; it resumes |

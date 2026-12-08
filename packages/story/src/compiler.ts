@@ -1,5 +1,5 @@
 import {
-  arr, bool, num, obj, oneOf, str, union, formatIssues, TmepError,
+  arr, bool, num, obj, oneOf, str, union, formatIssues, FrameError,
   visualSceneSchema, type Infer, type Ratio, type VisualScene, RATIOS,
 } from '../../core/src/index.ts';
 import { canvasModule, wrapMeasuredText } from '../../motion/src/vector.ts';
@@ -140,7 +140,7 @@ export function compileIntent(raw: unknown, defaults: { ratio?: Ratio; captionPo
   }
   const parsed = compileIntentSchema.parse(raw);
   if (!parsed.ok) {
-    throw new TmepError('E_INPUT', `invalid compile intent: ${formatIssues(parsed.issues)}`);
+    throw new FrameError('E_INPUT', `invalid compile intent: ${formatIssues(parsed.issues)}`);
   }
   const inp = parsed.value;
   const ratio: Ratio = inp.ratio ?? defaults.ratio ?? '9:16';
@@ -170,16 +170,16 @@ export function compileIntent(raw: unknown, defaults: { ratio?: Ratio; captionPo
   }
 
   if (inp.kind === 'product_demo' && !inp.asset) {
-    throw new TmepError('E_INPUT', 'product_demo requires an imported image asset id');
+    throw new FrameError('E_INPUT', 'product_demo requires an imported image asset id');
   }
   if ((inp.kind === 'sports_stat' || inp.kind === 'animated_data_viz') && !inp.chart) {
-    throw new TmepError('E_INPUT', `${inp.kind} requires a chart specification`);
+    throw new FrameError('E_INPUT', `${inp.kind} requires a chart specification`);
   }
   if (inp.kind === 'diagram' && (!inp.steps || inp.steps.length < 2)) {
-    throw new TmepError('E_INPUT', 'diagram requires 2-4 steps');
+    throw new FrameError('E_INPUT', 'diagram requires 2-4 steps');
   }
   if (inp.kind === 'sports_highlights' && (!inp.events || !inp.events.length)) {
-    throw new TmepError('E_INPUT', 'sports_highlights requires supplied event timestamps (events[])');
+    throw new FrameError('E_INPUT', 'sports_highlights requires supplied event timestamps (events[])');
   }
 
   // Available safe content box in normalized coordinates
@@ -405,7 +405,7 @@ export function compileIntent(raw: unknown, defaults: { ratio?: Ratio; captionPo
   };
   const checked = visualSceneSchema.parse(rawSpec);
   if (!checked.ok) {
-    throw new TmepError('E_INTERNAL', `compiled scene invalid: ${formatIssues(checked.issues)}`);
+    throw new FrameError('E_INTERNAL', `compiled scene invalid: ${formatIssues(checked.issues)}`);
   }
   const spec = checked.value;
   const ops: Record<string, unknown>[] = [{ op: 'scene', spec }];

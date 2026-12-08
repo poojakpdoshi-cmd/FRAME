@@ -4,25 +4,25 @@
  * Makes `fs.promises.rename` fail with a Windows-style sharing violation for job-record writes,
  * deterministically, so the behaviour can be tested on every OS:
  *
- *   TMEP_FAULT_RENAME="<state>:<count>:<code>"
+ *   FRAME_FAULT_RENAME="<state>:<count>:<code>"
  *     state  job state in the record being written ("done", "error", "cancelled", "running", "any")
  *     count  how many matching renames fail ("all" = every one)
  *     code   errno code to raise (default EPERM)
  *
- *   TMEP_FAULT_READ="<count>:<code>"
+ *   FRAME_FAULT_READ="<count>:<code>"
  *     makes the first <count> `fs.promises.readFile` calls on a job record fail (e.g. EBUSY)
  *
- *   TMEP_FAULT_BLIND="<skip>:<ms>:<code>"
+ *   FRAME_FAULT_BLIND="<skip>:<ms>:<code>"
  *     after <skip> successful matching calls (e.g. the API's own read when a render starts),
  *     every read of a job record and every check (access/stat/readFile) of a cancel marker fails
  *     for <ms>: the owner's cancel poll is blind for a fixed time window, independent of retries
  *
- *   TMEP_FAULT_HOLD="cancel-write:<gate file>"   (deterministic interleaving for cancellation races)
+ *   FRAME_FAULT_HOLD="cancel-write:<gate file>"   (deterministic interleaving for cancellation races)
  *     writes of a job record (rename) and the publishing of a cancel marker (rename onto it or
  *     writeFile straight to it) in THIS process wait until <gate file> exists, so a canceller's
  *     write lands exactly when the test lets it, whatever the speed of the machine
  *
- *   TMEP_FAULT_CANCEL="<step>:<count>:<code>"   (failures while a cancel request is being delivered)
+ *   FRAME_FAULT_CANCEL="<step>:<count>:<code>"   (failures while a cancel request is being delivered)
  *     The first <count> ("all" = every one) matching calls fail with <code> (default EPERM).
  *     step "publish": the call that makes the marker `<id>.cancel` visible to the owner fails
  *                     before it touches the disk, by whichever primitive the implementation uses
@@ -34,8 +34,8 @@
  *     Matching is by path, not by syscall, so the injection keeps firing if the way the marker
  *     is written changes.
  *
- *   TMEP_FAULT_LOG="<file>"
- *     every fault injected by TMEP_FAULT_RENAME / TMEP_FAULT_CANCEL / TMEP_FAULT_HOLD appends one
+ *   FRAME_FAULT_LOG="<file>"
+ *     every fault injected by FRAME_FAULT_RENAME / FRAME_FAULT_CANCEL / FRAME_FAULT_HOLD appends one
  *     line "<kind> <code> <file name>" (kind: rename | cancel-publish | cancel-write | hold; for
  *     a hold, <code> is what was held, logged when the wait starts). Tests assert on it: an
  *     injection that never fires proves nothing.
@@ -44,13 +44,13 @@
  */
 import { promises as fsp, readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 
-const logFile = process.env.TMEP_FAULT_LOG;
+const logFile = process.env.FRAME_FAULT_LOG;
 /** Record an injected fault (synchronously: the process may die right after). */
 function hit(kind: string, code: string, file: unknown): void {
   if (logFile) appendFileSync(logFile, `${kind} ${code} ${String(file).split(/[\\/]/).pop()}\n`);
 }
 
-const spec = process.env.TMEP_FAULT_RENAME;
+const spec = process.env.FRAME_FAULT_RENAME;
 if (spec) {
   const [state = 'any', countS = '1', code = 'EPERM'] = spec.split(':');
   let left = countS === 'all' ? Infinity : Number(countS);
@@ -77,7 +77,7 @@ if (spec) {
   }) as typeof fsp.rename;
 }
 
-const readSpec = process.env.TMEP_FAULT_READ;
+const readSpec = process.env.FRAME_FAULT_READ;
 if (readSpec) {
   const [countS = '1', code = 'EBUSY'] = readSpec.split(':');
   let left = countS === 'all' ? Infinity : Number(countS);
@@ -94,7 +94,7 @@ if (readSpec) {
   }) as typeof fsp.readFile;
 }
 
-const blindSpec = process.env.TMEP_FAULT_BLIND;
+const blindSpec = process.env.FRAME_FAULT_BLIND;
 if (blindSpec) {
   const [skipS = '0', msS = '3000', code = 'EBUSY'] = blindSpec.split(':');
   let skipLeft = Number(skipS);
@@ -118,12 +118,12 @@ if (blindSpec) {
   }
 }
 
-const holdSpec = process.env.TMEP_FAULT_HOLD;
+const holdSpec = process.env.FRAME_FAULT_HOLD;
 if (holdSpec) {
   const sep = holdSpec.indexOf(':'); // the gate path may itself contain ':' (C:\...)
   const what = holdSpec.slice(0, sep);
   const gate = holdSpec.slice(sep + 1);
-  if (what !== 'cancel-write' || !gate) throw new Error(`TMEP_FAULT_HOLD: expected "cancel-write:<gate file>", got "${holdSpec}"`);
+  if (what !== 'cancel-write' || !gate) throw new Error(`FRAME_FAULT_HOLD: expected "cancel-write:<gate file>", got "${holdSpec}"`);
   const rec = /[\\/]jobs[\\/]j[0-9a-z]+\.json$/i;
   const marker = /[\\/]jobs[\\/]j[0-9a-z]+\.cancel$/i;
   const wrap = (name: 'rename' | 'writeFile', target: (args: unknown[]) => unknown, match: RegExp[]) => {
@@ -142,11 +142,11 @@ if (holdSpec) {
   wrap('writeFile', (a) => a[0], [marker]);
 }
 
-const cancelSpec = process.env.TMEP_FAULT_CANCEL;
+const cancelSpec = process.env.FRAME_FAULT_CANCEL;
 if (cancelSpec) {
   const [step = '', countS = '1', code = 'EPERM'] = cancelSpec.split(':');
   // a misspelt step must not turn into an injection that silently does nothing
-  if (step !== 'publish' && step !== 'write') throw new Error(`TMEP_FAULT_CANCEL: unknown step "${step}" (publish | write)`);
+  if (step !== 'publish' && step !== 'write') throw new Error(`FRAME_FAULT_CANCEL: unknown step "${step}" (publish | write)`);
   let left = countS === 'all' ? Infinity : Number(countS);
   const marker = /[\\/]jobs[\\/]j[0-9a-z]+\.cancel$/i;
   const markerOrTemp = /[\\/]jobs[\\/]j[0-9a-z]+\.cancel(\.[^\\/]+\.tmp)?$/i;

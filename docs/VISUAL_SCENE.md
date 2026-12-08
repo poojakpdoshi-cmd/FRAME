@@ -1,12 +1,12 @@
 # Visual Scene V1
 
-A scene is a structured overlay on an existing TMEP timeline. The planning agent supplies the composition, source assets and timing. TMEP checks the plan, then uses its existing FFmpeg graph and ASS/libass compositor for rendering and caching.
+A scene is a structured overlay on an existing FRAME timeline. The planning agent supplies the composition, source assets and timing. FRAME checks the plan, then uses its existing FFmpeg graph and ASS/libass compositor for rendering and caching.
 
 ## Apply a structured plan
 
-1. Use `tmep help scene` or `video_help {"topic":"scene"}` to obtain the current schema.
-2. The adapter accepts `{ "op": "scene", "spec": … }` from any agent. For a TMEP Editorial Director plan, use the approved range or narration cue to fill `at`, `offset` and `duration`, then supply explicit layer geometry and keyframes. The existing editorial `action` prose needs this authoring step. Import any stills or video first and use the returned asset IDs.
-3. Pass the following shape inside the `video_edit` ops array or with `tmep edit --json`. Inspect the revision and use a short range preview. Use the returned scene ID with `remove` to replace it or use revision history to undo.
+1. Use `frame help scene` or `video_help {"topic":"scene"}` to obtain the current schema.
+2. The adapter accepts `{ "op": "scene", "spec": … }` from any agent. For a FRAME Editorial Director plan, use the approved range or narration cue to fill `at`, `offset` and `duration`, then supply explicit layer geometry and keyframes. The existing editorial `action` prose needs this authoring step. Import any stills or video first and use the returned asset IDs.
+3. Pass the following shape inside the `video_edit` ops array or with `frame edit --json`. Inspect the revision and use a short range preview. Use the returned scene ID with `remove` to replace it or use revision history to undo.
 
 ```json
 {
@@ -31,7 +31,7 @@ A scene is a structured overlay on an existing TMEP timeline. The planning agent
 
 ## Timing and geometry
 
-- `at` is timeline seconds or a TMEP anchor such as `@phrase#2`, `@phrase^end` or `w:42`. `offset` is a signed correction in seconds. Narration cues resolve against the current edited transcript, so a cut that removes an anchor requires updating or removing the scene. Check approximate transcript times by ear.
+- `at` is timeline seconds or a FRAME anchor such as `@phrase#2`, `@phrase^end` or `w:42`. `offset` is a signed correction in seconds. Narration cues resolve against the current edited transcript, so a cut that removes an anchor requires updating or removing the scene. Check approximate transcript times by ear.
 - Layer `start` and optional `end` are scene-local seconds. Layer keys use active-layer time after stagger. Camera keys use scene time. Keys use `x`, `y` offsets, uniform scale `s`, rotation `r` in degrees, and layer opacity `o`. A key's easing controls arrival. Values hold outside each property's key range. A group's translation and opacity inherit through its parent chain. Stagger offsets direct layers in their listed order.
 - Layer center and size are fractions of frame width and height. Camera offsets also use frame fractions. Camera rotation and zoom pivot around the frame center. Draw order follows the layer list within the scene. Scene `z` orders the scene relative to other overlays. Existing captions and shared ASS presets retain their top-layer behavior.
 - Text uses reusable color, font role and font size in reference pixels. Shapes include rectangles, ellipses and polygons with points expressed as fractions of their box. Image and video layers require imported assets and fit inside their box. Video `in` selects source seconds. Overlay audio is excluded.
@@ -67,9 +67,9 @@ V1 uses a 2D scene camera. Isometric views can be authored with polygons. It has
 
 ## Preview and diagnostics
 
-`tmep render --scene scene3 --range 0.4,1.8` previews a scene-relative interval at half resolution. Omit the range to preview the whole scene. The corresponding MCP call is `video_render {"scene":"scene3","range":[0.4,1.8]}`. Both use normal project composition, with the existing unit cache. The returned `span` gives the actual timeline interval at standard or debug detail. It can be wider than the requested interval because cached video units are indivisible.
+`frame render --scene scene3 --range 0.4,1.8` previews a scene-relative interval at half resolution. Omit the range to preview the whole scene. The corresponding MCP call is `video_render {"scene":"scene3","range":[0.4,1.8]}`. Both use normal project composition, with the existing unit cache. The returned `span` gives the actual timeline interval at standard or debug detail. It can be wider than the requested interval because cached video units are indivisible.
 
-`tmep inspect scenes --scene scene3` reports findings for a saved scene. Omit the ID for all saved scenes, or use `tmep inspect scenes --spec '<scene JSON>'` to validate a draft against the current timeline before editing. MCP uses `video_inspect` with `what:"scenes"` and either `scene` or `spec`. Diagnostics are read-only.
+`frame inspect scenes --scene scene3` reports findings for a saved scene. Omit the ID for all saved scenes, or use `frame inspect scenes --spec '<scene JSON>'` to validate a draft against the current timeline before editing. MCP uses `video_inspect` with `what:"scenes"` and either `scene` or `spec`. Diagnostics are read-only.
 
 ```json
 {"ok":false,"issues":[{"code":"collision","severity":"error","scene":"draft","layers":["panel","label"],"t":1.2,"msg":"label and panel: collision at 1.200s"}],"truncated":false}

@@ -8,7 +8,7 @@ import { promises as fsp, mkdtempSync, mkdirSync, existsSync, readFileSync, read
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
-import { Project, TmepError } from '../../core/src/index.ts';
+import { Project, FrameError } from '../../core/src/index.ts';
 import { startJob, waitJob, readJob, cancelJob, jobView } from '../src/jobs.ts';
 
 const realRename = fsp.rename;
@@ -31,7 +31,7 @@ function failTerminalWrites(): void {
 const heartbeat = (p: Project, id: string) => p.jobPath(id).replace(/\.json$/, '.alive');
 
 test('normal jobs: terminal state on disk before the job resolves; no persistErr in the view', async () => {
-  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-jobs-')), { create: true });
+  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-jobs-')), { create: true });
   const j = await startJob(p, 'test', 1, {}, async () => ({ out: 'x.mp4' }));
   const done = await waitJob(p, j.id, 30);
   assert.equal(done.state, 'done');
@@ -42,7 +42,7 @@ test('normal jobs: terminal state on disk before the job resolves; no persistErr
 });
 
 test('terminal write keeps failing: reported in-process, never "interrupted" here, self-heals once writes work', async () => {
-  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-jobs-')), { create: true });
+  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-jobs-')), { create: true });
   failTerminalWrites();
   const warnings: string[] = [];
   const onWarn = (w: Error) => warnings.push(w.message);
@@ -80,7 +80,7 @@ test('cross-process cancel writes only a marker: the job record is never modifie
   const { writeFileSync } = await import('node:fs');
   const owner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); // a live "other process"
   try {
-    const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-jobs-')), { create: true });
+    const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-jobs-')), { create: true });
     const id = 'jxproc01';
     const rec = { id, kind: 'render', state: 'running', progress: 0.5, phase: 'video', rev: 1, opts: {}, started: new Date().toISOString(), pid: owner.pid, host: os.hostname() };
     const { mkdirSync } = await import('node:fs');
@@ -109,14 +109,14 @@ test('cross-process cancel writes only a marker: the job record is never modifie
 test('the owner honours a marker and a legacy `cancel: true` record; markers are removed when the job ends', async () => {
   const { writeFileSync } = await import('node:fs');
   for (const legacy of [false, true]) {
-    const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-jobs-')), { create: true });
+    const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-jobs-')), { create: true });
     let id = '';
     const j = await startJob(p, 'test', 1, {}, (signal) => new Promise((_, reject) => {
       // a long job without progress writes; only the poll can stop it
       const t = setTimeout(() => reject(new Error('not cancelled within 10 s')), 10_000);
       signal.addEventListener('abort', () => {
         clearTimeout(t);
-        reject(new TmepError('E_CANCELLED', 'cancelled'));
+        reject(new FrameError('E_CANCELLED', 'cancelled'));
       });
     }));
     id = j.id;
@@ -178,7 +178,7 @@ function tearMarkerWrites(code: string): { attempts: number } {
 /** A job record that says `running`, owned by another live process (fresh heartbeat). */
 async function foreignRunningJob(): Promise<{ p: Project; id: string; record: string; stop: () => void }> {
   const owner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
-  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-jobs-')), { create: true });
+  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-jobs-')), { create: true });
   const id = 'jxproc02';
   mkdirSync(path.dirname(p.jobPath(id)), { recursive: true });
   const record = JSON.stringify({ id, kind: 'render', state: 'running', progress: 0.5, phase: 'video', rev: 1, opts: {}, started: new Date().toISOString(), pid: owner.pid, host: os.hostname() });
@@ -216,7 +216,7 @@ test('cancel marker: a failure that persists is an error after bounded retries, 
     let returned: unknown;
     await assert.rejects(
       async () => (returned = await cancelJob(p, id)),
-      (e: unknown) => e instanceof TmepError && e.code === 'E_IO' && /not delivered/.test(e.message) && e.message.includes('EBUSY') && !!e.hint,
+      (e: unknown) => e instanceof FrameError && e.code === 'E_IO' && /not delivered/.test(e.message) && e.message.includes('EBUSY') && !!e.hint,
     );
     assert.equal(returned, undefined, 'no job view (no `cancel: true`) is returned');
     assert.equal(c.attempts, 16, 'bounded retry budget');
@@ -237,7 +237,7 @@ test('cancel marker: non-transient errors are not retried', async () => {
   const { p, id, stop } = await foreignRunningJob();
   try {
     const c = failMarkerPublish(Infinity, 'ENOSPC');
-    await assert.rejects(cancelJob(p, id), (e: unknown) => e instanceof TmepError && e.code === 'E_IO' && e.message.includes('ENOSPC'));
+    await assert.rejects(cancelJob(p, id), (e: unknown) => e instanceof FrameError && e.code === 'E_IO' && e.message.includes('ENOSPC'));
     assert.equal(c.attempts, 1);
     assert.deepEqual(cancelFiles(p, id), []);
   } finally {
@@ -249,7 +249,7 @@ test('cancel marker: a write that dies half-way leaves no marker behind (a faile
   const { p, id, stop } = await foreignRunningJob();
   try {
     const c = tearMarkerWrites('ENOSPC');
-    await assert.rejects(cancelJob(p, id), (e: unknown) => e instanceof TmepError && e.code === 'E_IO' && /not delivered/.test(e.message));
+    await assert.rejects(cancelJob(p, id), (e: unknown) => e instanceof FrameError && e.code === 'E_IO' && /not delivered/.test(e.message));
     assert.ok(c.attempts >= 1, 'the injection fired');
     // the owner takes the marker's existence as the request, so a torn one must not exist at all
     assert.deepEqual(cancelFiles(p, id), [], 'neither a truncated marker nor a temp file');
@@ -259,14 +259,14 @@ test('cancel marker: a write that dies half-way leaves no marker behind (a faile
 });
 
 test('the owner reacts only to the marker itself: stray temp files of a cancel request are ignored', async () => {
-  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-jobs-')), { create: true });
+  const p = await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-jobs-')), { create: true });
   let aborted = false;
   const j = await startJob(p, 'test', 1, {}, (signal) => new Promise((_, reject) => {
     const t = setTimeout(() => reject(new Error('not cancelled within 15 s')), 15_000);
     signal.addEventListener('abort', () => {
       aborted = true;
       clearTimeout(t);
-      reject(new TmepError('E_CANCELLED', 'cancelled'));
+      reject(new FrameError('E_CANCELLED', 'cancelled'));
     });
   }));
   // what a canceller killed mid-write leaves behind: a (truncated) temp file, never the marker

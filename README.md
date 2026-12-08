@@ -1,8 +1,8 @@
-# FRAME — Footage Reasoning and Agent-driven Media Editing
+## FRAME — Footage Reasoning and Agent-driven Media Editing
 
 > **Product Identity**: **FRAME** (*Footage Reasoning and Agent-driven Media Editing*, formerly TMEP).
 > **Internal Protocol**: **Token-Minimal Editing Protocol (`tmep/1`)**.
-> Both `frame` / `frame-mcp` and legacy `tmep` / `tmep-mcp` commands and `.tmep/` project directories are supported for full backward compatibility.
+> The `frame` / `frame-mcp` commands are the current names; the old `tmep` / `tmep-mcp` commands still work, and existing `.tmep/` project folders open unchanged.
 
 See [AGENTS.md](AGENTS.md), [INSTRUCTIONS.md](INSTRUCTIONS.md), [QUALITY_STANDARDS.md](QUALITY_STANDARDS.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ROADMAP.md](ROADMAP.md) for canonical agent instructions and quality gates.
 
@@ -43,8 +43,8 @@ see [docs/phase-10/PROGRESS.md](docs/phase-10/PROGRESS.md).
 Import a reference reel and inspect **candidate hard cuts** and shot pacing:
 
 ```bash
-tmep import reference.mp4
-tmep reference v1 --maxSeconds 120
+frame import reference.mp4
+frame reference v1 --maxSeconds 120
 ```
 
 Agents can call `video_import` and then `video_reference {"asset":"v1"}`. Results are cached by video content hash
@@ -100,9 +100,9 @@ with libass and libx264 (the default builds from gyan.dev/BtbN on Windows, Homeb
 macOS and most Linux distros qualify).
 
 ```bash
-git clone https://github.com/<you>/tmep && cd tmep
-node bin/tmep.js setup             # readiness plan: what is installed, what is missing, sizes (no downloads)
-node bin/tmep.js doctor            # checks FFmpeg filters/encoders and speech engines
+git clone https://github.com/<you>/FRAME && cd FRAME
+node bin/frame.js setup             # readiness plan: what is installed, what is missing, sizes (no downloads)
+node bin/frame.js doctor            # checks FFmpeg filters/encoders and speech engines
 node examples/demo/demo.ts         # no footage needed: synthesizes a clip and renders a reel
 ```
 
@@ -110,8 +110,8 @@ Windows:
 
 ```powershell
 winget install OpenJS.NodeJS.LTS Gyan.FFmpeg
-git clone https://github.com/<you>/tmep; cd tmep
-node bin\tmep.js doctor
+git clone https://github.com/<you>/FRAME; cd FRAME
+node bin\frame.js doctor
 node examples\demo\demo.ts
 ```
 
@@ -120,17 +120,17 @@ the TypeScript compiler and Node types for development.
 
 ### Speech-to-text (optional, local)
 
-FRAME doesn't bundle a speech engine. `node bin/tmep.js setup` shows the options with sizes and licences.
+FRAME doesn't bundle a speech engine. `node bin/frame.js setup` shows the options with sizes and licences.
 On Windows, `setup --only speech-windows --confirm` installs whisper.cpp + a multilingual model without Python.
 With Python, Parakeet (English) or Whisper turbo (multilingual) install into FRAME's own venv. You can always
-import subtitles: `tmep transcribe v1 --file subs.srt`. Details: [docs/INSTALL.md](docs/INSTALL.md).
+import subtitles: `frame transcribe v1 --file subs.srt`. Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Batch local transcription
 
 Pre-hackathon development, November 16, 2026. After importing your clips, run one command from the repository root.
 
 ```powershell
-node bin/tmep.js transcribe-batch v1 a1 a2 -p "./my project" --engine whisper.cpp --lang en
+node bin/frame.js transcribe-batch v1 a1 a2 -p "./my project" --engine whisper.cpp --lang en
 ```
 
 The command emits one JSON manifest with asset IDs, durations, languages, up to eight source-time speech spans per asset, and up to three deterministic keywords. `tr` points to the full word-level JSON relative to the project. Use `--detail debug` for all spans and engine diagnostics, or `inspect transcript --asset v1 --words` for word-level inspection. `approx: true` marks transcripts containing reconstructed timing.
@@ -147,7 +147,7 @@ On two synthetic speech clips on Windows with Whisper.cpp 1.8.3 and GGML base, t
 Add the MCP server (paths absolute). Claude Code:
 
 ```bash
-claude mcp add --transport stdio tmep --env TMEP_PROJECT=/path/to/my-reel -- node /path/to/tmep/bin/tmep-mcp.js
+claude mcp add --transport stdio frame --env FRAME_PROJECT=/path/to/my-reel -- node /path/to/FRAME/bin/frame-mcp.js
 ```
 
 Then ask: *"Edit raw.mp4 into a professional 30-second Instagram reel with animated
@@ -159,7 +159,7 @@ and [examples/mcp-configs](examples/mcp-configs).
 ## Use it from the CLI
 
 ```bash
-T="node bin/tmep.js -p my-reel"
+T="node bin/frame.js -p my-reel"
 $T init
 $T import raw.mp4 music.mp3                     # -> v1, a1
 $T transcribe v1 --lang auto                    # or --file subs.srt
@@ -171,7 +171,7 @@ $T render                                       # reuses unchanged segments
 $T undo                                         # back to the previous revision
 ```
 
-`tmep help ops|anchors|presets|templates|sfx|icons|captions` prints references.
+`frame help ops|anchors|presets|templates|sfx|icons|captions` prints references.
 
 ## How it works
 
@@ -238,9 +238,9 @@ own licenses and are not bundled.
 Supply an imported reference asset to the existing planner:
 
 ```bash
-tmep import narration.mp4 reference.mp4
-tmep transcribe v1 --file measured-words.json
-tmep plan --src v1 --reference v2
+frame import narration.mp4 reference.mp4
+frame transcribe v1 --file measured-words.json
+frame plan --src v1 --reference v2
 ```
 
 MCP: `video_plan {"src":"v1","reference":"v2"}`. No extra planning tool or timestamp payload is needed. The engine reuses cached reference analysis. See [reference planning rules and limitations](docs/REFERENCE_PLANNING.md).

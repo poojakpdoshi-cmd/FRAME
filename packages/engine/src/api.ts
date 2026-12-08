@@ -1,5 +1,5 @@
 /**
- * TMEP engine facade: the single API used by both the MCP server and the CLI.
+ * FRAME engine facade: the single API used by both the MCP server and the CLI.
  * Every function takes a small input object, does the heavy work locally, persists
  * results to the project, and returns a compact, detail-shaped object.
  */
@@ -31,8 +31,8 @@ import {
   type Timeline,
   type Word,
   type Asset,
-  TmepError,
-  asTmepError,
+  FrameError,
+  asFrameError,
   shape,
   mediaHash,
   hashOf,
@@ -128,10 +128,10 @@ export async function verifyReviewEvidence(
   const actor = ctx.actor ?? 'agent';
   const kind: ReviewerKind = raw.reviewerKind === 'human' || raw.reviewerKind === 'independent-critic' ? raw.reviewerKind : 'agent-self-review';
   if (actor === 'agent' && kind === 'human') {
-    throw new TmepError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
+    throw new FrameError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
   }
   if (kind === 'independent-critic' && ctx.reviewAuthority !== 'independent-critic') {
-    throw new TmepError('E_SECURITY', 'independent critic review requires trusted host attestation; a reviewerKind request alone cannot establish independence');
+    throw new FrameError('E_SECURITY', 'independent critic review requires trusted host attestation; a reviewerKind request alone cannot establish independence');
   }
   const verified: InspectedFrameEvidence[] = [];
   for (const item of raw.inspectedFrames.slice(0, 24)) {
@@ -182,7 +182,7 @@ export async function verifyReviewEvidence(
 
 export async function resolveSafePath(raw: string, base: string, roots: string[] | undefined, label: string): Promise<string> {
   if (roots && roots.length) return resolveContainedPath(raw, roots, label);
-  if (isUncOrDevicePath(raw)) throw new TmepError('E_SECURITY', `${label} cannot use UNC or device paths: ${raw}`);
+  if (isUncOrDevicePath(raw)) throw new FrameError('E_SECURITY', `${label} cannot use UNC or device paths: ${raw}`);
   return path.resolve(base, raw);
 }
 
@@ -199,7 +199,7 @@ export async function importMedia(ctx: Ctx, inp: { paths: string[] }): Promise<R
   const out: Record<string, unknown>[] = [];
   for (const raw of inp.paths) {
     const file = await resolveSafePath(raw, ctx.project, allowed, 'import path');
-    if (!(await exists(file))) throw new TmepError('E_NOT_FOUND', `file not found: ${raw}`);
+    if (!(await exists(file))) throw new FrameError('E_NOT_FOUND', `file not found: ${raw}`);
     const pr = await probe(file);
     const { asset, existed } = await p.addAsset({
       kind: pr.kind,
@@ -227,7 +227,7 @@ export async function importMedia(ctx: Ctx, inp: { paths: string[] }): Promise<R
 export async function restore(ctx: Ctx, inp: { asset: string; height?: number; strength?: number; flip?: boolean; noGpu?: boolean }): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project, true, ctx.projectRoots);
   const a = await p.asset(inp.asset);
-  if (a.kind !== 'video') throw new TmepError('E_INPUT', 'restore requires a video asset');
+  if (a.kind !== 'video') throw new FrameError('E_INPUT', 'restore requires a video asset');
   const out = p.workPath('restored', `${a.id}-restored.mp4`);
   const r = await restoreVideo(a.path, out, {
     ...(inp.height !== undefined && { height: inp.height }),
@@ -244,7 +244,7 @@ export async function restore(ctx: Ctx, inp: { asset: string; height?: number; s
 export async function reference(ctx: Ctx, inp: { asset: string; style?: boolean } & ReferenceOptions): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project);
   const a = await p.asset(inp.asset);
-  if (a.kind !== 'video') throw new TmepError('E_INPUT', 'reference analysis requires an imported video asset');
+  if (a.kind !== 'video') throw new FrameError('E_INPUT', 'reference analysis requires an imported video asset');
   const options: ReferenceOptions = {
     threshold: inp.threshold ?? 0.3,
     sampleFps: inp.sampleFps ?? 15,
@@ -256,7 +256,7 @@ export async function reference(ctx: Ctx, inp: { asset: string; style?: boolean 
       options.sampleFps! < 2 || options.sampleFps! > 30 ||
       options.maxSeconds! < 1 || options.maxSeconds! > 300 ||
       options.minGapSec! < 0.1 || options.minGapSec! > 2) {
-    throw new TmepError('E_INPUT', 'invalid reference analysis settings');
+    throw new FrameError('E_INPUT', 'invalid reference analysis settings');
   }
   const key = hashOf({ kind: 'reference-pacing-v1', media: a.hash, options });
   const file = p.cachePath('ref', key + '.json');
@@ -327,9 +327,9 @@ async function speechWav(p: Project, a: Asset, signal?: AbortSignal): Promise<st
 }
 
 function validateTranscript(tr: Transcript, a: Asset): void {
-  if (!tr.words.length) throw new TmepError('E_ENGINE_FAILED', 'transcript is empty');
+  if (!tr.words.length) throw new FrameError('E_ENGINE_FAILED', 'transcript is empty');
   const last = tr.words.at(-1)!;
-  if (last.s > a.dur + 1) throw new TmepError('E_INPUT', `transcript extends past media end (${r2(last.s)}s > ${r2(a.dur)}s)`, 'is this the right file?');
+  if (last.s > a.dur + 1) throw new FrameError('E_INPUT', `transcript extends past media end (${r2(last.s)}s > ${r2(a.dur)}s)`, 'is this the right file?');
 }
 
 async function saveTranscriptText(p: Project, a: Asset, lines: ReturnType<typeof sentences>) {
@@ -349,7 +349,7 @@ async function recognise(p: Project, engine: string, wav: string, key: string, o
     if (engine === 'whisper.cpp') return transcribeWhisperCpp(wav, p.workPath(`wcpp-${key}`), opts);
     if (engine === 'faster-whisper') return transcribeFasterWhisper(wav, opts);
     if (engine === 'sherpa-onnx') return transcribeSherpa(wav, { lang: o.lang, model: o.model, signal: o.signal });
-    throw new TmepError('E_INPUT', `unknown engine "${engine}"`, 'engines: auto, whisper.cpp, faster-whisper, sherpa-onnx, import');
+    throw new FrameError('E_INPUT', `unknown engine "${engine}"`, 'engines: auto, whisper.cpp, faster-whisper, sherpa-onnx, import');
   }
   const dir = p.workPath(`phrases-${key}-${randomUUID().slice(0, 8)}`);
   await fsp.mkdir(dir, { recursive: true });
@@ -372,15 +372,15 @@ async function recognise(p: Project, engine: string, wav: string, key: string, o
 export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string; lang?: string; model?: string; file?: string; prompt?: string; glossary?: string[]; force?: boolean; signal?: AbortSignal; clean?: boolean; byPhrase?: boolean | 'auto'; tryLangs?: string[] }): Promise<Record<string, unknown>> {
   const p = await openProject(ctx.project);
   const a = await p.asset(inp.asset);
-  if (a.kind === 'image') throw new TmepError('E_INPUT', `${a.id} is an image`);
-  if (!a.audio && !inp.file) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+  if (a.kind === 'image') throw new FrameError('E_INPUT', `${a.id} is an image`);
+  if (!a.audio && !inp.file) throw new FrameError('E_MEDIA', `${a.id} has no audio stream`);
   let engine = inp.engine ?? 'auto';
   if (engine === 'auto') {
     if (inp.file) engine = 'import';
     else if ((await findWhisperCpp()) && (await resolveGgmlModel(inp.model))) engine = 'whisper.cpp';
     else if (await hasFasterWhisper()) engine = 'faster-whisper';
     else if (await hasSherpa({ model: inp.model })) engine = 'sherpa-onnx';
-    else throw new TmepError('E_ENGINE_MISSING', 'no local speech engine installed', 'run `tmep setup` to see options and sizes (Windows: `tmep setup --only speech-windows --confirm` installs whisper.cpp + a model without Python), or import subtitles: transcribe with file:"subs.srt|.vtt|.json"');
+    else throw new FrameError('E_ENGINE_MISSING', 'no local speech engine installed', 'run `frame setup` to see options and sizes (Windows: `frame setup --only speech-windows --confirm` installs whisper.cpp + a model without Python), or import subtitles: transcribe with file:"subs.srt|.vtt|.json"');
   }
   const envRoots = parseAllowedRoots();
   const allowed = ctx.mediaRoots ?? (envRoots.length ? [ctx.project, ...envRoots] : undefined);
@@ -394,7 +394,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
   const effectivePrompt = [inp.prompt, inp.glossary?.length ? `Vocabulary: ${inp.glossary.join(', ')}` : undefined].filter(Boolean).join('. ') || undefined;
   if (!tr) {
     if (engine === 'import') {
-      if (!safeImportFile || !inp.file) throw new TmepError('E_INPUT', 'engine "import" needs file');
+      if (!safeImportFile || !inp.file) throw new FrameError('E_INPUT', 'engine "import" needs file');
       const text = await fsp.readFile(safeImportFile, 'utf8');
       const isJson = /\.json$/i.test(inp.file) || text.trimStart().startsWith('{');
       const parsed = isJson ? parseTranscriptJson(text) : { words: parseSubtitles(text), lang: undefined, approx: true };
@@ -467,14 +467,14 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
   type Engine = typeof engines[number];
   if (!Array.isArray(inp.assets) || inp.assets.length < 1 || inp.assets.length > 64 ||
       inp.assets.some((id) => typeof id !== 'string' || !/^[vai]\d+$/.test(id))) {
-    throw new TmepError('E_INPUT', 'transcribe-batch needs 1–64 imported asset IDs');
+    throw new FrameError('E_INPUT', 'transcribe-batch needs 1–64 imported asset IDs');
   }
   if (inp.engine !== undefined && inp.engine !== 'auto' && !engines.includes(inp.engine as Engine)) {
-    throw new TmepError('E_INPUT', 'batch engines: auto, whisper.cpp, faster-whisper');
+    throw new FrameError('E_INPUT', 'batch engines: auto, whisper.cpp, faster-whisper');
   }
   for (const value of [inp.lang, inp.model, inp.prompt]) {
     if (value !== undefined && (typeof value !== 'string' || !value.trim())) {
-      throw new TmepError('E_INPUT', 'lang, model and prompt must be non-empty strings');
+      throw new FrameError('E_INPUT', 'lang, model and prompt must be non-empty strings');
     }
   }
   const p = await openProject(ctx.project, false);
@@ -484,7 +484,7 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
   const failures = new Map<string, Record<string, unknown>>();
   const debug = ctx.detail === 'debug';
   const fail = (id: string, error: unknown) => {
-    failures.set(id, { id, ...(assets.has(id) && { dur: assets.get(id)!.dur }), status: 'failed', err: asTmepError(error).toJSON(debug) });
+    failures.set(id, { id, ...(assets.has(id) && { dur: assets.get(id)!.dur }), status: 'failed', err: asFrameError(error).toJSON(debug) });
   };
   const reference = (key: string) => p.cachePath('tr', key + '.json');
   async function complete(a: Asset, key: string, tr: Transcript, cached: boolean) {
@@ -511,9 +511,9 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
   for (const id of ids) {
     try {
       const a = assets.get(id);
-      if (!a) throw new TmepError('E_NOT_FOUND', `asset ${id} not found`, 'import it first');
-      if (a.kind === 'image') throw new TmepError('E_INPUT', `${id} is an image`);
-      if (!a.audio) throw new TmepError('E_MEDIA', `${id} has no audio stream`);
+      if (!a) throw new FrameError('E_NOT_FOUND', `asset ${id} not found`, 'import it first');
+      if (a.kind === 'image') throw new FrameError('E_INPUT', `${id} is an image`);
+      if (!a.audio) throw new FrameError('E_MEDIA', `${id} has no audio stream`);
       if (!inp.force) {
         for (const engine of candidates) {
           const key = transcriptKey(a, engine, inp);
@@ -543,8 +543,8 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
         engine = await hasFasterWhisper() ? 'faster-whisper' : 'whisper.cpp';
       }
       if (engine === 'whisper.cpp') {
-        if (!(await findWhisperCpp())) throw new TmepError('E_ENGINE_MISSING', 'whisper-cli not found', 'set TMEP_WHISPER_CPP to the executable path or install whisper.cpp');
-        if (!(await resolveGgmlModel(inp.model))) throw new TmepError('E_ENGINE_MISSING', 'whisper.cpp model not found', 'set TMEP_WHISPER_MODEL to a local GGML file or pass --model');
+        if (!(await findWhisperCpp())) throw new FrameError('E_ENGINE_MISSING', 'whisper-cli not found', 'set FRAME_WHISPER_CPP to the executable path or install whisper.cpp');
+        if (!(await resolveGgmlModel(inp.model))) throw new FrameError('E_ENGINE_MISSING', 'whisper.cpp model not found', 'set FRAME_WHISPER_MODEL to a local GGML file or pass --model');
       }
       const ready: Asset[] = [];
       const wavs: string[] = [];
@@ -578,19 +578,19 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
 
 // ---------------------------------------------------------------- plan
 export async function plan(ctx: Ctx, inp: { reference?: string; src?: string | string[]; template?: string; target?: number; ratio?: Ratio; captions?: Record<string, unknown>; title?: string; sub?: string; music?: string; sfx?: boolean; graphics?: boolean; graphicsEngine?: 'scene' | 'legacy'; zooms?: boolean; transitions?: boolean }): Promise<Record<string, unknown>> {
-  if (inp.ratio && !(inp.ratio in RATIOS)) throw new TmepError('E_INPUT', `ratio must be one of ${Object.keys(RATIOS).join('|')}`);
+  if (inp.ratio && !(inp.ratio in RATIOS)) throw new FrameError('E_INPUT', `ratio must be one of ${Object.keys(RATIOS).join('|')}`);
   const p = await openProject(ctx.project, true, ctx.projectRoots);
   return p.withLock(async () => {
     const all = await p.assets();
     let ids = typeof inp.src === 'string' ? [inp.src] : inp.src;
     if (!ids?.length) ids = all.filter((a) => a.kind === 'video' && a.id !== inp.reference).map((a) => a.id).slice(0, 1);
-    if (!ids.length) throw new TmepError('E_STATE', 'no video assets imported', 'call video_import first');
+    if (!ids.length) throw new FrameError('E_STATE', 'no video assets imported', 'call video_import first');
     const sources = [];
     const warn: string[] = [];
     for (const id of ids) {
       const a = await p.asset(id);
       const tr = await loadTranscript(p, a);
-      if (inp.reference && (!tr?.words.length || tr.approx)) throw new TmepError('E_INPUT', 'reference planning requires measured word timestamps for each source');
+      if (inp.reference && (!tr?.words.length || tr.approx)) throw new FrameError('E_INPUT', 'reference planning requires measured word timestamps for each source');
       if (!tr && a.kind !== 'image') warn.push(`${id}: no transcript (kept raw footage; run transcribe for smart cuts/captions)`);
       if (tr?.approx) warn.push(`${id}: word timing is approximate (imported subtitles)`);
       sources.push({ id, dur: a.dur, kind: a.kind, w: a.w, h: a.h, words: tr?.words });
@@ -618,7 +618,7 @@ export async function storyboard(ctx: Ctx, input: unknown) {
     const assets = new Map((await p.assets()).map((asset) => [asset.id, asset]));
   const narration = plan.narration ? await p.asset(plan.narration) : undefined;
   if (narration && (narration.kind !== 'audio' || !narration.audio || !Number.isFinite(narration.dur) || narration.dur <= 0)) {
-    throw new TmepError('E_INPUT', 'narration must be an imported audio asset');
+    throw new FrameError('E_INPUT', 'narration must be an imported audio asset');
   }
   const audioFrames = Math.min(plan.frames, Math.floor((narration?.dur ?? 0) * STORYBOARD_FPS + 1e-8));
   const base = emptyTimeline('9:16', STORYBOARD_FPS);
@@ -736,7 +736,7 @@ export async function colormatch(ctx: Ctx, inp: { targetClip: string; refClip: s
   const tl = await p.timeline();
   const target = tl.clips.find((c) => c.id === inp.targetClip);
   const ref = tl.clips.find((c) => c.id === inp.refClip);
-  if (!target || !ref) throw new TmepError('E_NOT_FOUND', `clip not found: ${!target ? inp.targetClip : inp.refClip}`);
+  if (!target || !ref) throw new FrameError('E_NOT_FOUND', `clip not found: ${!target ? inp.targetClip : inp.refClip}`);
   const [ta, ra] = await Promise.all([p.asset(target.src), p.asset(ref.src)]);
   const { grade, refStats, targetStats } = await computeShotMatch(ra.path, ta.path);
   if (inp.apply !== false) {
@@ -753,7 +753,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       if (inp.expectedRev !== undefined) {
         const m = await p.manifest();
         if (m.head !== inp.expectedRev) {
-          throw new TmepError('E_CONFLICT', `expected revision ${inp.expectedRev}, but head is ${m.head}`, 're-read timeline with video_inspect and retry');
+          throw new FrameError('E_CONFLICT', `expected revision ${inp.expectedRev}, but head is ${m.head}`, 're-read timeline with video_inspect and retry');
         }
       }
       const rev = inp.undo ? await p.undo(inp.undo) : inp.redo ? await p.redo(inp.redo) : await p.checkout(inp.checkout!);
@@ -761,12 +761,12 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       return { ok: 1, rev, dur };
     });
   }
-  if (!inp.ops?.length) throw new TmepError('E_INPUT', 'edit needs ops[] (or undo/redo/checkout)');
+  if (!inp.ops?.length) throw new FrameError('E_INPUT', 'edit needs ops[] (or undo/redo/checkout)');
   return p.withLock(async () => {
     if (inp.expectedRev !== undefined) {
       const m = await p.manifest();
       if (m.head !== inp.expectedRev) {
-        throw new TmepError('E_CONFLICT', `expected revision ${inp.expectedRev}, but head is ${m.head}`, 're-read timeline with video_inspect and retry');
+        throw new FrameError('E_CONFLICT', `expected revision ${inp.expectedRev}, but head is ${m.head}`, 're-read timeline with video_inspect and retry');
       }
     }
     const base = (await p.hasTimeline()) ? await p.timeline() : emptyTimeline(inp.ratio ?? '9:16');
@@ -825,7 +825,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
                 continue;
               }
               abstainedMatchcuts.push({ fromClip: clipA.id, toClip: clipB.id, reason: mc.reason });
-              if (o.strict === true) throw new TmepError('E_INPUT', `matchcut ${clipA.id}->${clipB.id} rejected: ${mc.reason}`);
+              if (o.strict === true) throw new FrameError('E_INPUT', `matchcut ${clipA.id}->${clipB.id} rejected: ${mc.reason}`);
               continue;
             }
           }
@@ -874,7 +874,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       if (inp.dryRun) {
         return { ok: diag.ok ? 1 : 0, dryRun: true, dur: r2(duration(tl)), did: notes, ...(abstainedMatchcuts.length && { abstained: abstainedMatchcuts }), diagnostics: diag.issues, diff: diffTimelines(base, tl) };
       }
-      if (!diag.ok) throw new TmepError('E_INPUT', diag.issues[0]!.msg);
+      if (!diag.ok) throw new FrameError('E_INPUT', diag.issues[0]!.msg);
     }
     if (inp.dryRun) {
       return { ok: 1, dryRun: true, dur: r2(duration(tl)), did: notes, ...(abstainedMatchcuts.length && { abstained: abstainedMatchcuts }), diff: diffTimelines(base, tl) };
@@ -895,15 +895,15 @@ export interface LibraryInput { action?: 'list' | 'add' | 'search' | 'locate' | 
 /** The project's visual asset library: add with metadata and licence, search, find duplicates, recommend. */
 export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<string, unknown>> {
   const action = inp.action ?? 'list';
-  if (inp.kind !== undefined && !(ASSET_KINDS as readonly string[]).includes(inp.kind)) throw new TmepError('E_INPUT', `unknown asset kind "${inp.kind}"`, `kind: ${ASSET_KINDS.join('|')}`);
-  if (inp.meta?.kind !== undefined && !(ASSET_KINDS as readonly string[]).includes(inp.meta.kind)) throw new TmepError('E_INPUT', `unknown asset kind "${inp.meta.kind}"`, `kind: ${ASSET_KINDS.join('|')}`);
+  if (inp.kind !== undefined && !(ASSET_KINDS as readonly string[]).includes(inp.kind)) throw new FrameError('E_INPUT', `unknown asset kind "${inp.kind}"`, `kind: ${ASSET_KINDS.join('|')}`);
+  if (inp.meta?.kind !== undefined && !(ASSET_KINDS as readonly string[]).includes(inp.meta.kind)) throw new FrameError('E_INPUT', `unknown asset kind "${inp.meta.kind}"`, `kind: ${ASSET_KINDS.join('|')}`);
   const p = await openProject(ctx.project, action === 'add', ctx.projectRoots);
   if (action === 'add' || action === 'licence' || action === 'verify') {
     return p.withLock(async () => {
       const lib = await readLib(p);
       if (action === 'licence') {
         const e = lib.entries.find((x) => x.id === inp.id);
-        if (!e) throw new TmepError('E_NOT_FOUND', `library entry ${inp.id} not found`);
+        if (!e) throw new FrameError('E_NOT_FOUND', `library entry ${inp.id} not found`);
         const l = inp.meta?.licence ?? {};
         // A changed licence id drops any earlier verification: it verified a different claim.
         e.licence = makeLicence({ ...e.licence, ...l, verification: l.id && l.id !== e.licence.id ? undefined : e.licence.verification });
@@ -920,19 +920,19 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
           attribution = { file: f, text: (await fsp.readFile(f, 'utf8')).slice(0, 8 << 20) };
         }
         const targets = inp.id ? lib.entries.filter((x) => x.id === inp.id) : lib.entries;
-        if (inp.id && !targets.length) throw new TmepError('E_NOT_FOUND', `library entry ${inp.id} not found`);
+        if (inp.id && !targets.length) throw new FrameError('E_NOT_FOUND', `library entry ${inp.id} not found`);
         const out: Record<string, unknown>[] = [];
         for (const e of targets) { e.licence = await verifyLicence(e, attribution); out.push({ id: e.id, licence: e.licence.id, status: e.licence.status, ...(e.licence.verification && { evidence: e.licence.verification.evidence }) }); }
         await writeJson(libFile(p), lib, false);
         return { ok: 1, results: out };
       }
-      if (!inp.paths?.length) throw new TmepError('E_INPUT', 'library add needs paths');
+      if (!inp.paths?.length) throw new FrameError('E_INPUT', 'library add needs paths');
       const envRoots = parseAllowedRoots();
       const allowed = ctx.mediaRoots ?? (envRoots.length ? [ctx.project, ...envRoots] : undefined);
       const added: Record<string, unknown>[] = [];
       for (const raw of inp.paths) {
         const file = await resolveSafePath(raw, ctx.project, allowed, 'library path');
-        if (!(await exists(file))) throw new TmepError('E_NOT_FOUND', `file not found: ${raw}`);
+        if (!(await exists(file))) throw new FrameError('E_NOT_FOUND', `file not found: ${raw}`);
         const next = `L${lib.entries.reduce((m, e) => Math.max(m, Number(e.id.slice(1)) || 0), 0) + 1}`;
         const e = await describeAsset(file, inp.meta ?? {}, next);
         if (e.kind === 'audio') {
@@ -979,21 +979,21 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
     let emb: number[] | undefined;
     if (inp.like) emb = lib.entries.find((e) => e.id === inp.like)?.emb;
     else if (inp.asset) { const a = await p.asset(inp.asset); emb = (await embedFile((await ffmpegInfo()).ffmpeg, a.path, inp.at ?? 0, a.w && a.h ? { w: a.w, h: a.h } : undefined))?.emb; }
-    if (!emb) throw new TmepError('E_INPUT', 'similar needs like:<library id with an embedding> or asset (+at) with the scene models installed', 'tmep models install sceneEmbed sceneClasses --yes');
+    if (!emb) throw new FrameError('E_INPUT', 'similar needs like:<library id with an embedding> or asset (+at) with the scene models installed', 'frame models install sceneEmbed sceneClasses --yes');
     return { results: librarySimilar(lib.entries, emb, { k: max, kind: inp.kind as AssetKind | undefined, exclude: inp.like }) };
   }
   if (action === 'search') {
-    if (!inp.query) throw new TmepError('E_INPUT', 'library search needs query');
+    if (!inp.query) throw new FrameError('E_INPUT', 'library search needs query');
     return { results: librarySearch(lib.entries, inp.query, { kind: inp.kind as AssetKind | undefined, max }) };
   }
   if (action === 'locate') {
-    if (!inp.query) throw new TmepError('E_INPUT', 'library locate needs query');
+    if (!inp.query) throw new FrameError('E_INPUT', 'library locate needs query');
     return { results: locateInLibrary(lib.entries, inp.query, { max }) };
   }
   if (action === 'recommend') {
-    if (!inp.asset) throw new TmepError('E_INPUT', 'library recommend needs asset (a transcribed source)', 'e.g. {what:"library", action:"recommend", asset:"v1"}');
+    if (!inp.asset) throw new FrameError('E_INPUT', 'library recommend needs asset (a transcribed source)', 'e.g. {what:"library", action:"recommend", asset:"v1"}');
     const words = (await transcriptsFor(p, [inp.asset]))[inp.asset] ?? [];
-    if (!words.length) throw new TmepError('E_NO_TRANSCRIPT', `${inp.asset} has no transcript`, 'run transcribe first');
+    if (!words.length) throw new FrameError('E_NO_TRANSCRIPT', `${inp.asset} has no transcript`, 'run transcribe first');
     const segs: { t0: number; t1: number; text: string }[] = [];
     for (const w of words) {
       const last = segs.at(-1);
@@ -1002,7 +1002,7 @@ export async function library(ctx: Ctx, inp: LibraryInput): Promise<Record<strin
     const tl = (await p.manifest()).head ? await p.timeline() : undefined;
     return libraryRecommend(lib.entries, segs, { minScore: inp.minScore, max, aspect: tl?.settings.ratio, product: inp.product }) as unknown as Record<string, unknown>;
   }
-  throw new TmepError('E_INPUT', `unknown library action "${action}"`, 'action: list|add|search|locate|dups|recommend|licence|similar|verify|audit');
+  throw new FrameError('E_INPUT', `unknown library action "${action}"`, 'action: list|add|search|locate|dups|recommend|licence|similar|verify|audit');
 }
 
 // ---------------------------------------------------------------- structured editing plan (Phase 5.4)
@@ -1016,9 +1016,9 @@ const planFile = (p: Project, asset: string, task: string) => path.join(p.root, 
  */
 export async function editPlan(ctx: Ctx, inp: EditPlanInput): Promise<Record<string, unknown>> {
   const action = inp.action ?? 'build';
-  if (!inp.asset) throw new TmepError('E_INPUT', 'plan needs asset', 'e.g. {mode:"structured", asset:"v1", task:"informative"}');
+  if (!inp.asset) throw new FrameError('E_INPUT', 'plan needs asset', 'e.g. {mode:"structured", asset:"v1", task:"informative"}');
   const task = inp.task ?? 'generic';
-  if (!(BRIEF_TASKS as readonly string[]).includes(task)) throw new TmepError('E_INPUT', `unknown plan task "${task}"`, `task: ${BRIEF_TASKS.join('|')}`);
+  if (!(BRIEF_TASKS as readonly string[]).includes(task)) throw new FrameError('E_INPUT', `unknown plan task "${task}"`, `task: ${BRIEF_TASKS.join('|')}`);
   const p = await openProject(ctx.project, action === 'build', ctx.projectRoots);
   const file = planFile(p, inp.asset, task);
   const inputs = async () => {
@@ -1030,24 +1030,24 @@ export async function editPlan(ctx: Ctx, inp: EditPlanInput): Promise<Record<str
   const view = (pl: EditPlan, extra: Record<string, unknown> = {}) => ({ ok: 1, plan: path.relative(p.root, file), baseRev: pl.baseRev, items: pl.items.map((it) => ({ id: it.id, kind: it.kind, status: it.status, ...(it.at && { at: it.at }), reason: it.reason, conf: it.confidence, ...(ctx.detail !== 'minimal' && { evidence: it.evidence, ops: it.ops }), ...(it.recomputed && { recomputed: true }) })), ...(pl.requests.length && { assetRequests: pl.requests }), notes: pl.notes, ...extra });
   if (action === 'build') { const pl = buildPlan(await inputs()); await writeJson(file, pl, false); return view(pl); }
   const prev = await readJsonOr<EditPlan | undefined>(file, undefined);
-  if (!prev) throw new TmepError('E_NOT_FOUND', `no plan for ${inp.asset}/${task}`, 'build it first (action:"build")');
+  if (!prev) throw new FrameError('E_NOT_FOUND', `no plan for ${inp.asset}/${task}`, 'build it first (action:"build")');
   if (action === 'show') return view(prev);
   if (action === 'refresh') { const r = refreshPlan(prev, await inputs()); await writeJson(file, r.plan, false); return view(r.plan, { changed: r.changed, kept: r.kept, recomputed: r.recomputed }); }
   if (action === 'override') {
     let pl: EditPlan;
-    try { pl = applyOverrides(prev, inp.overrides ?? {}); } catch (e) { throw new TmepError('E_INPUT', (e as Error).message); }
+    try { pl = applyOverrides(prev, inp.overrides ?? {}); } catch (e) { throw new FrameError('E_INPUT', (e as Error).message); }
     await writeJson(file, pl, false); return view(pl);
   }
-  if (action !== 'compile') throw new TmepError('E_INPUT', `unknown plan action "${action}"`, 'action: build|show|refresh|override|compile');
+  if (action !== 'compile') throw new FrameError('E_INPUT', `unknown plan action "${action}"`, 'action: build|show|refresh|override|compile');
   const pl = inp.overrides ? applyOverrides(prev, inp.overrides) : prev;
   const head = (await p.manifest()).head;
-  if (head !== pl.baseRev && !inp.rebase) throw new TmepError('E_CONFLICT', `the project moved from rev ${pl.baseRev} to ${head} since the plan was built`, 'refresh the plan, or compile with rebase:true to apply it on the current head');
+  if (head !== pl.baseRev && !inp.rebase) throw new FrameError('E_CONFLICT', `the project moved from rev ${pl.baseRev} to ${head} since the plan was built`, 'refresh the plan, or compile with rebase:true to apply it on the current head');
   const lib = await readLib(p);
   const imported = new Map<string, string>();
   for (const it of pl.items.filter((x) => x.status !== 'dropped')) for (const op of it.ops) for (const v of Object.values(op)) {
     if (typeof v !== 'string' || !v.startsWith('library:') || imported.has(v.slice(8))) continue;
     const e = lib.entries.find((x) => x.id === v.slice(8));
-    if (!e) throw new TmepError('E_NOT_FOUND', `library entry ${v.slice(8)} no longer exists`);
+    if (!e) throw new FrameError('E_NOT_FOUND', `library entry ${v.slice(8)} no longer exists`);
     if (inp.dryRun) { imported.set(e.id, `(import ${path.basename(e.file)})`); continue; }
     const r = await importMedia(ctx, { paths: [e.file] }) as { assets?: { id: string }[] };
     imported.set(e.id, r.assets?.[0]?.id ?? '');
@@ -1066,10 +1066,10 @@ const ADAPTERS = ['faces', 'ocr', 'temporalText', 'semantic', 'gestures'] as con
 /** Content-addressed cache keys: media hash + analyzer version + settings + transcript; adapters layer on the base. */
 export async function footageKeys(p: Project, assetId: string, inp: Omit<FootageInput, 'asset'>) {
   const a = await p.asset(assetId);
-  if (a.kind !== 'video') throw new TmepError('E_INPUT', `footage analysis needs a video asset (${assetId} is ${a.kind})`);
+  if (a.kind !== 'video') throw new FrameError('E_INPUT', `footage analysis needs a video asset (${assetId} is ${a.kind})`);
   const words = (await transcriptsFor(p, [assetId]))[assetId] ?? [];
   const maxSeconds = inp.maxSeconds ?? 1800;
-  if (!(maxSeconds >= 1 && maxSeconds <= 7200)) throw new TmepError('E_INPUT', 'maxSeconds must be 1–7200');
+  if (!(maxSeconds >= 1 && maxSeconds <= 7200)) throw new FrameError('E_INPUT', 'maxSeconds must be 1–7200');
   const base = hashOf({ kind: 'footage', v: FOOTAGE_VERSION, media: a.hash, maxSeconds, tr: words.length ? hashOf(words) : null });
   // Semantic results depend on the exact model files: their checksums are part of the key.
   const models = inp.semantic ? (await modelStatus()).models.filter((m) => m.verified).map((m) => m.file) : [];
@@ -1150,7 +1150,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
-    if (inp.what === 'brief' && !(BRIEF_TASKS as readonly string[]).includes(task)) throw new TmepError('E_INPUT', `unknown brief task "${inp.task}"`, `task: ${BRIEF_TASKS.join('|')}`);
+    if (inp.what === 'brief' && !(BRIEF_TASKS as readonly string[]).includes(task)) throw new FrameError('E_INPUT', `unknown brief task "${inp.task}"`, `task: ${BRIEF_TASKS.join('|')}`);
     const segLimit = Math.min(24, Math.max(1, inp.maxSegments ?? inp.max ?? 6));
     const batchIds = inp.assets?.length
       ? inp.assets
@@ -1171,23 +1171,23 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       }
       return { ok: 1, ...(inp.what === 'brief' ? { briefs: out } : { analyses: out }) };
     }
-    if (!inp.asset) throw new TmepError('E_INPUT', `inspect ${inp.what} needs asset or assets[]`, 'e.g. {what:"brief", asset:"v1", task:"informative"}');
+    if (!inp.asset) throw new FrameError('E_INPUT', `inspect ${inp.what} needs asset or assets[]`, 'e.g. {what:"brief", asset:"v1", task:"informative"}');
     const { analysis, cached } = await footageAnalysis(p, { asset: inp.asset, faces: inp.faces, ocr: inp.ocr, temporalText: inp.temporalText, semantic: inp.semantic, gestures: inp.gestures, force: inp.force, maxSeconds: inp.maxSeconds });
     if (inp.what === 'footage') return footageSummary(analysis, cached, ctx.detail);
     const words = (await transcriptsFor(p, [inp.asset]))[inp.asset] ?? [];
     return { ok: 1, ...(cached && { cached: true }), ...editingBrief(analysis, task, words, segLimit) };
   }
-  if (inp.what === 'library' && ['add', 'licence', 'verify'].includes(String((inp as { action?: string }).action))) throw new TmepError('E_INPUT', 'inspect is read-only: add assets with video_import {library:{…}}; licence/verify via the CLI (tmep library licence|verify)');
+  if (inp.what === 'library' && ['add', 'licence', 'verify'].includes(String((inp as { action?: string }).action))) throw new FrameError('E_INPUT', 'inspect is read-only: add assets with video_import {library:{…}}; licence/verify via the CLI (frame library licence|verify)');
   if (inp.what === 'library') { const x = inp as { action?: LibraryInput['action']; kind?: string; minScore?: number; product?: string; like?: string; at?: number }; return library(ctx, { action: x.action ?? 'list', query: inp.find, kind: x.kind, max: inp.max, asset: inp.asset, minScore: x.minScore, product: x.product, like: x.like, at: x.at }); }
   if (inp.what === 'scenes') {
     const p = await openProject(ctx.project, false);
     const tl = await p.timeline(inp.rev);
     const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
-    if (inp.spec !== undefined && inp.scene !== undefined) throw new TmepError('E_INPUT', 'choose scene or spec for diagnostics');
+    if (inp.spec !== undefined && inp.scene !== undefined) throw new FrameError('E_INPUT', 'choose scene or spec for diagnostics');
     if (inp.spec !== undefined) tl.scenes = [{ id: 'draft', spec: inp.spec as never }];
     if (inp.scene !== undefined) {
       tl.scenes = tl.scenes?.filter(({ id }) => id === inp.scene);
-      if (!tl.scenes?.length) throw new TmepError('E_NOT_FOUND', `scene ${inp.scene} not found`);
+      if (!tl.scenes?.length) throw new FrameError('E_NOT_FOUND', `scene ${inp.scene} not found`);
     }
     return diagnoseScenes(tl, words, new Map((await p.assets()).map((a) => [a.id, a])));
   }
@@ -1268,7 +1268,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       if (inp.asset) {
         const a = await p.asset(inp.asset);
         const tr = await loadTranscript(p, a);
-        if (!tr) throw new TmepError('E_NO_TRANSCRIPT', `${a.id} has no transcript`, 'run video_transcribe');
+        if (!tr) throw new FrameError('E_NO_TRANSCRIPT', `${a.id} has no transcript`, 'run video_transcribe');
         words = tr.words;
         label = `${a.id} source time`;
       } else {
@@ -1307,7 +1307,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       return { of: label, text: lines, ...(lines.length < total ? { more: total - lines.length, hint: 'narrow with from/to or find' } : {}) };
     }
     case 'silence': {
-      if (!inp.asset) throw new TmepError('E_INPUT', 'silence needs asset');
+      if (!inp.asset) throw new FrameError('E_INPUT', 'silence needs asset');
       const a = await p.asset(inp.asset);
       const key = p.cachePath('an', `${a.hash}-sil.json`);
       let r = await readJsonOr<{ silences: { s: number; e: number }[] } | undefined>(key, undefined);
@@ -1320,9 +1320,9 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
     }
     case 'speech': {
       // Where the voice actually is (measured), and whether the transcript's word times agree. Run before placing captions or graphics.
-      if (!inp.asset) throw new TmepError('E_INPUT', 'speech needs asset');
+      if (!inp.asset) throw new FrameError('E_INPUT', 'speech needs asset');
       const a = await p.asset(inp.asset);
-      if (a.kind === 'image' || !a.audio) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+      if (a.kind === 'image' || !a.audio) throw new FrameError('E_MEDIA', `${a.id} has no audio stream`);
       const map = await speechMap((await ffmpegInfo()).ffmpeg, a.path);
       const words = (await transcriptsFor(p, [a.id]))[a.id] ?? [];
       const audit = alignAudit(words, map);
@@ -1343,7 +1343,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       }
       if (inp.asset) {
         const a = await p.asset(inp.asset);
-        if (a.kind === 'image' || !a.audio) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+        if (a.kind === 'image' || !a.audio) throw new FrameError('E_MEDIA', `${a.id} has no audio stream`);
         const words = (await transcriptsFor(p, [a.id]))[a.id] ?? [];
         const key = p.cachePath('audio-intel', `${hashOf({ v: 'ai1', h: a.hash, w: hashOf(words), max: inp.maxSeconds ?? 1800 })}.json`);
         let ev = inp.force ? undefined : await readJsonOr<AudioEvidence | undefined>(key, undefined);
@@ -1355,7 +1355,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
         return { ok: 1, ...(cached && { cached: true }), audio: summarizeEv(ev) };
       }
       const assets = (await p.assets()).filter((a) => a.audio && a.kind !== 'image');
-      if (!assets.length) throw new TmepError('E_INPUT', 'audio inspect needs asset, file, or imported audio/video sources');
+      if (!assets.length) throw new FrameError('E_INPUT', 'audio inspect needs asset, file, or imported audio/video sources');
       const trs = await transcriptsFor(p, assets.map((a) => a.id));
       const sources: Record<string, AudioEvidence> = {};
       for (const a of assets) {
@@ -1372,8 +1372,8 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
     }
     case 'diarization': {
       const a = inp.asset ? await p.asset(inp.asset) : (await p.assets()).find((x) => x.audio && x.kind !== 'image');
-      if (!a) throw new TmepError('E_INPUT', 'diarization needs asset or an imported audio/video source');
-      if (a.kind === 'image' || !a.audio) throw new TmepError('E_MEDIA', `${a.id} has no audio stream`);
+      if (!a) throw new FrameError('E_INPUT', 'diarization needs asset or an imported audio/video source');
+      if (a.kind === 'image' || !a.audio) throw new FrameError('E_MEDIA', `${a.id} has no audio stream`);
       const ffBin = (await ffmpegInfo()).ffmpeg;
       const key = p.cachePath('diarize', `${hashOf({ v: 'd1', h: a.hash })}.json`);
       let d = inp.force ? undefined : await readJsonOr<DiarizationResult | undefined>(key, undefined);
@@ -1431,7 +1431,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
       const assets = new Map((await p.assets()).map((a) => [a.id, a]));
       const renderedPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file') : undefined;
-      if (inp.renderedRange && (!renderedPath || inp.renderedRange.length !== 2 || !inp.renderedRange.every(Number.isFinite) || inp.renderedRange[0] < 0 || inp.renderedRange[1] <= inp.renderedRange[0] || inp.renderedRange[1] > duration(tl) + 1 / tl.settings.fps)) throw new TmepError('E_INPUT', 'renderedRange needs the actual increasing timeline span of the supplied file');
+      if (inp.renderedRange && (!renderedPath || inp.renderedRange.length !== 2 || !inp.renderedRange.every(Number.isFinite) || inp.renderedRange[0] < 0 || inp.renderedRange[1] <= inp.renderedRange[0] || inp.renderedRange[1] > duration(tl) + 1 / tl.settings.fps)) throw new FrameError('E_INPUT', 'renderedRange needs the actual increasing timeline span of the supplied file');
       const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
       // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
       const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
@@ -1506,7 +1506,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       };
     }
     case 'compare': {
-      if (!inp.file || !inp.against) throw new TmepError('E_INPUT', 'compare needs two rendered videos: file and against', 'video_inspect {what:"compare", file:"renders/v1.mp4", against:"renders/v2.mp4", max:8, at:[1.2, 5.0]}');
+      if (!inp.file || !inp.against) throw new FrameError('E_INPUT', 'compare needs two rendered videos: file and against', 'video_inspect {what:"compare", file:"renders/v1.mp4", against:"renders/v2.mp4", max:8, at:[1.2, 5.0]}');
       const roots = ctx.outRoots ?? [p.root];
       const fa = await resolveSafePath(inp.file, p.root, roots, 'compare file');
       const fb = await resolveSafePath(inp.against, p.root, roots, 'compare against');
@@ -1528,14 +1528,14 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       };
     }
     default:
-      throw new TmepError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
+      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
   }
 }
 
 // ---------------------------------------------------------------- render
 export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { range?: (number | string)[]; wait?: number; frames?: number; scene?: string; rev?: number }): Promise<Record<string, unknown>> {
-  if (inp.quality && !['draft', 'standard', 'high'].includes(inp.quality)) throw new TmepError('E_INPUT', 'quality must be draft|standard|high');
-  if (inp.range && inp.range.length !== 2) throw new TmepError('E_INPUT', 'range needs [start, end]');
+  if (inp.quality && !['draft', 'standard', 'high'].includes(inp.quality)) throw new FrameError('E_INPUT', 'quality must be draft|standard|high');
+  if (inp.range && inp.range.length !== 2) throw new FrameError('E_INPUT', 'range needs [start, end]');
   const p = await openProject(ctx.project, inp.scene === undefined);
   const rev = inp.rev ?? (await p.manifest()).head;
   const tl = await p.timeline(rev);
@@ -1543,13 +1543,13 @@ export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { ran
   let range: [number, number] | undefined;
   if (inp.scene !== undefined) {
     const scene = tl.scenes?.find(({ id }) => id === inp.scene);
-    if (!scene) throw new TmepError('E_NOT_FOUND', `scene ${inp.scene} not found`);
-    if (inp.alpha) throw new TmepError('E_INPUT', 'scene previews use normal compositing');
+    if (!scene) throw new FrameError('E_NOT_FOUND', `scene ${inp.scene} not found`);
+    if (inp.alpha) throw new FrameError('E_INPUT', 'scene previews use normal compositing');
     const [start, end] = sceneRange(tl, timelineWords(tl, transcripts), scene.spec);
     const local = inp.range ?? [0, end - start];
     if (local.some((v) => typeof v !== 'number' || !Number.isFinite(v)) ||
         Number(local[0]) < 0 || Number(local[1]) <= Number(local[0]) || Number(local[1]) > end - start + 1e-9) {
-      throw new TmepError('E_RANGE', 'scene preview range must be increasing scene-local seconds within the scene');
+      throw new FrameError('E_RANGE', 'scene preview range must be increasing scene-local seconds within the scene');
     }
     range = [start + Number(local[0]), Math.min(end, start + Number(local[1]))];
   } else if (inp.range) {
@@ -1562,7 +1562,7 @@ export async function render(ctx: Ctx, inp: Omit<RenderOptions, 'range'> & { ran
   let safeOut: string | undefined;
   if (inp.out) {
     if (!/\.(mp4|mov|webm)$/i.test(inp.out)) {
-      throw new TmepError('E_INPUT', 'render out must end in .mp4, .mov, or .webm');
+      throw new FrameError('E_INPUT', 'render out must end in .mp4, .mov, or .webm');
     }
     safeOut = await resolveSafePath(inp.out, ctx.project, ctx.outRoots, 'render output');
   }
@@ -1663,7 +1663,7 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
   }
   if (op === 'quarantine') {
     const prodId = inp.productionId ?? inp.id;
-    if (!prodId) throw new TmepError('E_INPUT', 'preferences quarantine needs productionId / id');
+    if (!prodId) throw new FrameError('E_INPUT', 'preferences quarantine needs productionId / id');
     const r = await quarantinePreferences(p.root, { name: profile, productionId: prodId, reason: inp.reason });
     return { ok: 1, action: 'preferences', op: 'quarantine', profile: r.store.name, rev: r.store.rev, quarantinedCount: r.quarantinedCount, batchId: r.batchId, active: r.store.active };
   }
@@ -1705,7 +1705,7 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
         ? [{ domain: inp.domain as PreferenceDomain, key: inp.key, value: inp.value, ...(inp.reason && { reason: inp.reason }) }]
         : [];
     if (!entries.length) {
-      throw new TmepError('E_INPUT', `preferences ${op} needs entries:[{domain,key,value}] or domain+key+value (or production id for signal extraction)`);
+      throw new FrameError('E_INPUT', `preferences ${op} needs entries:[{domain,key,value}] or domain+key+value (or production id for signal extraction)`);
     }
     const res = await recordPreferenceDecisions(p.root, {
       name: profile,
@@ -1732,7 +1732,7 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
   }
   if (op === 'update') {
     const patch: ActivePreferences = inp.patch ?? (inp.domain && inp.key ? { [inp.domain as PreferenceDomain]: { [inp.key]: inp.value } } : {});
-    if (!Object.keys(patch).length) throw new TmepError('E_INPUT', 'preferences update needs patch:{domain:{key:value}} or domain+key+value');
+    if (!Object.keys(patch).length) throw new FrameError('E_INPUT', 'preferences update needs patch:{domain:{key:value}} or domain+key+value');
     const store = await updatePreferences(p.root, { name: profile, patch, note: inp.note ?? inp.reason, actor, humanConfirmed: inp.humanConfirmed, method: actor === 'human' ? 'cli' : 'api-human' });
     return { ok: 1, action: 'preferences', op: 'update', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
   }
@@ -1744,7 +1744,7 @@ export async function preferences(ctx: Ctx, inp: PreferencesInput = {}): Promise
     const store = await resetPreferences(p.root, { name: profile, actor, humanConfirmed: inp.humanConfirmed });
     return { ok: 1, action: 'preferences', op: 'reset', profile: store.name, rev: store.rev, active: store.active, rejected: store.rejected };
   }
-  throw new TmepError('E_INPUT', `unknown preferences op "${op}"`, 'op: get | approve | confirm | reject | update | revert | reset | quarantine | restore-quarantine');
+  throw new FrameError('E_INPUT', `unknown preferences op "${op}"`, 'op: get | approve | confirm | reject | update | revert | reset | quarantine | restore-quarantine');
 }
 
 export { recommendSkills, loadSkillManifest };
@@ -1879,7 +1879,7 @@ export function help(
     case 'captions':
       return { styles: 'kinetic|karaoke|clean|boxed|none', fields: 'style,pos(lower|middle|upper),maxWords,upper,color,accent,size,font,emphasis,script(latin|native)', fix: 'op fix {find,replace} corrects transcript words in captions', engines: { ass: 'legacy subtitles (default; maximum compatibility)', canvas: 'speech-locked animated captions rendered as scene text: each word appears when spoken; motion pop|rise|reveal|phrase|none; highlight color|box|scale|none marks the word being spoken; emphasis words take the accent; same layout, safe areas, glossary fixes and subject/graphic avoid zones' }, choose: 'match the content: pop+box for energetic social edits, rise or reveal for explainers, phrase for documentary/interview restraint, style none when the picture should speak (direction.captions {engine,motion,highlight,style})' };
     default:
-      throw new TmepError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,skills,production,direction,design,motion,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
+      throw new FrameError('E_INPUT', `unknown help topic "${topic}"`, 'topics: workflow,skills,production,direction,design,motion,ops,anchors,presets,templates,sfx,icons,captions,scene,storyboard');
   }
 }
 
@@ -1916,7 +1916,7 @@ export async function preflight(): Promise<{ ok: boolean; problems: string[]; re
 
 export async function doctor(inp: { models?: boolean; install?: string[]; confirm?: boolean } = {}): Promise<Record<string, unknown>> {
   if (inp.install?.length) return models(inp);
-  const out: Record<string, unknown> = { tmep: VERSION, protocol: PROTOCOL, node: process.version, platform: `${process.platform}-${process.arch}` };
+  const out: Record<string, unknown> = { frame: VERSION, protocol: PROTOCOL, node: process.version, platform: `${process.platform}-${process.arch}` };
   try {
     const info = await ffmpegInfo();
     const need = ['subtitles', 'xfade', 'perspective', 'loudnorm', 'sidechaincompress', 'acrossfade', 'amix', 'silencedetect'];

@@ -9,7 +9,7 @@
  * operations, and reports per beat what was compiled or refused and why. Directions persist in the production, so
  * revisions and re-runs never wipe them, and only the stages they affect recompute.
  */
-import { TmepError, layout, resolveAnchor, speedRampSegments, spanSpeedKeys, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { FrameError, layout, resolveAnchor, speedRampSegments, spanSpeedKeys, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { visualSceneSchema } from '../../core/src/scene.ts';
 import { autoCorrectScenes, pinKeysForTrack } from '../../motion/src/scene.ts';
 import type { Track } from '../../media/src/semantic.ts';
@@ -188,61 +188,61 @@ const DEFAULT_D: Partial<Record<BeatKind, number>> = { title: 2.4, keyword: 1.5,
 /** Schema and limits (directors are external: their documents are untrusted input). */
 export function validateDirection(raw: unknown): Direction {
   const d = raw as Direction;
-  if (!d || typeof d !== 'object' || !Array.isArray(d.beats)) throw new TmepError('E_INPUT', 'direction needs beats:[...]', 'see section:"script" for anchors');
-  if (d.schema && !(DIRECTION_VERSIONS as readonly string[]).includes(d.schema)) throw new TmepError('E_INPUT', `direction schema must be ${DIRECTION_VERSIONS.join(' or ')}`);
-  if (d.beats.length > 200) throw new TmepError('E_INPUT', 'at most 200 beats per direction');
-  if (d.mode && !['augment', 'replace'].includes(d.mode)) throw new TmepError('E_INPUT', 'direction.mode: augment | replace');
-  if (d.camera !== undefined && !['motivated', 'punch', 'fixed'].includes(d.camera)) throw new TmepError('E_INPUT', 'direction.camera: motivated | punch | fixed');
+  if (!d || typeof d !== 'object' || !Array.isArray(d.beats)) throw new FrameError('E_INPUT', 'direction needs beats:[...]', 'see section:"script" for anchors');
+  if (d.schema && !(DIRECTION_VERSIONS as readonly string[]).includes(d.schema)) throw new FrameError('E_INPUT', `direction schema must be ${DIRECTION_VERSIONS.join(' or ')}`);
+  if (d.beats.length > 200) throw new FrameError('E_INPUT', 'at most 200 beats per direction');
+  if (d.mode && !['augment', 'replace'].includes(d.mode)) throw new FrameError('E_INPUT', 'direction.mode: augment | replace');
+  if (d.camera !== undefined && !['motivated', 'punch', 'fixed'].includes(d.camera)) throw new FrameError('E_INPUT', 'direction.camera: motivated | punch | fixed');
   if (d.artDirection !== undefined) {
-    if (!d.artDirection || typeof d.artDirection !== 'object') throw new TmepError('E_INPUT', 'direction.artDirection must be an object');
+    if (!d.artDirection || typeof d.artDirection !== 'object') throw new FrameError('E_INPUT', 'direction.artDirection must be an object');
     for (const ck of ['accent', 'accent2', 'panel', 'panelEnd', 'text', 'muted'] as const) {
       const cv = d.artDirection[ck];
       if (cv !== undefined && (typeof cv !== 'string' || !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(cv))) {
-        throw new TmepError('E_INPUT', `direction.artDirection.${ck} must be hex color #RRGGBB or #RRGGBBAA`);
+        throw new FrameError('E_INPUT', `direction.artDirection.${ck} must be hex color #RRGGBB or #RRGGBBAA`);
       }
     }
-    if (d.artDirection.plate !== undefined && !['auto', 'always', 'never'].includes(d.artDirection.plate)) throw new TmepError('E_INPUT', 'direction.artDirection.plate: auto | always | never');
-    if (d.artDirection.rule !== undefined && !['auto', 'none', 'underline', 'bar'].includes(d.artDirection.rule)) throw new TmepError('E_INPUT', 'direction.artDirection.rule: auto | none | underline | bar');
+    if (d.artDirection.plate !== undefined && !['auto', 'always', 'never'].includes(d.artDirection.plate)) throw new FrameError('E_INPUT', 'direction.artDirection.plate: auto | always | never');
+    if (d.artDirection.rule !== undefined && !['auto', 'none', 'underline', 'bar'].includes(d.artDirection.rule)) throw new FrameError('E_INPUT', 'direction.artDirection.rule: auto | none | underline | bar');
     if (d.artDirection.surfacePreference !== undefined && !['paper-light', 'editorial-ink', 'bare-type', 'studio-dark', 'restrained'].includes(d.artDirection.surfacePreference)) {
-      throw new TmepError('E_INPUT', 'direction.artDirection.surfacePreference: paper-light | editorial-ink | bare-type | studio-dark | restrained');
+      throw new FrameError('E_INPUT', 'direction.artDirection.surfacePreference: paper-light | editorial-ink | bare-type | studio-dark | restrained');
     }
     if (d.artDirection.concept !== undefined && (typeof d.artDirection.concept !== 'string' || d.artDirection.concept.length > 500)) {
-      throw new TmepError('E_INPUT', 'direction.artDirection.concept must be text <= 500 characters');
+      throw new FrameError('E_INPUT', 'direction.artDirection.concept must be text <= 500 characters');
     }
   }
-  if (typeof d.structure === 'string' && !(STRUCTURES as readonly string[]).includes(d.structure)) throw new TmepError('E_INPUT', `direction.structure must be one of ${STRUCTURES.join('|')}, {chapters}, or a sentence list`);
+  if (typeof d.structure === 'string' && !(STRUCTURES as readonly string[]).includes(d.structure)) throw new FrameError('E_INPUT', `direction.structure must be one of ${STRUCTURES.join('|')}, {chapters}, or a sentence list`);
   if (Array.isArray(d.structure)) {
-    if (!d.structure.length || d.structure.length > 200) throw new TmepError('E_INPUT', 'direction.structure sentence list must have 1–200 items');
+    if (!d.structure.length || d.structure.length > 200) throw new FrameError('E_INPUT', 'direction.structure sentence list must have 1–200 items');
     for (const st of d.structure) {
       const sid = typeof st === 'string' ? st : st?.sentence;
-      if (typeof sid !== 'string' || !/^[\w-]+:\d+$/.test(sid)) throw new TmepError('E_INPUT', `direction.structure item needs sentence id "<src>:<n>"`);
-      if (typeof st === 'object' && st.hold !== undefined && !(st.hold >= 0 && st.hold <= 5)) throw new TmepError('E_INPUT', `direction.structure hold must be 0–5 s`);
+      if (typeof sid !== 'string' || !/^[\w-]+:\d+$/.test(sid)) throw new FrameError('E_INPUT', `direction.structure item needs sentence id "<src>:<n>"`);
+      if (typeof st === 'object' && st.hold !== undefined && !(st.hold >= 0 && st.hold <= 5)) throw new FrameError('E_INPUT', `direction.structure hold must be 0–5 s`);
     }
   }
   const ids = new Set<string>();
   d.beats.forEach((b, i) => {
-    if (!b || !(BEAT_KINDS as readonly string[]).includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: kind must be one of ${BEAT_KINDS.join('|')}`);
-    if (b.at === undefined && !['music', 'grade', 'pause'].includes(b.kind)) throw new TmepError('E_INPUT', `beat ${i}: at is required ("@phrase", {sentence}, w:N or seconds)`);
-    for (const k of ['title', 'subtitle', 'label', 'why'] as const) if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > 200)) throw new TmepError('E_INPUT', `beat ${i}: ${k} must be text ≤ 200 characters`);
-    if (b.d !== undefined && !(b.d >= 0 && b.d <= 60)) throw new TmepError('E_INPUT', `beat ${i}: d must be 0–60 s`);
-    if (b.lead !== undefined && !(b.lead >= 0 && b.lead <= 3)) throw new TmepError('E_INPUT', `beat ${i}: lead must be 0–3 s`);
-    if (b.items !== undefined && (!Array.isArray(b.items) || !b.items.length || b.items.length > 6 || b.items.some((x) => !x || typeof x.text !== 'string' || !x.text.length || x.text.length > 60))) throw new TmepError('E_INPUT', `beat ${i}: items must be 1–6 rows of text ≤ 60 characters`);
-    if (b.kind === 'list' && !b.items) throw new TmepError('E_INPUT', `beat ${i}: list needs items`);
-    if (b.kind === 'compose' && (!Array.isArray(b.blocks) || !b.blocks.length || b.blocks.length > 8)) throw new TmepError('E_INPUT', `beat ${i}: compose needs blocks:[1..8]`);
-    if (b.kind === 'scene' && (!b.spec || typeof b.spec !== 'object')) throw new TmepError('E_INPUT', `beat ${i}: scene needs spec`);
-    if (b.kind === 'compare' && !b.compare) throw new TmepError('E_INPUT', `beat ${i}: compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}`);
+    if (!b || !(BEAT_KINDS as readonly string[]).includes(b.kind)) throw new FrameError('E_INPUT', `beat ${i}: kind must be one of ${BEAT_KINDS.join('|')}`);
+    if (b.at === undefined && !['music', 'grade', 'pause'].includes(b.kind)) throw new FrameError('E_INPUT', `beat ${i}: at is required ("@phrase", {sentence}, w:N or seconds)`);
+    for (const k of ['title', 'subtitle', 'label', 'why'] as const) if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > 200)) throw new FrameError('E_INPUT', `beat ${i}: ${k} must be text ≤ 200 characters`);
+    if (b.d !== undefined && !(b.d >= 0 && b.d <= 60)) throw new FrameError('E_INPUT', `beat ${i}: d must be 0–60 s`);
+    if (b.lead !== undefined && !(b.lead >= 0 && b.lead <= 3)) throw new FrameError('E_INPUT', `beat ${i}: lead must be 0–3 s`);
+    if (b.items !== undefined && (!Array.isArray(b.items) || !b.items.length || b.items.length > 6 || b.items.some((x) => !x || typeof x.text !== 'string' || !x.text.length || x.text.length > 60))) throw new FrameError('E_INPUT', `beat ${i}: items must be 1–6 rows of text ≤ 60 characters`);
+    if (b.kind === 'list' && !b.items) throw new FrameError('E_INPUT', `beat ${i}: list needs items`);
+    if (b.kind === 'compose' && (!Array.isArray(b.blocks) || !b.blocks.length || b.blocks.length > 8)) throw new FrameError('E_INPUT', `beat ${i}: compose needs blocks:[1..8]`);
+    if (b.kind === 'scene' && (!b.spec || typeof b.spec !== 'object')) throw new FrameError('E_INPUT', `beat ${i}: scene needs spec`);
+    if (b.kind === 'compare' && !b.compare) throw new FrameError('E_INPUT', `beat ${i}: compare needs compare {leftTitle, leftPoints, rightTitle, rightPoints}`);
     if (b.concept !== undefined) {
-      if (!b.concept || typeof b.concept !== 'object') throw new TmepError('E_INPUT', `beat ${i}: concept must be an object`);
+      if (!b.concept || typeof b.concept !== 'object') throw new FrameError('E_INPUT', `beat ${i}: concept must be an object`);
       for (const ck of ['whatViewerSees', 'temporalEvolution', 'communicates', 'metaphorOrMechanism', 'whyThisFits', 'restraintAlternative'] as const) {
         const cv = b.concept[ck];
-        if (cv !== undefined && (typeof cv !== 'string' || cv.length > 400)) throw new TmepError('E_INPUT', `beat ${i}: concept.${ck} must be text ≤ 400 characters`);
+        if (cv !== undefined && (typeof cv !== 'string' || cv.length > 400)) throw new FrameError('E_INPUT', `beat ${i}: concept.${ck} must be text ≤ 400 characters`);
       }
     }
-    const id = b.id ?? `b${i + 1}`; if (ids.has(id)) throw new TmepError('E_INPUT', `duplicate beat id ${id}`); ids.add(id);
+    const id = b.id ?? `b${i + 1}`; if (ids.has(id)) throw new FrameError('E_INPUT', `duplicate beat id ${id}`); ids.add(id);
   });
   const cap = d.captions;
   if (cap) {
-    const one = (k: keyof NonNullable<Direction['captions']>, ok: readonly string[]) => { if (cap[k] !== undefined && !ok.includes(String(cap[k]))) throw new TmepError('E_INPUT', `direction.captions.${k} must be ${ok.join('|')}`); };
+    const one = (k: keyof NonNullable<Direction['captions']>, ok: readonly string[]) => { if (cap[k] !== undefined && !ok.includes(String(cap[k]))) throw new FrameError('E_INPUT', `direction.captions.${k} must be ${ok.join('|')}`); };
     one('style', ['kinetic', 'clean', 'boxed', 'none']); one('pos', ['lower', 'upper', 'middle']); one('engine', ['ass', 'canvas']);
     one('motion', ['pop', 'rise', 'reveal', 'phrase', 'none']); one('highlight', ['color', 'box', 'scale', 'none']);
   }
@@ -343,13 +343,13 @@ function resolve(b: Beat, c: CompileCtx, sents: ReturnType<typeof script>): [num
   if (typeof b.at === 'object') {
     if (b.at.gesture !== undefined) {
       const hit = matchGestureCue(b.at.gesture, timelineGestures(c));
-      if (!hit) throw new TmepError('E_ANCHOR', `gesture "${b.at.gesture}" not found or abstained in footage analysis`);
+      if (!hit) throw new FrameError('E_ANCHOR', `gesture "${b.at.gesture}" not found or abstained in footage analysis`);
       return [hit.tlT, hit.tlT + dur];
     }
     const sid = b.at.sentence ?? '';
     const s = sents.find((x) => x.id === sid);
-    if (!s) throw new TmepError('E_ANCHOR', `sentence ${sid} not found`);
-    if (s.t === null) throw new TmepError('E_ANCHOR', `sentence ${sid} is not in the edit (it was cut)`);
+    if (!s) throw new FrameError('E_ANCHOR', `sentence ${sid} not found`);
+    if (s.t === null) throw new FrameError('E_ANCHOR', `sentence ${sid} is not in the edit (it was cut)`);
     return [s.t, s.t + dur];
   }
   if (typeof b.at === 'string') {
@@ -357,13 +357,13 @@ function resolve(b: Beat, c: CompileCtx, sents: ReturnType<typeof script>): [num
     if (bm) {
       const idx = Math.max(0, Number(bm[2]) - 1);
       const list = bm[1]!.toLowerCase() === 'downbeat' ? c.musicBeats?.downbeats : c.musicBeats?.beats;
-      if (!list?.length || list[idx] === undefined) throw new TmepError('E_ANCHOR', `music beat anchor "${b.at}" unavailable (no beatGrid or index out of range)`);
+      if (!list?.length || list[idx] === undefined) throw new FrameError('E_ANCHOR', `music beat anchor "${b.at}" unavailable (no beatGrid or index out of range)`);
       return [r2(list[idx]!), r2(list[idx]! + dur)];
     }
     const gm = /^gesture(?::(.+))?$/i.exec(b.at.trim());
     if (gm) {
       const hit = matchGestureCue(gm[1] ?? 'any', timelineGestures(c));
-      if (!hit) throw new TmepError('E_ANCHOR', `gesture "${b.at}" not found or abstained in footage analysis`);
+      if (!hit) throw new FrameError('E_ANCHOR', `gesture "${b.at}" not found or abstained in footage analysis`);
       return [hit.tlT, hit.tlT + dur];
     }
   }
@@ -436,7 +436,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         const drift = now.slice(1).reduce((m, t, k) => Math.max(m, Math.abs(t - now[k]! - b.demo!.spacing[k]!)), 0);
         if (drift > 0.15) appendNote(res, `the edit changed the speech timing of this demonstration by up to ${r2(drift)} s: re-run action "demo" to re-capture it in sync`);
       }
-      if (t0 >= total) throw new TmepError('E_RANGE', `starts at ${t0} s, after the end of the edit (${r2(total)} s)`);
+      if (t0 >= total) throw new FrameError('E_RANGE', `starts at ${t0} s, after the end of the edit (${r2(total)} s)`);
       if (b.d === undefined && isGraphicKind(b)) {
         let nextVisual = Infinity;
         for (let oi = 0; oi < d.beats.length; oi++) {
@@ -516,7 +516,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
       };
       const resolveAsset = async (assetRef?: string, marker?: string, reg?: Beat['region'], explicitIn?: number, genuineReq?: boolean, needText?: string) => {
         const libEntryToMedia = async (e: LibraryEntry) => {
-          if (genuineReq !== false && e.provenance !== 'screen-capture' && !e.genuine && e.provenance !== 'user') throw new TmepError('E_INPUT', `asset ${e.id} is ${e.provenance}, not a genuine capture; set genuine:false only for illustrative material`);
+          if (genuineReq !== false && e.provenance !== 'screen-capture' && !e.genuine && e.provenance !== 'user') throw new FrameError('E_INPUT', `asset ${e.id} is ${e.provenance}, not a genuine capture; set genuine:false only for illustrative material`);
           const id = await c.importLibrary(e.id);
           const resolvedReg = reg ?? findRegionBox(e, marker);
           const mkr = marker && e.markers?.find((m) => m.label.toLowerCase().includes(marker.toLowerCase()));
@@ -539,15 +539,15 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
               return libEntryToMedia(e);
             }
             res.need = { describe: needText, query: needText, genuine: reqGenuine };
-            throw new TmepError('E_NOT_FOUND', `asset needed: ${needText}`);
+            throw new FrameError('E_NOT_FOUND', `asset needed: ${needText}`);
           }
-          throw new TmepError('E_INPUT', `${b.kind} needs asset`);
+          throw new FrameError('E_INPUT', `${b.kind} needs asset`);
         }
         const libId = assetRef.replace(/^library:/, '');
         const e = c.library.find((x) => x.id === libId);
         if (e) return libEntryToMedia(e);
         const a = c.assets.get(assetRef);
-        if (!a) throw new TmepError('E_NOT_FOUND', `asset ${assetRef} is neither a library entry nor a project asset`);
+        if (!a) throw new FrameError('E_NOT_FOUND', `asset ${assetRef} is neither a library entry nor a project asset`);
         return { id: assetRef, entry: undefined, aspect: a.w && a.h ? a.w / a.h : 16 / 9, video: a.kind === 'video', ...(reg && { region: reg }), ...(explicitIn !== undefined && { markerIn: explicitIn }) };
       };
       const media = () => resolveAsset(b.asset, b.marker, b.region, b.in, b.genuine, b.need);
@@ -617,7 +617,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           });
           const start = Math.max(0, Math.min(t0, ...rows.map((x) => x.t)) - 0.12);
           const end = Math.min(total - 0.05, b.d !== undefined ? t0 + b.d : Math.max(...rows.map((x) => x.t)) + 2.2);
-          if (end - start < 0.8) throw new TmepError('E_RANGE', 'list rows end before the list can be read');
+          if (end - start < 0.8) throw new FrameError('E_RANGE', 'list rows end before the list can be read');
           [t0, t1] = [start, end];
           const r = compilePreset({
             profile: bStyle.profile ?? c.design?.profile ?? 'editorial', ...((bStyle.accent ?? c.design?.accent) && { accent: bStyle.accent ?? c.design?.accent }), platform: c.ratio === '9:16' ? 'reels' : 'default', avoid, quiet, ...(backdrop !== undefined && { backdrop }), at: r2(start), duration: r2(end - start), kind: 'kinetic_list',
@@ -641,7 +641,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           const resolvedClicks = rawClicks.map((cl) => {
             if (typeof cl.x === 'number' && typeof cl.y === 'number') return { x: cl.x, y: cl.y, t: cl.t, ...(cl.label && { label: cl.label }) };
             const rb = findRegionBox(m.entry, cl.marker ?? cl.label);
-            if (!rb) throw new TmepError('E_NOT_FOUND', `ui click region "${cl.marker ?? cl.label ?? ''}" not found on asset ${m.id}`);
+            if (!rb) throw new FrameError('E_NOT_FOUND', `ui click region "${cl.marker ?? cl.label ?? ''}" not found on asset ${m.id}`);
             return { x: rb.x, y: rb.y, t: cl.t, ...(cl.label && { label: cl.label }) };
           });
           out = preset({ kind: 'ui_demo', asset: m.id, mediaVideo: m.video, ...(m.markerIn !== undefined && { in1: m.markerIn }), ...(b.variant && { variant: b.variant }), ...(b.spotlight !== undefined && { spotlight: b.spotlight }), clicks: resolvedClicks });
@@ -659,7 +659,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             const b0 = tr?.boxes?.[0];
             if (b0) tgt = { x: b0[1] + b0[3] / 2, y: b0[2] + b0[4] / 2 };
           }
-          if (!tgt || tgt.x === undefined || tgt.y === undefined) throw new TmepError('E_INPUT', 'callout needs target {x,y} or asset + target.marker');
+          if (!tgt || tgt.x === undefined || tgt.y === undefined) throw new FrameError('E_INPUT', 'callout needs target {x,y} or asset + target.marker');
           out = preset({ kind: 'callout', target: { x: tgt.x, y: tgt.y }, label: b.label ?? b.title });
           if (b.pin?.track) {
             const spd = q?.clip.speed ?? 1;
@@ -674,11 +674,11 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'broll': { const m = await media(); out = [{ op: 'broll', src: m.id, at: t0, d: Math.max(0.2, d0), ...(m.markerIn !== undefined && { in: m.markerIn }), fit: b.fit ?? 'blur', ...(b.enter && { enter: b.enter }), ...(b.exit && { exit: b.exit }) }]; break; }
-        case 'punch': if (c.zooms === false) throw new TmepError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
+        case 'punch': if (c.zooms === false) throw new FrameError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
           out = [{ op: 'punch', at: t0, to: b.to ?? 1.12, d: b.d ?? 0.6 }]; break;
         case 'shot': {
-          if (c.zooms === false) throw new TmepError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
-          if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
+          if (c.zooms === false) throw new FrameError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
+          if (!q) throw new FrameError('E_ANCHOR', `no video clip at ${t0} s`);
           const srcMeta = c.assets.get(q.clip.src);
           const pres = b.focus ? { x: b.focus.x, y: b.focus.y, w: 0.25, h: 0.25 } : (an ? presenterBox(an, c.ratio) : undefined);
           const faces = (an?.observed.faces ?? []).flatMap((f) => f.boxes).filter((bx) => (bx.conf ?? 0.5) >= 0.4);
@@ -716,7 +716,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             : undefined;
           const tokenResolved = resolveSceneTokens(baseSpec, tokenDesign, actProfile);
           const parsed = visualSceneSchema.parse(tokenResolved);
-          if (!parsed.ok) throw new TmepError('E_INPUT', `scene spec invalid: ${parsed.issues[0]?.path} ${parsed.issues[0]?.msg}`);
+          if (!parsed.ok) throw new FrameError('E_INPUT', `scene spec invalid: ${parsed.issues[0]?.path} ${parsed.issues[0]?.msg}`);
           let finalSpec = parsed.value;
           if (b.pin?.track) {
             const spd = q?.clip.speed ?? 1;
@@ -740,19 +740,19 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           break;
         }
         case 'music': {
-          if (!b.asset) throw new TmepError('E_INPUT', 'music beat needs asset');
+          if (!b.asset) throw new FrameError('E_INPUT', 'music beat needs asset');
           const libId = b.asset.replace(/^library:/, '');
           const libMatch = c.library.find((x) => x.id === libId);
           let srcId = b.asset;
           let libBpm = libMatch?.audio?.bpm;
           if (libMatch) srcId = await c.importLibrary(libMatch.id);
-          else if (!c.assets.get(b.asset)) throw new TmepError('E_NOT_FOUND', `music asset ${b.asset} not found in project or library`);
+          else if (!c.assets.get(b.asset)) throw new FrameError('E_NOT_FOUND', `music asset ${b.asset} not found in project or library`);
           const duckFlag = typeof b.duck === 'boolean' ? b.duck : typeof b.duck === 'number' ? b.duck !== 0 : undefined;
           out = [{ op: 'music', src: srcId, ...(b.vol !== undefined && { vol: b.vol }), ...(duckFlag !== undefined && { duck: duckFlag }), ...((b.bpm ?? libBpm) !== undefined && { bpm: b.bpm ?? libBpm }), ...(b.swellAt?.length && { swellAt: b.swellAt }), ...(b.resolveEnd !== undefined && { resolveEnd: b.resolveEnd }) }];
           break;
         }
         case 'grade': {
-          if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
+          if (!q) throw new FrameError('E_ANCHOR', `no video clip at ${t0} s`);
           out = [{ op: 'color', clip: q.clip.id, ...(b.look && { look: b.look }), ...(b.exposure !== undefined && { exposure: b.exposure }), ...(b.contrast !== undefined && { contrast: b.contrast }), ...(b.saturation !== undefined && { saturation: b.saturation }), ...(b.temperature !== undefined && { temperature: b.temperature }) }];
           break;
         }
@@ -766,14 +766,14 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'speed': {
           // Speed ramp with dialogue protection (#172): only a speech-free stretch inside the beat's span (the clip's
           // own, ≥ 0.15 s from any word) changes speed, eased in and out; speech is never sped up or slowed.
-          if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
+          if (!q) throw new FrameError('E_ANCHOR', `no video clip at ${t0} s`);
           const rate = b.rate ?? 2;
-          if (!(rate >= 0.25 && rate <= 4)) throw new TmepError('E_INPUT', 'speed rate must be 0.25–4');
+          if (!(rate >= 0.25 && rate <= 4)) throw new FrameError('E_INPUT', 'speed rate must be 0.25–4');
           const span1 = Math.min(b.d ? t1 : q.start + q.dur, q.start + q.dur), guard = 0.15;
           const ws = c.words.filter((w) => w.e > t0 - guard && w.s < span1 + guard).map((w) => [w.s - guard, w.e + guard] as [number, number]).sort((x, y) => x[0] - y[0]);
           let best: [number, number] | undefined, cur = t0;
           for (const [ws0, ws1] of [...ws, [span1, span1] as [number, number]]) { const g: [number, number] = [cur, Math.min(ws0, span1)]; if (g[1] - g[0] > (best ? best[1] - best[0] : 0)) best = g; cur = Math.max(cur, ws1); }
-          if (!best || best[1] - best[0] < 0.6) throw new TmepError('E_RANGE', `no speech-free stretch ≥ 0.6 s between ${r2(t0)} and ${r2(span1)} s: speed changes are applied only where nobody speaks`);
+          if (!best || best[1] - best[0] < 0.6) throw new FrameError('E_RANGE', `no speech-free stretch ≥ 0.6 s between ${r2(t0)} and ${r2(span1)} s: speed changes are applied only where nobody speaks`);
           const sp = { op: 'speed', from: r2(best[0]), to: r2(best[1]), x: rate, ease: b.ease !== 'linear' };
           const srcDur = (sp.to - sp.from) * q.clip.speed;
           timeShift.set(sp, (sp.ease ? speedRampSegments(spanSpeedKeys(srcDur, rate), srcDur).at(-1)!.outEnd : srcDur / rate) - (sp.to - sp.from));
@@ -781,10 +781,10 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           appendNote(res, `${rate}× over ${r2(best[0])}–${r2(best[1])} s (speech-free), eased`);
           break;
         }
-        case 'sfx': { const k = b.type ?? 'whoosh'; if (!SFX_KINDS.includes(k)) throw new TmepError('E_INPUT', `sfx type must be one of ${SFX_KINDS.join('|')}`); out = [{ op: 'sfx', kind: k, at: t0, vol: b.vol ?? -14 }]; break; }
+        case 'sfx': { const k = b.type ?? 'whoosh'; if (!SFX_KINDS.includes(k)) throw new FrameError('E_INPUT', `sfx type must be one of ${SFX_KINDS.join('|')}`); out = [{ op: 'sfx', kind: k, at: t0, vol: b.vol ?? -14 }]; break; }
         case 'transition': {
           const next = placed.slice(1).reduce<(typeof placed)[number] | undefined>((best, x) => (Math.abs(x.start - t0) < 0.8 && (!best || Math.abs(x.start - t0) < Math.abs(best.start - t0)) ? x : best), undefined);
-          if (!next) throw new TmepError('E_ANCHOR', `no cut within 0.8 s of ${t0} s`);
+          if (!next) throw new FrameError('E_ANCHOR', `no cut within 0.8 s of ${t0} s`);
           const prevClip = placed[placed.indexOf(next) - 1]!;
           if (b.type === 'matchcut') {
             out = [{ op: 'matchcut', fromClip: prevClip.clip.id, toClip: next.clip.id, mode: 'feature', d: b.d ?? 0.12 }];
@@ -804,7 +804,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         }
         case 'matchcut': {
           const next = placed.slice(1).reduce<(typeof placed)[number] | undefined>((best, x) => (Math.abs(x.start - t0) < 0.8 && (!best || Math.abs(x.start - t0) < Math.abs(best.start - t0)) ? x : best), undefined);
-          if (!next) throw new TmepError('E_ANCHOR', `no cut within 0.8 s of ${t0} s for matchcut`);
+          if (!next) throw new FrameError('E_ANCHOR', `no cut within 0.8 s of ${t0} s for matchcut`);
           const prevClip = placed[placed.indexOf(next) - 1]!;
           out = [{ op: 'matchcut', fromClip: prevClip.clip.id, toClip: next.clip.id, mode: 'feature', d: b.d ?? 0.12 }];
           transitionClips.push(next.clip.id);
@@ -814,13 +814,13 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         case 'section': {
           // A new section inside one continuous take (audit #100): the framing steps to a new scale and holds until the
           // next section (or the clip end) — the speech is never cut. A wipe or band covers the instant of the step.
-          if (c.zooms === false) throw new TmepError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
-          if (!q) throw new TmepError('E_ANCHOR', `no video clip at ${t0} s`);
+          if (c.zooms === false) throw new FrameError('E_INPUT', "zooms were declined (constraints.zooms:false): the user's constraint wins");
+          if (!q) throw new FrameError('E_ANCHOR', `no video clip at ${t0} s`);
           const kind = b.change ?? 'cut-in';
           const clipEnd = q.start + q.dur;
           const nextT = d.beats.filter((x) => x.kind === 'section' && x.id !== b.id).map((x) => { try { return resolve(x, c, sents)[0]; } catch { return Infinity; } }).filter((x) => x > t0 + 0.5).sort((x, y) => x - y)[0] ?? Infinity;
           const holdEnd = Math.min(clipEnd - 0.05, nextT - 0.02, b.d !== undefined ? t0 + b.d : Infinity);
-          if (holdEnd - t0 < 1) throw new TmepError('E_RANGE', 'a section must last at least 1 s inside one clip');
+          if (holdEnd - t0 < 1) throw new FrameError('E_RANGE', 'a section must last at least 1 s inside one clip');
           const prevIn = d.beats.some((x) => x.kind === 'section' && x.id !== b.id && (() => { try { const tt = resolve(x, c, sents)[0]; return tt < t0 && tt >= q.start; } catch { return false; } })());
           const to = b.to ?? (prevIn ? 1 : 1.2);
           const sw = kind === 'cut-in' ? t0 : t0 + 0.235, l = (x: number) => Math.max(0, Math.round((x - q.start) * 1000) / 1000);
@@ -836,7 +836,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             const layers: Record<string, unknown>[] = [{ id: 'sweep', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: band ? 0.2 : 1, bleed: true, overlap: true, fill: accent, gradient: { type: 'linear', angle: 90, stops: [{ offset: 0, color: accent }, { offset: 1, color: shade(accent, 0.82) }] }, keys: sweep }];
             if (band && b.title) layers.push({ id: 'label', kind: 'text', text: b.title.slice(0, 40), style: 'sec', x: 0.5, y: 0.5, w: 0.9, h: 0.12, bleed: true, overlap: true, keys: sweep });
             const spec = visualSceneSchema.parse({ v: 1, at: t0, duration: 0.5, ratio: c.ratio, z: 60, styles: [{ id: 'sec', color: lumOf(accent) > 0.55 ? '#0B0B0B' : '#FFFFFF', font: 'heavy', size: 64, upper: true }], layers });
-            if (!spec.ok) throw new TmepError('E_INPUT', `section graphic invalid: ${spec.issues[0]?.path} ${spec.issues[0]?.msg}`);
+            if (!spec.ok) throw new FrameError('E_INPUT', `section graphic invalid: ${spec.issues[0]?.path} ${spec.issues[0]?.msg}`);
             out.push({ op: 'scene', spec: spec.value });
             if (!b.quiet) out.push({ op: 'sfx', kind: 'swoosh', at: t0, vol: -18 });
           }

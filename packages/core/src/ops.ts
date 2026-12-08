@@ -1,5 +1,5 @@
 /**
- * TMEP edit operations: small, declarative, incremental changes applied to a timeline.
+ * FRAME edit operations: small, declarative, incremental changes applied to a timeline.
  *
  * An op is either an object  {op:"zoom", at:"@generative", to:1.2}
  * or the equivalent compact string  "zoom @generative to=1.2"
@@ -9,7 +9,7 @@
  * Times accept anchors (see resolveAnchor): seconds, "@phrase", "w:N", "c:ID", "end".
  * Ops resolve anchors to SOURCE time so later edits do not desynchronise them.
  */
-import { TmepError } from './errors.ts';
+import { FrameError } from './errors.ts';
 import { obj, str, num, bool, oneOf, arr, any, union, record, formatIssues, closest, type Schema } from './schema.ts';
 import {
   type Timeline,
@@ -303,11 +303,11 @@ function coerce(v: string): unknown {
 /** Follow keys: [{t, cx, cy}] or "t:cx,cy;…" (source seconds, centres 0..1), ascending, ≤ 400 keys; [] clears. */
 export function parseFollow(v: unknown): { t: number; cx: number; cy: number }[] {
   const raw = typeof v === 'string' ? v.split(';').filter((x) => x.trim()).map((seg) => { const [t, xy] = seg.split(':'); const [cx, cy] = (xy ?? '').split(','); return { t: Number(t), cx: Number(cx), cy: cy === undefined ? 0.5 : Number(cy) }; }) : v;
-  if (!Array.isArray(raw) || raw.length > 400) throw new TmepError('E_INPUT', 'follow must be up to 400 keys [{t,cx,cy}] or "t:cx,cy;…"');
+  if (!Array.isArray(raw) || raw.length > 400) throw new FrameError('E_INPUT', 'follow must be up to 400 keys [{t,cx,cy}] or "t:cx,cy;…"');
   const keys = raw.map((k: { t?: unknown; cx?: unknown; cy?: unknown }) => ({ t: Number(k.t), cx: Number(k.cx), cy: k.cy === undefined ? 0.5 : Number(k.cy) }));
   keys.forEach((k, i) => {
-    if (![k.t, k.cx, k.cy].every(Number.isFinite) || k.t < 0 || k.cx < 0 || k.cx > 1 || k.cy < 0 || k.cy > 1) throw new TmepError('E_INPUT', `follow key ${i}: t ≥ 0 and cx, cy in 0..1`);
-    if (i && k.t <= keys[i - 1]!.t) throw new TmepError('E_INPUT', 'follow keys must have increasing t');
+    if (![k.t, k.cx, k.cy].every(Number.isFinite) || k.t < 0 || k.cx < 0 || k.cx > 1 || k.cy < 0 || k.cy > 1) throw new FrameError('E_INPUT', `follow key ${i}: t ≥ 0 and cx, cy in 0..1`);
+    if (i && k.t <= keys[i - 1]!.t) throw new FrameError('E_INPUT', 'follow keys must have increasing t');
   });
   return keys;
 }
@@ -315,10 +315,10 @@ export function parseFollow(v: unknown): { t: number; cx: number; cy: number }[]
 export function parseOpString(line: string): Record<string, unknown> {
   const toks = tokenize(line.trim());
   const name = toks.shift();
-  if (!name) throw new TmepError('E_INPUT', 'empty op');
+  if (!name) throw new FrameError('E_INPUT', 'empty op');
   if (!OP_SCHEMAS[name]) {
     const hint = closest(name, Object.keys(OP_SCHEMAS));
-    throw new TmepError('E_INPUT', `unknown op "${name}"`, hint ? `did you mean "${hint}"?` : `ops: ${Object.keys(OP_SCHEMAS).join(',')}`);
+    throw new FrameError('E_INPUT', `unknown op "${name}"`, hint ? `did you mean "${hint}"?` : `ops: ${Object.keys(OP_SCHEMAS).join(',')}`);
   }
   const out: Record<string, unknown> = { op: name };
   const pos = [...(POSITIONAL[name] ?? [])];
@@ -345,7 +345,7 @@ export function parseOpString(line: string): Record<string, unknown> {
       } else out[key] = val;
     } else {
       const key = pos.shift();
-      if (!key) throw new TmepError('E_INPUT', `unexpected argument "${t}" for op ${name}`, `form: ${name} ${(POSITIONAL[name] ?? []).join(' ')} key=value...`);
+      if (!key) throw new FrameError('E_INPUT', `unexpected argument "${t}" for op ${name}`, `form: ${name} ${(POSITIONAL[name] ?? []).join(' ')} key=value...`);
       out[key] = coerce(t);
     }
   }
@@ -354,14 +354,14 @@ export function parseOpString(line: string): Record<string, unknown> {
 
 export function normalizeOp(raw: unknown): Record<string, unknown> {
   const o = typeof raw === 'string' ? parseOpString(raw) : (raw as Record<string, unknown>);
-  if (!o || typeof o !== 'object' || typeof o.op !== 'string') throw new TmepError('E_INPUT', 'each op needs an "op" field');
+  if (!o || typeof o !== 'object' || typeof o.op !== 'string') throw new FrameError('E_INPUT', 'each op needs an "op" field');
   const schema = OP_SCHEMAS[o.op];
   if (!schema) {
     const hint = closest(o.op, Object.keys(OP_SCHEMAS));
-    throw new TmepError('E_INPUT', `unknown op "${o.op}"`, hint ? `did you mean "${hint}"?` : `ops: ${Object.keys(OP_SCHEMAS).join(',')}`);
+    throw new FrameError('E_INPUT', `unknown op "${o.op}"`, hint ? `did you mean "${hint}"?` : `ops: ${Object.keys(OP_SCHEMAS).join(',')}`);
   }
   const res = schema.parse(o);
-  if (!res.ok) throw new TmepError('E_INPUT', `op ${o.op}: ${formatIssues(res.issues)}`);
+  if (!res.ok) throw new FrameError('E_INPUT', `op ${o.op}: ${formatIssues(res.issues)}`);
   return res.value;
 }
 
@@ -442,7 +442,7 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
       const note = applyOne(tl, op, ctx, created);
       notes.push(note);
     } catch (e) {
-      if (e instanceof TmepError) throw new TmepError(e.code, `op #${i + 1}: ${e.message}`, e.hint, e.detail);
+      if (e instanceof FrameError) throw new FrameError(e.code, `op #${i + 1}: ${e.message}`, e.hint, e.detail);
       throw e;
     }
   });
@@ -452,8 +452,8 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
 
 function needAsset(ctx: OpContext, id: string, kinds?: string[]): { dur: number; kind: string } {
   const a = ctx.assets[id];
-  if (!a) throw new TmepError('E_NOT_FOUND', `asset ${id} not found`, `assets: ${Object.keys(ctx.assets).join(',') || 'none'}`);
-  if (kinds && !kinds.includes(a.kind)) throw new TmepError('E_INPUT', `asset ${id} is ${a.kind}; expected ${kinds.join('/')}`);
+  if (!a) throw new FrameError('E_NOT_FOUND', `asset ${id} not found`, `assets: ${Object.keys(ctx.assets).join(',') || 'none'}`);
+  if (kinds && !kinds.includes(a.kind)) throw new FrameError('E_INPUT', `asset ${id} is ${a.kind}; expected ${kinds.join('/')}`);
   return a;
 }
 
@@ -465,14 +465,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
   const pt = (a: unknown) => {
     const r = t(a);
     const dur = duration(tl);
-    if (dur > 0 && r.t > dur + 1 / tl.settings.fps) throw new TmepError('E_RANGE', `time ${r.t}s is past the timeline end (${r2(dur, 3)}s)`, 'use "end" for the last frame');
+    if (dur > 0 && r.t > dur + 1 / tl.settings.fps) throw new FrameError('E_RANGE', `time ${r.t}s is past the timeline end (${r2(dur, 3)}s)`, 'use "end" for the last frame');
     return r;
   };
   switch (op.op) {
     case 'cut': {
       const a = t(op.from);
       const b = op.to !== undefined ? t(op.to).t : a.endT;
-      if (b === undefined) throw new TmepError('E_INPUT', 'cut needs "to" unless "from" is a phrase/word/clip anchor');
+      if (b === undefined) throw new FrameError('E_INPUT', 'cut needs "to" unless "from" is a phrase/word/clip anchor');
       const removed = cutTimeline(tl, a.t, b);
       return `cut ${r2(removed)}s`;
     }
@@ -498,8 +498,8 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           }
           if (run) hits.push({ src: run.src, s: run.s, e: run.e });
         }
-        if (!hits.length) throw new TmepError('E_ANCHOR', `"${op.text}" not found in timeline transcript`);
-      } else throw new TmepError('E_INPUT', 'delete needs text or fillers:true');
+        if (!hits.length) throw new FrameError('E_ANCHOR', `"${op.text}" not found in timeline transcript`);
+      } else throw new FrameError('E_INPUT', 'delete needs text or fillers:true');
       // Remove each distinct source range once, and report the real change in timeline length.
       const before = layout(tl).reduce((m, p) => Math.max(m, p.start + p.dur), 0);
       const uniq = [...new Map(hits.map((h) => [`${h.src}:${h.s}:${h.e}`, h])).values()];
@@ -507,7 +507,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const removed = before - layout(tl).reduce((m, p) => Math.max(m, p.start + p.dur), 0);
       if (removed <= 1e-6) {
         if (op.fillers) return 'delete 0x 0s (no fillers on the timeline)';
-        throw new TmepError('E_RANGE', `"${op.text}" matched but no timeline footage was removed`, 'the matched words may be outside every clip range');
+        throw new FrameError('E_RANGE', `"${op.text}" matched but no timeline footage was removed`, 'the matched words may be outside every clip range');
       }
       return `delete ${uniq.length}x ${r2(removed)}s`;
     }
@@ -535,7 +535,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const a = needAsset(ctx, src, ['video', 'audio']);
       if (!op.append) tl.clips = [];
       for (const [s, e] of op.ranges as [number, number][]) {
-        if (!(e > s) || s < 0 || s >= a.dur) throw new TmepError('E_RANGE', `bad range ${s}-${e} for ${src} (dur ${r2(a.dur)})`);
+        if (!(e > s) || s < 0 || s >= a.dur) throw new FrameError('E_RANGE', `bad range ${s}-${e} for ${src} (dur ${r2(a.dur)})`);
         const c = newClip(tl, src, s, Math.min(e, a.dur));
         tl.clips.push(c);
         created.push(c.id);
@@ -562,7 +562,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const media = ctx.assets[c.src];
       let clamped = '';
       if (media && media.kind !== 'image' && media.dur > 0 && c.out > media.dur) { c.out = media.dur; clamped = ` (out clamped to media end ${media.dur}s)`; }
-      if (c.out <= c.in) throw new TmepError('E_RANGE', `clip ${c.id} would be empty`);
+      if (c.out <= c.in) throw new FrameError('E_RANGE', `clip ${c.id} would be empty`);
       // effects are clip-local: moving the start keeps them on the same source content
       if (c.fx && c.in !== oldIn) c.fx = shiftFx(c.fx, (c.in - oldIn) / c.speed);
       return `trim ${c.id}${clamped}`;
@@ -588,20 +588,20 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           return `remove ${id}`;
         }
       }
-      throw new TmepError('E_NOT_FOUND', `no clip/gfx/sfx/broll/scene with id ${id}`);
+      throw new FrameError('E_NOT_FOUND', `no clip/gfx/sfx/broll/scene with id ${id}`);
     }
     case 'speed': {
       if (op.from !== undefined || op.to !== undefined) {
         // A span of one clip (e.g. a pause between sentences): split it out as its own clip so the speed change can
         // never reach the speech around it; `ease` ramps in and out of the new speed inside the span.
-        if (op.from === undefined || op.to === undefined) throw new TmepError('E_INPUT', 'a speed span needs both from and to');
+        if (op.from === undefined || op.to === undefined) throw new FrameError('E_INPUT', 'a speed span needs both from and to');
         const a = pt(op.from).t, b = pt(op.to).t;
-        if (!(b - a >= 0.3)) throw new TmepError('E_RANGE', `speed span ${r2(a, 3)}–${r2(b, 3)} s is shorter than 0.3 s`);
+        if (!(b - a >= 0.3)) throw new FrameError('E_RANGE', `speed span ${r2(a, 3)}–${r2(b, 3)} s is shorter than 0.3 s`);
         const pl = placed();
         const q = pl.find((x) => a >= x.start - 1e-6 && a < x.start + x.dur);
-        if (!q || b > q.start + q.dur + 1e-6) throw new TmepError('E_RANGE', 'a speed span must lie inside one clip');
+        if (!q || b > q.start + q.dur + 1e-6) throw new FrameError('E_RANGE', 'a speed span must lie inside one clip');
         const c = q.clip;
-        if (c.speedRamp?.length || c.freeze || c.reverse) throw new TmepError('E_INPUT', `clip ${c.id} already has a ramp, freeze or reverse`);
+        if (c.speedRamp?.length || c.freeze || c.reverse) throw new FrameError('E_INPUT', `clip ${c.id} already has a ramp, freeze or reverse`);
         const sa = c.in + (a - q.start) * c.speed, sb = Math.min(c.out, c.in + (b - q.start) * c.speed);
         const { id: _id, in: _in, out: _out, ...props } = structuredClone(c);
         const piece = (s0: number, s1: number, extra: Partial<ReturnType<typeof newClip>> = {}) => newClip(tl, c.src, s0, s1, { ...props, ...(c.fx && { fx: shiftFx(c.fx, (s0 - c.in) / c.speed) }), ...extra });
@@ -625,7 +625,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     case 'frame': {
       // src: every clip cut from that source. Clip ids are reassigned whenever the cut list is re-run, a source id is not.
       const targets = op.clip ? [findClip(tl, op.clip as string)] : op.src ? tl.clips.filter((c) => c.src === op.src) : tl.clips;
-      if (op.src && !op.clip && !targets.length) throw new TmepError('E_NOT_FOUND', `no clip cut from source "${op.src}"`, `sources in the edit: ${[...new Set(tl.clips.map((c) => c.src))].join(', ') || 'none'}`);
+      if (op.src && !op.clip && !targets.length) throw new FrameError('E_NOT_FOUND', `no clip cut from source "${op.src}"`, `sources in the edit: ${[...new Set(tl.clips.map((c) => c.src))].join(', ') || 'none'}`);
       for (const c of targets) {
         for (const k of ['fit', 'cx', 'cy', 'base', 'push', 'focus', 'flip'] as const) if (op[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = op[k];
       }
@@ -639,9 +639,9 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           ?? tl.broll.find((b) => b.id === op.clip)
           ?? tl.gfx.find((g) => g.id === op.clip)
         : undefined;
-      if (op.clip && !target) throw new TmepError('E_NOT_FOUND', `no clip or b-roll or graphic "${op.clip}"`);
+      if (op.clip && !target) throw new FrameError('E_NOT_FOUND', `no clip or b-roll or graphic "${op.clip}"`);
       const targets = op.clip ? [target!] : tl.clips;
-      if (!targets.length) throw new TmepError('E_RANGE', 'no clips to apply fx to');
+      if (!targets.length) throw new FrameError('E_RANGE', 'no clips to apply fx to');
       const kind = op.kind as string;
       for (const c of targets) {
         if (kind === 'clear') {
@@ -650,7 +650,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         }
         let eff: Effect;
         if (kind === 'kf') {
-          if (op.keys === undefined) throw new TmepError('E_INPUT', 'fx kf needs keys', 'keys="0:s=1,o=0;0.6:s=1.1,o=1,e=out"');
+          if (op.keys === undefined) throw new FrameError('E_INPUT', 'fx kf needs keys', 'keys="0:s=1,o=0;0.6:s=1.1,o=1,e=out"');
           eff = { type: 'kf', keys: parseKeys(op.keys) };
         } else if (kind === 'mask') {
           const m: FxMask = { type: 'mask', shape: op.shape as FxMask['shape'], x: op.x as number, y: op.y as number, w: op.w as number, h: op.h as number, feather: op.feather as number, invert: op.invert as boolean };
@@ -683,7 +683,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         } else if (kind === 'chain') {
           const chainName = (op.chain as string) ?? (op.mode as string);
           const builder = chainName ? EFFECT_CHAINS[chainName] : undefined;
-          if (!builder) throw new TmepError('E_INPUT', `unknown effect chain "${chainName ?? ''}"`, `chains: ${Object.keys(EFFECT_CHAINS).join(',')}`);
+          if (!builder) throw new FrameError('E_INPUT', `unknown effect chain "${chainName ?? ''}"`, `chains: ${Object.keys(EFFECT_CHAINS).join(',')}`);
           for (const ce of builder()) (c.fx ??= []).push(ce);
           continue;
         } else {
@@ -706,7 +706,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     case 'zoom': {
       const at = pt(op.at).t;
       const hit = tlToSrc(placed(), at);
-      if (!hit) throw new TmepError('E_RANGE', `no clip at ${r2(at)}s`);
+      if (!hit) throw new FrameError('E_RANGE', `no clip at ${r2(at)}s`);
       const c = hit.p.clip;
       c.zoom = (c.zoom ?? []).filter((z) => Math.abs(z.s - hit.srcT) > 0.05);
       c.zoom.push({ s: hit.srcT, d: op.d as number, to: op.to as number, mode: op.mode as 'punch' | 'smooth' });
@@ -726,9 +726,9 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           const at = pt(op.at).t;
           const ps = placed().slice(1);
           const best = ps.reduce((b, p) => (Math.abs(p.start - at) < Math.abs(b.start - at) ? p : b), ps[0]!);
-          if (!best) throw new TmepError('E_STATE', 'transitions need at least two clips');
+          if (!best) throw new FrameError('E_STATE', 'transitions need at least two clips');
           targets = [best.clip];
-        } else throw new TmepError('E_INPUT', 'transition needs clip, at, or all:true');
+        } else throw new FrameError('E_INPUT', 'transition needs clip, at, or all:true');
       }
       let applied = 0, first = 0;
       // A still image can be held as long as needed, so its handle is unlimited.
@@ -759,7 +759,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const id = nextId(tl, 'b');
       const inT = op.in as number;
       const d = a.kind === 'image' ? (op.d as number) : Math.min(op.d as number, a.dur - inT);
-      if (d <= 0) throw new TmepError('E_RANGE', `broll in=${inT} is past the end of ${op.src}`);
+      if (d <= 0) throw new FrameError('E_RANGE', `broll in=${inT} is past the end of ${op.src}`);
       tl.broll.push({
         id, src: op.src as string, in: inT, ref: anchorAt(placed(), at), d, fit: op.fit as 'cover',
         ...(op.z !== undefined ? { z: op.z as number } : {}),
@@ -772,7 +772,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     case 'gfx': {
       if (ctx.presets && !ctx.presets.includes(op.preset as string)) {
         const hint = closest(op.preset as string, ctx.presets);
-        throw new TmepError('E_INPUT', `unknown gfx preset "${op.preset}"`, hint ? `did you mean "${hint}"?` : `presets: ${ctx.presets.join(',')}`);
+        throw new FrameError('E_INPUT', `unknown gfx preset "${op.preset}"`, hint ? `did you mean "${hint}"?` : `presets: ${ctx.presets.join(',')}`);
       }
       const at = pt(op.at).t;
       const id = nextId(tl, 'g');
@@ -800,20 +800,20 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const clip = tl.clips.find((c) => c.id === id);
       if (clip) {
         const bad = ['at', 'd', 'props', 'vol', 'z'].filter((k) => op[k] !== undefined);
-        if (bad.length) throw new TmepError('E_INPUT', `set ${id}: ${bad.join(', ')} do not apply to clips`, 'clips take gain (0–4, linear) and mute');
-        if (op.gain === undefined && op.mute === undefined) throw new TmepError('E_INPUT', `set ${id}: nothing to set`, 'clips take gain and mute');
+        if (bad.length) throw new FrameError('E_INPUT', `set ${id}: ${bad.join(', ')} do not apply to clips`, 'clips take gain (0–4, linear) and mute');
+        if (op.gain === undefined && op.mute === undefined) throw new FrameError('E_INPUT', `set ${id}: nothing to set`, 'clips take gain and mute');
         if (op.gain !== undefined) clip.vol = op.gain as number;
         if (op.mute !== undefined) clip.mute = op.mute as boolean;
         return `set ${id}${op.gain !== undefined ? ` gain=${clip.vol}` : ''}${op.mute !== undefined ? ` mute=${clip.mute}` : ''}`;
       }
       const kind = tl.gfx.some((x) => x.id === id) ? 'gfx' : tl.sfx.some((x) => x.id === id) ? 'sfx' : tl.broll.some((x) => x.id === id) ? 'broll' : undefined;
-      if (!kind) throw new TmepError('E_NOT_FOUND', `no clip/gfx/sfx/broll ${id}`);
+      if (!kind) throw new FrameError('E_NOT_FOUND', `no clip/gfx/sfx/broll ${id}`);
       const item = [...tl.gfx, ...tl.sfx, ...tl.broll].find((x) => x.id === id) as { ref: { at?: number }; d?: number; props?: Record<string, unknown>; vol?: number; z?: number };
       // Fields that do not apply to this kind are errors, not silent no-ops.
       const allowed: Record<string, string[]> = { gfx: ['at', 'd', 'props', 'z'], sfx: ['at', 'vol'], broll: ['at', 'd', 'z'] };
       const bad = ['at', 'd', 'props', 'vol', 'z', 'gain', 'mute'].filter((k) => op[k] !== undefined && !allowed[kind]!.includes(k));
-      if (kind === 'sfx' && op.z !== undefined) throw new TmepError('E_INPUT', 'z is only supported for b-roll and graphics');
-      if (bad.length) throw new TmepError('E_INPUT', `set ${id}: ${bad.join(', ')} do not apply to ${kind}`, `${kind} takes ${allowed[kind]!.join(', ')}`);
+      if (kind === 'sfx' && op.z !== undefined) throw new FrameError('E_INPUT', 'z is only supported for b-roll and graphics');
+      if (bad.length) throw new FrameError('E_INPUT', `set ${id}: ${bad.join(', ')} do not apply to ${kind}`, `${kind} takes ${allowed[kind]!.join(', ')}`);
       if (op.at !== undefined) item.ref = anchorAt(placed(), pt(op.at).t);
       if (op.d !== undefined) item.d = op.d as number;
       if (op.props) item.props = { ...(item.props ?? {}), ...(op.props as Record<string, unknown>) };
@@ -837,7 +837,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         delete tl.music;
         return 'music off';
       }
-      if (!op.src) throw new TmepError('E_INPUT', 'music needs src (audio asset id) or off:true');
+      if (!op.src) throw new FrameError('E_INPUT', 'music needs src (audio asset id) or off:true');
       needAsset(ctx, op.src as string, ['audio', 'video']);
       tl.music = {
         src: op.src as string,
@@ -852,7 +852,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'sfx': {
       if (ctx.sfxKinds && !ctx.sfxKinds.includes(op.kind as string)) {
-        throw new TmepError('E_INPUT', `unknown sfx "${op.kind}"`, `kinds: ${ctx.sfxKinds.join(',')}`);
+        throw new FrameError('E_INPUT', `unknown sfx "${op.kind}"`, `kinds: ${ctx.sfxKinds.join(',')}`);
       }
       const at = pt(op.at).t;
       const id = nextId(tl, 's');
@@ -899,14 +899,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'ramp': {
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
-      if (!targets.length) throw new TmepError('E_RANGE', 'no clips for ramp');
+      if (!targets.length) throw new FrameError('E_RANGE', 'no clips for ramp');
       let keys: { t: number; speed: number; e?: Ease }[];
       if (Array.isArray(op.keys)) {
         keys = op.keys as { t: number; speed: number; e?: Ease }[];
       } else if (typeof op.keys === 'string') {
         keys = op.keys.split(';').filter((x) => x.trim()).map((seg) => {
           const m = /^\s*(-?[\d.]+)\s*:(.*)$/.exec(seg);
-          if (!m) throw new TmepError('E_INPUT', `bad ramp key "${seg}"`, 'keys="0:speed=1;1.5:speed=2,e=io"');
+          if (!m) throw new FrameError('E_INPUT', `bad ramp key "${seg}"`, 'keys="0:speed=1;1.5:speed=2,e=io"');
           const k: { t: number; speed: number; e?: Ease } = { t: Number(m[1]), speed: 1 };
           for (const kv of m[2]!.split(',').filter((x) => x.trim())) {
             const [name, val] = kv.split('=').map((x) => x.trim());
@@ -916,12 +916,12 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           return k;
         });
       } else {
-        throw new TmepError('E_INPUT', 'ramp needs keys', 'keys="0:speed=1;1:speed=2.5;2:speed=1"');
+        throw new FrameError('E_INPUT', 'ramp needs keys', 'keys="0:speed=1;1:speed=2.5;2:speed=1"');
       }
-      if (keys.length < 2) throw new TmepError('E_INPUT', 'ramp needs at least 2 keys');
+      if (keys.length < 2) throw new FrameError('E_INPUT', 'ramp needs at least 2 keys');
       for (const k of keys) {
         if (!Number.isFinite(k.t) || k.t < 0 || !Number.isFinite(k.speed) || k.speed < 0.25 || k.speed > 4) {
-          throw new TmepError('E_INPUT', `invalid ramp key ${JSON.stringify(k)} (speed in [0.25, 4])`);
+          throw new FrameError('E_INPUT', `invalid ramp key ${JSON.stringify(k)} (speed in [0.25, 4])`);
         }
       }
       keys.sort((a, b) => a.t - b.t);
@@ -931,7 +931,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     case 'freeze': {
       const at = pt(op.at).t;
       const hit = tlToSrc(placed(), at);
-      if (!hit) throw new TmepError('E_RANGE', `no clip at ${r2(at)}s`);
+      if (!hit) throw new FrameError('E_RANGE', `no clip at ${r2(at)}s`);
       const c = hit.p.clip;
       const idx = tl.clips.indexOf(c);
       const splitSrc = Math.max(c.in + 1 / tl.settings.fps, Math.min(c.out - 1 / tl.settings.fps, hit.srcT));
@@ -954,14 +954,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'reverse': {
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
-      if (!targets.length) throw new TmepError('E_RANGE', 'no clips to reverse');
+      if (!targets.length) throw new FrameError('E_RANGE', 'no clips to reverse');
       for (const c of targets) c.reverse = op.on as boolean;
       return `reverse ${op.on ? 'on' : 'off'} ${targets.length} clips`;
     }
     case 'punch': {
       const at = pt(op.at).t;
       const hit = tlToSrc(placed(), at);
-      if (!hit) throw new TmepError('E_RANGE', `no clip at ${r2(at)}s`);
+      if (!hit) throw new FrameError('E_RANGE', `no clip at ${r2(at)}s`);
       const c = hit.p.clip;
       const localT = Math.max(0, (hit.srcT - c.in) / c.speed);
       const d = op.d as number;
@@ -995,7 +995,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         return `matchcut ${a.id}->${b.id} (${align.method ?? 'feature'}, conf ${align.confidence})`;
       }
       if (op.mode === 'feature') {
-        throw new TmepError('E_STATE', `matchcut ${a.id}->${b.id} requires analyzed visual alignment (use api.edit or precompute via analyzeMatchCut)`, 'refuses to fake unaligned match cuts as plain zoom+dissolve');
+        throw new FrameError('E_STATE', `matchcut ${a.id}->${b.id} requires analyzed visual alignment (use api.edit or precompute via analyzeMatchCut)`, 'refuses to fake unaligned match cuts as plain zoom+dissolve');
       }
       const s = op.scale as number;
       const d = op.d as number;
@@ -1008,7 +1008,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'reframe': {
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
-      if (!targets.length) throw new TmepError('E_RANGE', 'no clips to reframe');
+      if (!targets.length) throw new FrameError('E_RANGE', 'no clips to reframe');
       for (const c of targets) {
         if (op.cx !== undefined) c.cx = op.cx as number;
         if (op.cy !== undefined) c.cy = op.cy as number;
@@ -1024,7 +1024,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'stabilize': {
       const targets = op.clip ? [findClip(tl, op.clip as string)] : tl.clips;
-      if (!targets.length) throw new TmepError('E_RANGE', 'no clips to stabilize');
+      if (!targets.length) throw new FrameError('E_RANGE', 'no clips to stabilize');
       for (const c of targets) {
         if (op.off) delete c.stabilize;
         else c.stabilize = { smoothing: op.smoothing as number, shakiness: op.shakiness as number, accuracy: op.accuracy as number };
@@ -1073,7 +1073,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const at = pt(op.at).t;
       const inT = op.in as number;
       const d = a.kind === 'image' ? (op.d as number) : Math.min(op.d as number, a.dur - inT);
-      if (d <= 0) throw new TmepError('E_RANGE', `pip in=${inT} is past end of ${op.src}`);
+      if (d <= 0) throw new FrameError('E_RANGE', `pip in=${inT} is past end of ${op.src}`);
       const sc = op.scale as number;
       const pad = 0.05;
       const pos = op.pos as 'br' | 'bl' | 'tr' | 'tl';
@@ -1121,7 +1121,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
             depth: Math.round(i * 0.9 * 100) / 100,
           })),
         });
-        if (!spec.ok) throw new TmepError('E_INPUT', `parallax scene invalid: ${formatIssues(spec.issues)}`);
+        if (!spec.ok) throw new FrameError('E_INPUT', `parallax scene invalid: ${formatIssues(spec.issues)}`);
         (tl.scenes ??= []).push({ id, spec: spec.value });
         created.push(id);
         return `parallax scene ${id} (2.5D x${srcs.length})@${r2(at)}`;
@@ -1175,16 +1175,16 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `audio master`;
     }
     default:
-      throw new TmepError('E_INPUT', `unhandled op ${String(op.op)}`);
+      throw new FrameError('E_INPUT', `unhandled op ${String(op.op)}`);
   }
 }
 
 export function validateTimeline(tl: Timeline, ctx: OpContext): void {
   for (const c of tl.clips) {
     const a = ctx.assets[c.src];
-    if (!a) throw new TmepError('E_NOT_FOUND', `clip ${c.id} references missing asset ${c.src}`);
-    if (c.in < 0 || c.out <= c.in) throw new TmepError('E_RANGE', `clip ${c.id} has empty range ${c.in}-${c.out}`);
-    if (a.kind !== 'image' && c.in >= a.dur) throw new TmepError('E_RANGE', `clip ${c.id} starts after end of ${c.src}`);
+    if (!a) throw new FrameError('E_NOT_FOUND', `clip ${c.id} references missing asset ${c.src}`);
+    if (c.in < 0 || c.out <= c.in) throw new FrameError('E_RANGE', `clip ${c.id} has empty range ${c.in}-${c.out}`);
+    if (a.kind !== 'image' && c.in >= a.dur) throw new FrameError('E_RANGE', `clip ${c.id} starts after end of ${c.src}`);
     if (a.kind !== 'image') c.out = Math.min(c.out, a.dur);
   }
 }

@@ -75,14 +75,14 @@ jobs:
           console.log('E2E capabilities verified: libass subtitles/ass, libx264, aac, mpeg4, ffprobe');
           NODE
 
-      - name: Preflight through the product (tmep doctor --require)
-        run: node bin/tmep.js doctor --require
+      - name: Preflight through the product (frame doctor --require)
+        run: node bin/frame.js doctor --require
 
-      - name: Fresh-machine readiness plan (tmep setup, no downloads)
+      - name: Fresh-machine readiness plan (frame setup, no downloads)
         shell: bash
         env:
           FRAME_HOME: ${{ runner.temp }}/frame-home
-        run: node bin/tmep.js setup > setup-plan.json && node -e "const p=require('./setup-plan.json'); console.log(JSON.stringify(p.ready), p.degraded.length, 'optional capabilities degraded'); if (!p.ready.core) process.exit(1)"
+        run: node bin/frame.js setup > setup-plan.json && node -e "const p=require('./setup-plan.json'); console.log(JSON.stringify(p.ready), p.degraded.length, 'optional capabilities degraded'); if (!p.ready.core) process.exit(1)"
 
       - name: Fresh speech install on Windows (pinned whisper.cpp, discovered without PATH changes)
         if: runner.os == 'Windows'
@@ -90,7 +90,7 @@ jobs:
         env:
           FRAME_HOME: ${{ runner.temp }}/frame-home
         run: |
-          node bin/tmep.js setup --only whisper.cpp --confirm > setup-win.json
+          node bin/frame.js setup --only whisper.cpp --confirm > setup-win.json
           node -e "const r=require('./setup-win.json'); if (!r.installed.includes('whisper.cpp')) { console.log(JSON.stringify(r).slice(0,2000)); process.exit(1) }"
           "$FRAME_HOME/bin/whisper/Release/whisper-cli.exe" --help > /dev/null
           node --input-type=module -e "import('./packages/speech/src/engines.ts').then(async (m) => { const p = await m.findWhisperCpp(); console.log('discovered', p); if (!p) process.exit(1) })"
@@ -107,7 +107,7 @@ jobs:
         run: npm test
 
       - name: Doctor
-        run: node bin/tmep.js doctor
+        run: node bin/frame.js doctor
 
       - name: End-to-end render tests
         run: npm run test:e2e

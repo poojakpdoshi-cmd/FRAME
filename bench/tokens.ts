@@ -21,7 +21,7 @@ export function estimateTokens(text: string): number {
 
 export type Counter = (text: string) => Promise<number>;
 
-export function anthropicCounter(model = process.env.TMEP_BENCH_MODEL ?? 'claude-sonnet-5-5'): Counter {
+export function anthropicCounter(model = process.env.FRAME_BENCH_MODEL ?? 'claude-sonnet-5-5'): Counter {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error('ANTHROPIC_API_KEY is not set');
   let overhead: number | undefined;

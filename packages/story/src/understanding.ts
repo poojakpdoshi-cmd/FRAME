@@ -17,7 +17,7 @@ import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { search, type LibraryEntry } from '../../media/src/library.ts';
 import { burnedCaptions } from '../../media/src/layout.ts';
 import { sentences } from '../../speech/src/analyze.ts';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 
 type W = { w: string; s: number; e: number; speaker?: string };
 export type Purpose = 'demonstrate' | 'explain' | 'claim' | 'list' | 'hook' | 'cta' | 'narrative' | 'statement' | 'ambient' | 'concept' | 'identity' | 'proof' | 'comparison';
@@ -413,7 +413,7 @@ const OPP_KINDS: readonly OpportunityKind[] = ['supporting-visual', 'motion-grap
  * E_INPUT with the path of the first problem. `dur` bounds every time when known.
  */
 export function validateUnderstanding(raw: unknown, dur = Infinity): ExternalUnderstanding {
-  const bad = (msg: string): never => { throw new TmepError('E_INPUT', `understanding: ${msg}`, 'see video_plan {mode:"produce", action:"status", section:"semantics"} for the request packet and field spec'); };
+  const bad = (msg: string): never => { throw new FrameError('E_INPUT', `understanding: ${msg}`, 'see video_plan {mode:"produce", action:"status", section:"semantics"} for the request packet and field spec'); };
   const d = raw as ExternalUnderstanding;
   if (!d || typeof d !== 'object' || d.schema !== 'frame.understanding/1') bad('schema must be "frame.understanding/1"');
   const txt = (v: unknown, max: number, at: string) => { if (v !== undefined && (typeof v !== 'string' || !v.length || v.length > max || /[\u0000-\u0008\u000e-\u001f]/.test(v))) bad(`${at} must be text ≤ ${max} characters`); };

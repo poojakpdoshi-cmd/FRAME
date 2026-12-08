@@ -2,7 +2,7 @@
 
 | Component | Licence | Bundled? | Source | Checksum |
 |---|---|---|---|---|
-| FRAME / TMEP source | see `LICENSE` | — | this repository | — |
+| FRAME / FRAME source | see `LICENSE` | — | this repository | — |
 | @napi-rs/canvas 0.1.100 | MIT | npm dependency | npm | npm lockfile |
 | FFmpeg (+ libx264, libass) | GPL / LGPL (build-dependent) | no (user installs) | gyan.dev, BtbN, Homebrew, distro packages | package manager |
 | whisper.cpp v1.7.6 (win-x64 binary) | MIT | no (setup downloads) | github.com/ggml-org/whisper.cpp releases | pinned SHA-256 `0d2eca29…` |

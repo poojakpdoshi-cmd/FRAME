@@ -1,5 +1,5 @@
 {
-  "name": "@tmep/engine",
+  "name": "@frame/engine",
   "version": "0.1.0",
   "description": "High-level engine API shared by MCP and CLI",
   "license": "MIT",

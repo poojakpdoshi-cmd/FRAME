@@ -13,7 +13,7 @@
  *    editable, and losslessly reversible via revision snapshots.
  */
 import path from 'node:path';
-import { assertSafeId, readJsonOr, writeJson, TmepError } from '../../core/src/index.ts';
+import { assertSafeId, readJsonOr, writeJson, FrameError } from '../../core/src/index.ts';
 import type { Constraints, CaptionConstraint } from '../../story/src/director.ts';
 
 export const PREFERENCES_SCHEMA = 'frame.preferences/1';
@@ -110,7 +110,7 @@ const prefPath = (root: string, name = 'default') => {
 
 function assertHumanAuthority(actor: PreferenceActor | undefined, humanConfirmed: boolean | undefined, actionDesc: string): void {
   if (actor !== 'human' || humanConfirmed !== true) {
-    throw new TmepError(
+    throw new FrameError(
       'E_SECURITY',
       `${actionDesc} requires an authenticated human confirmation from a trusted host session; autonomous agents cannot self-confirm preference promotion or alter active defaults`,
       'inspect pending recommendations first; a trusted human session must supply confirmation. Shell access and --yes alone do not establish identity',
@@ -190,7 +190,7 @@ export async function recordPreferenceDecisions(
 
   for (const item of inp.entries) {
     if (!PREFERENCE_DOMAINS.includes(item.domain)) {
-      throw new TmepError('E_INPUT', `unknown preference domain "${String(item.domain)}"`);
+      throw new FrameError('E_INPUT', `unknown preference domain "${String(item.domain)}"`);
     }
     if (!item.key || item.value === undefined) continue;
 
@@ -326,7 +326,7 @@ export async function confirmHumanPreferences(
     promoted.push(cand);
   }
   if (!promoted.length) {
-    throw new TmepError('E_NOT_FOUND', 'no matching pending recommendation found to confirm');
+    throw new FrameError('E_NOT_FOUND', 'no matching pending recommendation found to confirm');
   }
   store.humanDecisions = [
     ...(store.humanDecisions ?? []),
@@ -356,7 +356,7 @@ export async function updatePreferences(
   for (const [rawDomain, fields] of Object.entries(inp.patch)) {
     const domain = rawDomain as PreferenceDomain;
     if (!PREFERENCE_DOMAINS.includes(domain)) {
-      throw new TmepError('E_INPUT', `unknown preference domain "${rawDomain}"`, `valid domains: ${PREFERENCE_DOMAINS.join(', ')}`);
+      throw new FrameError('E_INPUT', `unknown preference domain "${rawDomain}"`, `valid domains: ${PREFERENCE_DOMAINS.join(', ')}`);
     }
     if (!fields || typeof fields !== 'object') continue;
     const target = (store.active[domain] ??= {});
@@ -387,7 +387,7 @@ export async function revertPreferences(
   assertHumanAuthority(inp.actor, inp.humanConfirmed, 'reverting preferences');
   const name = inp.name ?? 'default';
   const store = await loadPreferenceStore(root, name);
-  if (!store.history.length) throw new TmepError('E_STATE', `preference profile "${name}" has no prior revisions to revert to`);
+  if (!store.history.length) throw new FrameError('E_STATE', `preference profile "${name}" has no prior revisions to revert to`);
   let snap: PreferenceHistoryEntry | undefined;
   if (inp.rev !== undefined) {
     snap = store.history.find((h) => h.rev === inp.rev);
@@ -396,7 +396,7 @@ export async function revertPreferences(
     const idx = Math.max(0, store.history.length - 1 - back);
     snap = store.history[idx];
   }
-  if (!snap) throw new TmepError('E_NOT_FOUND', `preference revision ${inp.rev} not found`);
+  if (!snap) throw new FrameError('E_NOT_FOUND', `preference revision ${inp.rev} not found`);
   store.active = structuredClone(snap.active);
   store.rejected = structuredClone(snap.rejected);
   pushHistory(store, `reverted to pref rev ${snap.rev}`);
@@ -470,7 +470,7 @@ export async function restoreQuarantinedPreferences(
   const store = await loadPreferenceStore(root, name);
   const qList = store.quarantined ?? [];
   const batch = inp.batchId ? qList.find((b) => b.id === inp.batchId) : qList.at(-1);
-  if (!batch) throw new TmepError('E_NOT_FOUND', `quarantined batch ${inp.batchId ?? '(latest)'} not found`);
+  if (!batch) throw new FrameError('E_NOT_FOUND', `quarantined batch ${inp.batchId ?? '(latest)'} not found`);
   for (const item of batch.entries) {
     const dom = (store.active[item.domain] ??= {});
     dom[item.key] = item.value;

@@ -12,7 +12,7 @@
  * The same easing definitions are used by `sampleKeys` (JS, for tests/inspection) and by the FFmpeg
  * expression compiler in packages/render/src/effects.ts.
  */
-import { TmepError } from './errors.ts';
+import { FrameError } from './errors.ts';
 
 // Phase 4A adds professional curves; every curve has identical JS (ease) and FFmpeg (easeExpr) forms.
 export const EASES = ['linear', 'in', 'out', 'io', 'back', 'spring', 'hold', 'expo', 'expoio', 'circ', 'smooth', 'elastic', 'bounce', 'snap'] as const;
@@ -307,7 +307,7 @@ export function sampleKeys(keys: Key[], prop: KeyProp, t: number): number {
   return ks[ks.length - 1]![prop]!;
 }
 
-const bad = (msg: string, hint?: string) => new TmepError('E_INPUT', msg, hint);
+const bad = (msg: string, hint?: string) => new FrameError('E_INPUT', msg, hint);
 const LIMITS: Record<KeyProp, [number, number]> = { s: [0.05, 10], x: [-2, 2], y: [-2, 2], r: [-3600, 3600], o: [0, 1] };
 
 /** Validate and normalize either a named EaseName or parametric cubic-bezier / spring ease spec. */

@@ -1,7 +1,7 @@
 import { applyChoreography } from './choreography.ts';
 import { createRequire } from 'node:module';
 import {
-  duration, ease, formatIssues, KEY_PROPS, layout, resolveAnchor, sampleKeys, TmepError, validateKeys, visualSceneSchema,
+  duration, ease, formatIssues, KEY_PROPS, layout, resolveAnchor, sampleKeys, FrameError, validateKeys, visualSceneSchema,
   type BRoll, type Effect, type Key, type Timeline, type TlWord, type VisualScene,
 } from '../../core/src/index.ts';
 import { AssDoc, escapeText, tagColor } from './ass.ts';
@@ -29,7 +29,7 @@ type Sample = { x: number; y: number; s: number; r: number; o: number };
 type Parent = { x: number; y: number; s: number; r: number; opacity: number };
 const origin: Parent = { x: 0, y: 0, s: 1, r: 0, opacity: 1 };
 const require = createRequire(import.meta.url);
-const bad = (message: string): never => { throw new TmepError('E_INPUT', message); };
+const bad = (message: string): never => { throw new FrameError('E_INPUT', message); };
 const chartFont = (weight?: string) => { const f = resolveFont(weight ?? 'bold'); return { fontName: f.name, ...(f.file && { fontFile: f.file }) }; };
 const resolveLocalT = (tl: Timeline, words: TlWord[], val: number | string, baseTime: number): number => {
   if (typeof val === 'number') return val;
@@ -173,7 +173,7 @@ function textFits(
   try {
     canvas = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
   } catch {
-    throw new TmepError('E_INPUT', 'Visual Scene text validation requires the existing @napi-rs/canvas dependency');
+    throw new FrameError('E_INPUT', 'Visual Scene text validation requires the existing @napi-rs/canvas dependency');
   }
   if (font.file && !metricFonts.has(font.file)) {
     canvas.GlobalFonts.registerFromPath(font.file, font.name);
@@ -519,7 +519,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
           }
           return [{ layer, from, to, fx, box: corners(width, height), ...(motion && { motion }) }];
         } catch (e) {
-          if (!onIssue || !(e instanceof TmepError)) throw e;
+          if (!onIssue || !(e instanceof FrameError)) throw e;
           report('invalid', [layer.id], layerStart, e.message);
           return [];
         }
@@ -592,7 +592,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
         : undefined;
       validateFrames(layers, camera, frames, fps, w, h, safeBox, captionBand, pages, first, report, collect);
     } catch (e) {
-      if (!onIssue || !(e instanceof TmepError)) throw e;
+      if (!onIssue || !(e instanceof FrameError)) throw e;
       report('invalid', [], sceneStart, e.message);
     }
   }

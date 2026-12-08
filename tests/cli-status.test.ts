@@ -8,17 +8,17 @@ import { fileURLToPath } from 'node:url';
 import { Project, writeJson } from '../packages/core/src/index.ts';
 import type { Job } from '../packages/render/src/jobs.ts';
 
-const cli = fileURLToPath(new URL('../bin/tmep.js', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/frame.js', import.meta.url));
 
 function fixture(t: TestContext): string {
-  const cwd = mkdtempSync(path.join(os.tmpdir(), 'tmep-cli-status-'));
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'frame-cli-status-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   return cwd;
 }
 
 function status(cwd: string, args: string[], exitCode: number) {
   const result = spawnSync(process.execPath, [cli, ...args], {
-    cwd, env: { ...process.env, TMEP_PROJECT: cwd }, encoding: 'utf8', timeout: 10_000,
+    cwd, env: { ...process.env, FRAME_PROJECT: cwd }, encoding: 'utf8', timeout: 10_000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, exitCode, result.stdout + result.stderr);

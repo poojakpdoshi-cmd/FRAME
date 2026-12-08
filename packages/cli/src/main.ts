@@ -1,5 +1,5 @@
 /**
- * `tmep` command-line interface. Mirrors the MCP tools one-to-one so any coding agent
+ * `frame` command-line interface. Mirrors the MCP tools one-to-one so any coding agent
  * that can run shell commands gets the same token-minimal workflow without MCP.
  * Output is compact JSON on stdout (use --pretty for humans); progress goes to stderr.
  */
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { openSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { asTmepError, TmepError, VERSION, type Detail } from '../../core/src/index.ts';
+import { asFrameError, FrameError, VERSION, type Detail } from '../../core/src/index.ts';
 import * as api from '../../engine/src/api.ts';
 import { renderTimeline } from '../../render/src/render.ts';
 import { serveStdio } from '../../mcp/src/server.ts';
@@ -97,7 +97,7 @@ export async function main(argv: string[]): Promise<number> {
   const cmd = args._.shift() ?? 'help';
   const pretty = !!args.pretty;
   // Shell access (including --yes) carries no authenticated human identity.
-  const ctx: api.Ctx = { project: path.resolve(String(args.project ?? (process.env.FRAME_PROJECT ?? process.env.TMEP_PROJECT) ?? '.')), detail: (args.detail as Detail) ?? 'standard', actor: 'agent' };
+  const ctx: api.Ctx = { project: path.resolve(String(args.project ?? (process.env.FRAME_PROJECT) ?? '.')), detail: (args.detail as Detail) ?? 'standard', actor: 'agent' };
   try {
     switch (cmd) {
       case 'help':
@@ -130,8 +130,8 @@ export async function main(argv: string[]): Promise<number> {
         print(await api.importMedia(ctx, { paths: args._ }), pretty);
         return 0;
       case 'produce': {
-        // tmep produce start --asset v1 --genre informative [--target 45] [--ratio 9:16] [--captions false] [--reference v2] [--until final]
-        // tmep produce resume|status|report|revise|approve|preferences --id <id> [--section visual-plan|audio|camera|semantics]
+        // frame produce start --asset v1 --genre informative [--target 45] [--ratio 9:16] [--captions false] [--reference v2] [--until final]
+        // frame produce resume|status|report|revise|approve|preferences --id <id> [--section visual-plan|audio|camera|semantics]
         const action = (args._[0] as string) ?? 'start';
         const jsonArg = (k: string) => (args[k] !== undefined ? (typeof args[k] === 'string' ? JSON.parse(String(args[k])) : args[k]) : undefined);
         const constraints: Record<string, unknown> = Object.fromEntries(['target', 'ratio', 'captions', 'zooms', 'graphics', 'transitions', 'music', 'allowLook', 'maxEffectsPerMinute', 'minimal', 'camera', 'sfx', 'product', 'order'].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
@@ -198,7 +198,7 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       case 'editplan': {
-        // tmep editplan build|show|refresh|compile --asset v1 [--task t] [--accept id,id] [--drop id,id] [--dryRun] [--rebase] [--semantic]
+        // frame editplan build|show|refresh|compile --asset v1 [--task t] [--accept id,id] [--drop id,id] [--dryRun] [--rebase] [--semantic]
         const ids = (v: unknown) => (typeof v === 'string' ? v.split(',').filter(Boolean) : []);
         const overrides = Object.fromEntries([...ids(args.accept).map((i) => [i, 'accept']), ...ids(args.drop).map((i) => [i, 'drop'])]);
         const action = (args._[0] as string) ?? 'build';
@@ -206,7 +206,7 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       case 'library': {
-        // tmep library add <files> [--kind k] [--title t] [--tags a,b] [--licence CC-BY-4.0 --source s --attribution a --url u] [--genuine]
+        // frame library add <files> [--kind k] [--title t] [--tags a,b] [--licence CC-BY-4.0 --source s --attribution a --url u] [--genuine]
         const [action = 'list', ...rest] = args._.map(String);
         const meta = { kind: args.kind as never, title: args.title as string, description: args.description as string, tags: typeof args.tags === 'string' ? args.tags.split(',') : undefined, provenance: args.provenance as never, genuine: args.genuine === undefined ? undefined : !!args.genuine,
           licence: args.licence ? { id: String(args.licence), source: args.source as string, attribution: args.attribution as string, url: args.url as string } : undefined };
@@ -250,27 +250,27 @@ export async function main(argv: string[]): Promise<number> {
         );
         return 0;
       case 'compile': {
-        if (args._.length !== 1) throw new TmepError('E_INPUT', 'compile needs one JSON file');
+        if (args._.length !== 1) throw new FrameError('E_INPUT', 'compile needs one JSON file');
         const raw = JSON.parse(readFileSync(path.resolve(args._[0]!), 'utf8').replace(/^\uFEFF/, ''));
         print(await api.compile(ctx, { ...raw, ...(args['dry-run'] ? { dryRun: true } : {}) }), pretty);
         return 0;
       }
       case 'script':
       case 'storyboard': {
-        if (args._.length !== 1) throw new TmepError('E_INPUT', `${cmd} needs one input file`);
-        if (args.out !== undefined && (typeof args.out !== 'string' || !/\.mp4$/i.test(args.out))) throw new TmepError('E_INPUT', '--out must be an MP4 path');
+        if (args._.length !== 1) throw new FrameError('E_INPUT', `${cmd} needs one input file`);
+        if (args.out !== undefined && (typeof args.out !== 'string' || !/\.mp4$/i.test(args.out))) throw new FrameError('E_INPUT', '--out must be an MP4 path');
         const source = readFileSync(path.resolve(args._[0]!), 'utf8');
         let input: unknown;
         if (cmd === 'script') {
           const render = args.render === true || args.preview === true || args.out !== undefined;
-          if (render && args['compile-only']) throw new TmepError('E_INPUT', 'choose --compile-only or rendering');
+          if (render && args['compile-only']) throw new FrameError('E_INPUT', 'choose --compile-only or rendering');
           const plan = api.planScript(source, { wpm: args.wpm, narration: args.narration });
           for (const warning of plan.warnings) process.stderr.write(`${warning}\n`);
           if (!render && !args['compile-only']) { print(plan.storyboard, pretty); return 0; }
           input = plan.storyboard;
         } else {
           try { input = JSON.parse(source.replace(/^\uFEFF/, '')); }
-          catch { throw new TmepError('E_INPUT', 'storyboard file must contain valid JSON'); }
+          catch { throw new FrameError('E_INPUT', 'storyboard file must contain valid JSON'); }
         }
         const project = await api.storyboard(ctx, input);
         if (args['compile-only']) { print(project, pretty); return 0; }
@@ -306,15 +306,15 @@ export async function main(argv: string[]): Promise<number> {
           mkdirSync(logDir, { recursive: true });
           const log = path.join(logDir, `render-${Date.now()}.log`);
           const fd = openSync(log, 'a');
-          const self = fileURLToPath(new URL('../../../bin/tmep.js', import.meta.url));
+          const self = fileURLToPath(new URL('../../../bin/frame.js', import.meta.url));
           const child = spawn(process.execPath, [self, ...argv.filter((a) => a !== '--detach')], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
           child.unref();
-          print({ ok: 1, detached: true, pid: child.pid, log: path.relative(ctx.project, log), hint: 'tmep jobs / tmep status <job>' }, pretty);
+          print({ ok: 1, detached: true, pid: child.pid, log: path.relative(ctx.project, log), hint: 'frame jobs / frame status <job>' }, pretty);
           return 0;
         }
         const range = typeof args.range === 'string' ? (args.range.split(',').map((x) => (/^-?\d+(\.\d+)?$/.test(x) ? Number(x) : x)) as (number | string)[]) : undefined;
         if (args.out !== undefined && (typeof args.out !== 'string' || !/\.(mp4|mov|webm)$/i.test(args.out))) {
-          throw new TmepError('E_INPUT', '--out must be an .mp4, .mov, or .webm path');
+          throw new FrameError('E_INPUT', '--out must be an .mp4, .mov, or .webm path');
         }
         const res = await api.render(ctx, { preview: !!args.preview, range, scene: args.scene as string, quality: args.quality as never, out: args.out as string, alpha: !!args.alpha, frames: args.frames as number, rev: args.rev as number | undefined, parallel: args.parallel as number | undefined, encoder: args.encoder as never, wait: 1e9 });
         if (process.stderr.isTTY) process.stderr.write('\n');
@@ -341,7 +341,7 @@ export async function main(argv: string[]): Promise<number> {
         const p = await plan(); print(p, true); return p.ready.core ? 0 : 2;
       }
       case 'models':
-        // tmep models            -> status;  tmep models install [names] [--yes] -> plan, or download with --yes
+        // frame models            -> status;  frame models install [names] [--yes] -> plan, or download with --yes
         if (args._[0] === 'install') {
           const names = args._.slice(1).map(String);
           print(await api.models({ install: names.length ? names : ['objects', 'faces', 'pose', 'embed'], confirm: !!args.yes }), true);
@@ -355,7 +355,7 @@ export async function main(argv: string[]): Promise<number> {
         return 2;
     }
   } catch (e) {
-    const err = asTmepError(e);
+    const err = asFrameError(e);
     print({ ok: 0, err: err.toJSON(ctx.detail === 'debug') }, pretty);
     return 1;
   }

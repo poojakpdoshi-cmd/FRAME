@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { ffmpegInfo, probe } from './ffmpeg.ts';
 import { run } from './exec.ts';
 import { frameLayout, type FrameLayout } from './layout.ts';
@@ -124,9 +124,9 @@ function stream(bin: string, args: string[], onData: (b: Buffer) => void, signal
     p.on('error', reject);
     p.on('close', (code) => {
       signal?.removeEventListener('abort', abort);
-      if (signal?.aborted) reject(new TmepError('E_CANCELLED', 'analysis cancelled'));
+      if (signal?.aborted) reject(new FrameError('E_CANCELLED', 'analysis cancelled'));
       else if (code === 0) resolve();
-      else reject(new TmepError('E_FFMPEG_FAILED', `ffmpeg exited ${code}`, undefined, { tail: err.slice(-800) }));
+      else reject(new FrameError('E_FFMPEG_FAILED', `ffmpeg exited ${code}`, undefined, { tail: err.slice(-800) }));
     });
   });
 }
@@ -408,7 +408,7 @@ export function quietRegions(gridActivity: number[]): (Box & { activity: number 
 // ---------- optional adapters ----------
 
 async function pythonWith(module: string): Promise<string | undefined> {
-  for (const py of [process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON, 'python3', 'python'].filter(Boolean) as string[]) {
+  for (const py of [process.env.FRAME_PYTHON, 'python3', 'python'].filter(Boolean) as string[]) {
     // run() resolves on a non-zero exit, so the import must be checked by exit code.
     try { if ((await run(py, ['-c', `import ${module}`], { timeoutMs: 15000 })).code === 0) return py; } catch { /* not on PATH */ }
   }
@@ -420,7 +420,7 @@ async function extractKeyframes(bin: string, file: string, times: number[], dir:
   for (let i = 0; i < times.length; i++) {
     const f = path.join(dir, `k${String(i).padStart(4, '0')}.png`);
     const r = await run(bin, ['-v', 'error', '-y', '-ss', String(times[i]), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', f], { timeoutMs: 60000 });
-    if (r.code !== 0) throw new TmepError('E_FFMPEG_FAILED', `keyframe extraction failed at ${times[i]}s`, undefined, r.stderr.slice(-400));
+    if (r.code !== 0) throw new FrameError('E_FFMPEG_FAILED', `keyframe extraction failed at ${times[i]}s`, undefined, r.stderr.slice(-400));
     out.push(f);
   }
   return out;
@@ -458,7 +458,7 @@ async function detectFaces(bin: string, file: string, times: number[], tmp: stri
 }
 
 export async function readText(bin: string, file: string, times: number[], tmp: string, a_w = 16, a_h = 9): Promise<{ cap: Capability; text?: FootageAnalysis['observed']['text'] }> {
-  const tess = process.env.FRAME_TESSERACT ?? process.env.TMEP_TESSERACT ?? 'tesseract';
+  const tess = process.env.FRAME_TESSERACT ?? 'tesseract';
   let ok = false;
   try { ok = (await run(tess, ['--version'], { timeoutMs: 15000 })).code === 0; } catch { /* not on PATH */ }
   if (!ok) {
@@ -502,7 +502,7 @@ export async function analyzeFootage(file: string, opts: FootageOptions = {}): P
   const info = await ffmpegInfo();
   if (opts.base) return addAdapters(info.ffmpeg, file, structuredClone(opts.base), opts);
   const pr = await probe(file);
-  if (!pr.w || !pr.h) throw new TmepError('E_MEDIA', 'footage analysis needs a video stream');
+  if (!pr.w || !pr.h) throw new FrameError('E_MEDIA', 'footage analysis needs a video stream');
   const maxSeconds = opts.maxSeconds ?? 1800;
   const seconds = Math.min(pr.dur, maxSeconds);
   const fps = samplingFps(seconds, pr.fps ?? 30);

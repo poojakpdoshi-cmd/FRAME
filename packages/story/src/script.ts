@@ -1,4 +1,4 @@
-import { num, obj, str, TmepError, type Infer } from '../../core/src/index.ts';
+import { num, obj, str, FrameError, type Infer } from '../../core/src/index.ts';
 import { compileStoryboard, storyboardSchema, STORYBOARD_FPS } from './storyboard.ts';
 
 const optionsSchema = obj({
@@ -51,7 +51,7 @@ function label(text: string, limit: number, shortened: () => void): string {
   const tokens = compact.split(' ');
   let end = tokens.length;
   while (end > 0 && tokens.slice(0, end).join(' ').length > limit - 1) end--;
-  if (!end) throw new TmepError('E_INPUT', 'a label has no short source phrase that fits the template; author its visual plan manually');
+  if (!end) throw new FrameError('E_INPUT', 'a label has no short source phrase that fits the template; author its visual plan manually');
   return sentenceCase(trimWeak(tokens.slice(0, end))) + '…';
 }
 
@@ -81,15 +81,15 @@ function splitScript(script: string): string[] {
 /** Generate an editable Phase 1 storyboard without opening or changing a project. */
 export function planScript(script: unknown, options: unknown = {}) {
   if (typeof script !== 'string' || !script.trim() || script.length > 20000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(script)) {
-    throw new TmepError('E_INPUT', 'script must be non-empty plain text of at most 20,000 characters');
+    throw new FrameError('E_INPUT', 'script must be non-empty plain text of at most 20,000 characters');
   }
   const parsed = optionsSchema.parse(options);
-  if (!parsed.ok) throw new TmepError('E_INPUT', parsed.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; '));
+  if (!parsed.ok) throw new FrameError('E_INPUT', parsed.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; '));
   const { wpm, narration } = parsed.value;
   const parts = splitScript(script);
   const content = words(parts.map((part) => part.replace(sequence, '')).join(' '));
   if (!content.some((word) => /\p{L}/u.test(word) && !vague.test(word))) {
-    throw new TmepError('E_INPUT', 'script has no clear subject or action for the supported templates; add explicit content or author a storyboard');
+    throw new FrameError('E_INPUT', 'script has no clear subject or action for the supported templates; add explicit content or author a storyboard');
   }
 
   const scenes: Scene[] = [];
@@ -98,7 +98,7 @@ export function planScript(script: unknown, options: unknown = {}) {
   let estimatedWords = 0;
   let elapsedFrames = 0;
   for (let i = 0; i < parts.length;) {
-    if (scenes.length === 16) throw new TmepError('E_RANGE', 'script requires more than 16 scenes; shorten it or split it into multiple storyboards');
+    if (scenes.length === 16) throw new FrameError('E_RANGE', 'script requires more than 16 scenes; shorten it or split it into multiple storyboards');
     // A question or colon line directly before a step run titles that process.
     const runAt = (j: number) => j + 1 < parts.length && sequence.test(parts[j]!) && sequence.test(parts[j + 1]!)
       && !/^first(?:ly)?\b/iu.test(parts[j + 1]!);
@@ -123,13 +123,13 @@ export function planScript(script: unknown, options: unknown = {}) {
     const end = toFrame(estimatedWords);
     const frames = end - elapsedFrames;
     elapsedFrames = end;
-    if (frames > 1800) throw new TmepError('E_RANGE', `scene ${scenes.length + 1} exceeds 60 seconds at ${wpm} WPM; split or shorten that passage`);
+    if (frames > 1800) throw new FrameError('E_RANGE', `scene ${scenes.length + 1} exceeds 60 seconds at ${wpm} WPM; split or shorten that passage`);
     const fields = { frames, transition: scenes.length === 0 ? 'cut' as const : 'fade' as const };
     let shortened = false;
     const markShortened = () => { shortened = true; };
     const bodies = steps.map((step) => step.replace(sequence, '').trim());
     if (bodies.some((body) => !words(body).some((word) => /\p{L}/u.test(word) && !vague.test(word)))) {
-      throw new TmepError('E_INPUT', `scene ${scenes.length + 1} has no clear subject or action; make that passage explicit`);
+      throw new FrameError('E_INPUT', `scene ${scenes.length + 1} has no clear subject or action; make that passage explicit`);
     }
     if (bodies.length >= 2) {
       // Without a heading, name the run instead of repeating its first step as the title.

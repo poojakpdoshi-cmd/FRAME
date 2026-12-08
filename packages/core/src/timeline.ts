@@ -8,7 +8,7 @@
  *    or reorders clips, anchored items move with their words automatically.
  *  - Timeline math is frame-quantized (all starts/durations are integer frame counts).
  */
-import { TmepError } from './errors.ts';
+import { FrameError } from './errors.ts';
 import { type Effect, type Ease, type ColorGrade, ease, shiftFx } from './effects.ts';
 import type { SceneEntry } from './scene.ts';
 
@@ -503,27 +503,27 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
   // Absolute times must lie on the timeline (they used to be stored verbatim, e.g. -3 or 999).
   const onTimeline = (t: number) => {
     const dur = duration(tl);
-    if (!Number.isFinite(t) || t < 0) throw new TmepError('E_RANGE', `time ${t}s is before the timeline start`);
+    if (!Number.isFinite(t) || t < 0) throw new FrameError('E_RANGE', `time ${t}s is before the timeline start`);
     void dur; // range ends may run past the end (a cut "to" beyond the end is clamped); points are checked by ops
     return { t };
   };
   if (typeof a === 'number') return onTimeline(a);
-  if (typeof a !== 'string') throw new TmepError('E_ANCHOR', `bad anchor ${JSON.stringify(a)}`);
+  if (typeof a !== 'string') throw new FrameError('E_ANCHOR', `bad anchor ${JSON.stringify(a)}`);
   const s = a.trim();
   if (/^-?\d+(\.\d+)?s?$/.test(s)) return onTimeline(parseFloat(s));
   if (s === 'end') return { t: duration(tl) };
   if (s.startsWith('w:')) {
-    if (!/^w:\d+$/.test(s)) throw new TmepError('E_ANCHOR', `bad word anchor "${s}"`, 'w:N takes a whole word index, e.g. w:12');
+    if (!/^w:\d+$/.test(s)) throw new FrameError('E_ANCHOR', `bad word anchor "${s}"`, 'w:N takes a whole word index, e.g. w:12');
     const k = parseInt(s.slice(2), 10);
     const w = words[k];
-    if (!w) throw new TmepError('E_ANCHOR', `no word ${k} (timeline has ${words.length})`);
+    if (!w) throw new FrameError('E_ANCHOR', `no word ${k} (timeline has ${words.length})`);
     return { t: w.s, word: w, endT: w.e };
   }
   if (s.startsWith('c:')) {
     const [id, mod] = s.slice(2).split('^');
-    if (mod !== undefined && mod !== 'end') throw new TmepError('E_ANCHOR', `bad clip anchor modifier "^${mod}"`, 'use c:ID or c:ID^end');
+    if (mod !== undefined && mod !== 'end') throw new FrameError('E_ANCHOR', `bad clip anchor modifier "^${mod}"`, 'use c:ID or c:ID^end');
     const p = placed.find((x) => x.clip.id === id);
-    if (!p) throw new TmepError('E_ANCHOR', `no clip ${id}`);
+    if (!p) throw new FrameError('E_ANCHOR', `no clip ${id}`);
     return mod === 'end' ? { t: p.start + p.dur } : { t: p.start, endT: p.start + p.dur };
   }
   if (s.startsWith('@')) {
@@ -537,11 +537,11 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
     const m = /#(\d+)$/.exec(body);
     if (m) {
       nth = parseInt(m[1]!, 10);
-      if (nth < 1) throw new TmepError('E_ANCHOR', `"@…#${nth}": occurrence numbers start at 1`);
+      if (nth < 1) throw new FrameError('E_ANCHOR', `"@…#${nth}": occurrence numbers start at 1`);
       body = body.slice(0, m.index);
     }
     const target = norm(body).split(/\s+/).filter(Boolean);
-    if (!target.length) throw new TmepError('E_ANCHOR', 'empty phrase anchor');
+    if (!target.length) throw new FrameError('E_ANCHOR', 'empty phrase anchor');
     const toks = words.map((w) => norm(w.w));
     let found = 0;
     for (let i = 0; i + target.length <= toks.length; i++) {
@@ -560,9 +560,9 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
         return { t: wantEnd ? last.e : first.s, word: first, endT: last.e };
       }
     }
-    throw new TmepError('E_ANCHOR', `phrase "${body}" not found in timeline transcript`, 'use video_inspect {what:"transcript",find:"..."} to locate it');
+    throw new FrameError('E_ANCHOR', `phrase "${body}" not found in timeline transcript`, 'use video_inspect {what:"transcript",find:"..."} to locate it');
   }
-  throw new TmepError('E_ANCHOR', `unrecognized anchor "${s}"`, 'use seconds, "@phrase", "w:N", "c:ID" or "end"');
+  throw new FrameError('E_ANCHOR', `unrecognized anchor "${s}"`, 'use seconds, "@phrase", "w:N", "c:ID" or "end"');
 }
 
 /** Convert a resolved timeline time into a durable clip-scoped source anchor (falls back to absolute). */
@@ -631,7 +631,7 @@ export function removeSrcRange(tl: Timeline, src: string, s: number, e: number):
  * seconds (duration before minus after, so speed, transition overlap and dropped slivers count).
  */
 export function cutTimeline(tl: Timeline, a: number, b: number): number {
-  if (b <= a) throw new TmepError('E_RANGE', `empty range ${a}-${b}`);
+  if (b <= a) throw new FrameError('E_RANGE', `empty range ${a}-${b}`);
   const before = duration(tl);
   const ranges = new Map<string, [number, number]>();
   for (const p of layout(tl)) {
@@ -653,6 +653,6 @@ export function cutTimeline(tl: Timeline, a: number, b: number): number {
 
 export function findClip(tl: Timeline, id: string): Clip {
   const c = tl.clips.find((x) => x.id === id);
-  if (!c) throw new TmepError('E_NOT_FOUND', `clip ${id} not found`, `clips: ${tl.clips.map((x) => x.id).slice(0, 12).join(',')}`);
+  if (!c) throw new FrameError('E_NOT_FOUND', `clip ${id} not found`, `clips: ${tl.clips.map((x) => x.id).slice(0, 12).join(',')}`);
   return c;
 }

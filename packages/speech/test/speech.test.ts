@@ -105,18 +105,18 @@ test('findPython ignores non-runnable WindowsApps store stub binaries', async ()
   await fsp.writeFile(path.join(fakeWinApps, process.platform === 'win32' ? 'python.exe' : 'python3'), '');
   const prevPath = process.env.PATH;
   const prevPy = process.env.FRAME_PYTHON;
-  const prevTmepPy = process.env.TMEP_PYTHON;
+  const prevFramePy = process.env.FRAME_PYTHON;
   const prevHome = process.env.FRAME_HOME;
   try {
     delete process.env.FRAME_PYTHON;
-    delete process.env.TMEP_PYTHON;
+    delete process.env.FRAME_PYTHON;
     process.env.FRAME_HOME = tmp;
     process.env.PATH = fakeWinApps;
     assert.equal(await findPython(), undefined);
   } finally {
     if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath;
     if (prevPy === undefined) delete process.env.FRAME_PYTHON; else process.env.FRAME_PYTHON = prevPy;
-    if (prevTmepPy === undefined) delete process.env.TMEP_PYTHON; else process.env.TMEP_PYTHON = prevTmepPy;
+    if (prevFramePy === undefined) delete process.env.FRAME_PYTHON; else process.env.FRAME_PYTHON = prevFramePy;
     if (prevHome === undefined) delete process.env.FRAME_HOME; else process.env.FRAME_HOME = prevHome;
     await fsp.rm(tmp, { recursive: true, force: true });
   }

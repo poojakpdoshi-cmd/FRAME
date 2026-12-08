@@ -42,11 +42,11 @@ function worst(n: number, opts: { x?: number; sfx?: number; music?: boolean } = 
   const list = clips(n, opts.x ? { x: opts.x } : {});
   const chunks = planSpeech(list);
   const total = chunks.reduce((a, c) => a + c.samples, 0);
-  const sfx = Array.from({ length: opts.sfx ?? 0 }, (_, i) => ({ file: 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\sfx\\whoosh-v1.wav', t: i * 0.31, vol: -3, len: SR / 2 }));
+  const sfx = Array.from({ length: opts.sfx ?? 0 }, (_, i) => ({ file: 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\sfx\\whoosh-v1.wav', t: i * 0.31, vol: -3, len: SR / 2 }));
   const windows = planSfx(sfx, total);
   const cmds = [
-    ...chunks.map((c) => speechChunkArgs(c, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
-    ...windows.map((w) => sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
+    ...chunks.map((c) => speechChunkArgs(c, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
+    ...windows.map((w) => sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
     finalMixArgs(tl, { speechList: 'speech.txt', ...(windows.length ? { sfxList: 'sfx.txt' } : {}), ...(opts.music ? { music: { path: LONG, kind: 'audio' as const, hash: 'h', audio: true, dur: 120 } } : {}), totalSamples: total, out: 'C:\\Users\\poojakdoshi\\Videos\\Reels\\renders\\reel.m4a.1234.abcdef.tmp.m4a' }).args,
   ];
   return {
@@ -102,7 +102,7 @@ interface Fx {
   len: number;
 }
 
-const FX_FILES = ['pop', 'click', 'ding', 'whoosh', 'riser', 'swoosh'].map((k) => `C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\sfx\\${k}-v1.wav`);
+const FX_FILES = ['pop', 'click', 'ding', 'whoosh', 'riser', 'swoosh'].map((k) => `C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\sfx\\${k}-v1.wav`);
 /** Lengths of the built-in effects in samples (0.22 s ... 1.0 s). */
 const FX_LEN = [10_560, 3_360, 43_200, 26_400, 48_000, 14_400];
 const fx = (i: number, t: number): Fx => ({ file: FX_FILES[i % 6]!, t, vol: -30 - (i % 5), len: FX_LEN[i % 6]! });
@@ -139,7 +139,7 @@ function checkBus(sfx: Fx[], total: number, limits: AudioLimits = AUDIO_LIMITS):
       const n = Math.min(end, s.end) - Math.max(w.at, s.start);
       if (n > 0) covered.set(id(s.file, s.start, s.vol), (covered.get(id(s.file, s.start, s.vol)) ?? 0) + n);
     }
-    const args = sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args;
+    const args = sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args;
     assert.equal(args.filter((a) => a === '-i').length, new Set(w.uses.map((u) => u.file)).size, 'one input per distinct effect file');
     streams = Math.max(streams, w.uses.length);
     inputs = Math.max(inputs, args.filter((a) => a === '-i').length);

@@ -96,7 +96,7 @@ test('raster geometry matches the validator transform at every sampled frame', (
 });
 
 test('rasterizing is deterministic and reuses bytes for held frames', async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'tmep-vector-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'frame-vector-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const run = compile([{ ...square, id: 'p', stroke: 6, glow: 8, fill: undefined, d: 'M10 10 C 40 90 60 10 90 90',
     draw: [{ t: 0, to: 0 }, { t: .5, to: 1, e: 'out' }] }]).vectors[0]!;

@@ -28,7 +28,7 @@ packages/cli (CLI commands)   ─┼─▶ packages/engine (orchestration API)
 
 ## Core Subsystems
 
-- **Timeline & Revisions (`packages/core`)**: Frame-quantized clip layout (`fps`-aligned), deterministic `TimeRef` anchoring, 23 atomic TMEP ops, and immutable JSON revisions (`revs/rNNNN.json`) with file locking.
+- **Timeline & Revisions (`packages/core`)**: Frame-quantized clip layout (`fps`-aligned), deterministic `TimeRef` anchoring, 23 atomic FRAME ops, and immutable JSON revisions (`revs/rNNNN.json`) with file locking.
 - **Engine (`packages/engine`)**: Unified `api.ts` entrypoint shared by MCP and CLI, enforcing workspace boundaries, project locking, and job orchestration.
 - **Rendering (`packages/render`)**:
   - **Video**: Unit-based FFmpeg filtergraph compilation (`graph.ts`) splitting at hard cuts, joining transitions with `xfade`, compositing z-ordered `broll` + `gfxOverlays` (`overlay`), and burning top-level `gfx.ass` (`subtitles`).

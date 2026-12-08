@@ -3,7 +3,7 @@
  *
  * A render of a few hundred clips must not depend on how many clips fit on one command line.
  * Windows starts no process whose command line exceeds 32,767 characters; the renders below run
- * in child processes with that limit enforced (`TMEP_CMDLINE_LIMIT`), so a command that grows
+ * in child processes with that limit enforced (`FRAME_CMDLINE_LIMIT`), so a command that grows
  * with the timeline fails on Linux and macOS too, not only on Windows.
  */
 import { test, before } from 'node:test';
@@ -20,9 +20,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CHILD = path.join(here, 'reliability-child.ts');
 // Footage rarely lives at a short path. The directory name (with spaces, as user folders have)
 // makes each `-i <path>` cost about what it does for a real project, on every OS.
-const FIX = path.join(os.tmpdir(), 'tmep-long-timeline', 'raw footage 2026-11 (camera A, take 3, selects)');
+const FIX = path.join(os.tmpdir(), 'frame-long-timeline', 'raw footage 2026-11 (camera A, take 3, selects)');
 /** On Windows the operating system enforces the limit itself; elsewhere the engine is told to. */
-const LIMIT: Record<string, string> = process.platform === 'win32' ? {} : { TMEP_CMDLINE_LIMIT: String(WINDOWS_CMDLINE_MAX) };
+const LIMIT: Record<string, string> = process.platform === 'win32' ? {} : { FRAME_CMDLINE_LIMIT: String(WINDOWS_CMDLINE_MAX) };
 let skip: string | undefined;
 
 before(async () => {

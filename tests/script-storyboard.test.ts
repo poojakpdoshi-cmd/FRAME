@@ -49,7 +49,7 @@ test('rejects empty, ambiguous, invalid and over-limit plans', () => {
 });
 
 test('CLI exports editable JSON and renders a new revision without replacing an earlier one', { timeout: 120_000 }, async (t) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'tmep-script-'));
+  const project = await mkdtemp(path.join(os.tmpdir(), 'frame-script-'));
   t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
   const ctx = { project, detail: 'standard' } as const;
   const file = path.join(project, 'script.txt');
@@ -59,7 +59,7 @@ test('CLI exports editable JSON and renders a new revision without replacing an 
   await api.importMedia(ctx, { paths: [wav] });
   const p = await api.openProject(project);
   const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath,
-    ['bin/tmep.js', 'script', file, '-p', project, '--narration', 'a1', ...args],
+    ['bin/frame.js', 'script', file, '-p', project, '--narration', 'a1', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   const exported = cli();
   assert.equal(exported.narration, 'a1');
@@ -157,7 +157,7 @@ test('process steps enter on narration cues and the connector follows them', () 
 });
 
 test('longest planner labels fit their boxes without clipping or collisions', { timeout: 60_000 }, async (t) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'tmep-labels-'));
+  const project = await mkdtemp(path.join(os.tmpdir(), 'frame-labels-'));
   t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
   const ctx = { project, detail: 'standard' } as const;
   // Wide-glyph labels at each planner limit: title 40, step 32, point 44, claim 44 characters.

@@ -28,8 +28,8 @@ before(async () => {
     skip = 'ffmpeg not installed';
   }
   if (skip) return;
-  fx = await makeFixture(path.join(os.tmpdir(), 'tmep-e2e-fixture'));
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tmep-e2e-'));
+  fx = await makeFixture(path.join(os.tmpdir(), 'frame-e2e-fixture'));
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-e2e-'));
   ctx = { project: dir, detail: 'standard' };
 });
 
@@ -155,7 +155,7 @@ test('render jobs can be cancelled', { timeout: 300_000 }, async (t) => {
 
 test('b-roll cutaway, image asset, ducked music bed, SFX, 16:9 template', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tmep-e2e-media-'));
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-e2e-media-'));
   const c2: api.Ctx = { project: dir, detail: 'standard' };
   const { ffmpeg } = await import('../packages/media/src/ffmpeg.ts');
   // generated (license-free) assets: a cutaway clip, a still image, and a music bed

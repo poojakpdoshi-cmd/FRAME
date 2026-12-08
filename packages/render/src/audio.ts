@@ -33,7 +33,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { type Timeline, type Placed, type AudioClipPost, type AudioMaster, type SpeedKey, TmepError, hashOf, exists, toPosix, speedRampSegments } from '../../core/src/index.ts';
+import { type Timeline, type Placed, type AudioClipPost, type AudioMaster, type SpeedKey, FrameError, hashOf, exists, toPosix, speedRampSegments } from '../../core/src/index.ts';
 import { ffmpeg, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { run } from '../../media/src/exec.ts';
 import { denoiseAudioFile } from '../../media/src/audio-intel.ts';
@@ -786,7 +786,7 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
       await ffmpeg({ args: await maybeScript(args, job.work), cwd: job.work, signal: job.signal });
       // a stem of the wrong length would shift everything after it: never publish one
       const size = (await fsp.stat(tmp)).size;
-      if (size < stemBytes(stem.samples)) throw new TmepError('E_INTERNAL', `audio stem ${key} is too short: ${size} bytes for ${stem.samples} samples`);
+      if (size < stemBytes(stem.samples)) throw new FrameError('E_INTERNAL', `audio stem ${key} is too short: ${size} bytes for ${stem.samples} samples`);
       await publish(tmp, file(key), async (f) => (await fsp.stat(f)).size >= stemBytes(stem.samples));
       job.temps.delete(tmp);
     },
@@ -794,7 +794,7 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
     (e) => (failure ??= e),
   );
   if (failure !== undefined) throw failure;
-  if (job.signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled');
+  if (job.signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled');
 
   // concat lists live in the working directory and are referenced by relative name
   const entry = (key: string) => `file '${toPosix(file(key)).replace(/'/g, "'\\''")}'`;

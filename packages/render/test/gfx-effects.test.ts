@@ -63,7 +63,7 @@ test('graphs resume local graphic keyframes across independent units', () => {
 });
 
 test('ffmpeg 64px: graphics mask and opacity preserve underlying blue video', { skip: !hasFFmpeg }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmep-gfx-fx-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frame-gfx-fx-'));
   try {
     const ass = new AssDoc(W, H);
     ass.style({ name: 'Draw', font: 'DejaVu Sans', size: 12, color: '#FFFFFF', outlineW: 0, shadow: 0 });

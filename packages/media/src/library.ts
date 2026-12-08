@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { ffmpegInfo, probe } from './ffmpeg.ts';
 import { runBinary } from './exec.ts';
 
@@ -177,7 +177,7 @@ export async function describeAsset(file: string, meta: EntryMeta, id: string): 
     const aMeta = meta.audio ?? classifyAudioMood({ title: meta.title, tags: meta.tags, file: path.basename(file) });
     return { ...base, kind: 'audio', dur: pr.dur, audio: aMeta };
   }
-  if (pr.kind !== 'video' && pr.kind !== 'image') throw new TmepError('E_MEDIA', `${path.basename(file)}: the asset library holds visual media (got ${pr.kind})`);
+  if (pr.kind !== 'video' && pr.kind !== 'image') throw new FrameError('E_MEDIA', `${path.basename(file)}: the asset library holds visual media (got ${pr.kind})`);
   const dhash = await dhashOf(file, pr.kind === 'video' ? Math.min(1, pr.dur / 2) : undefined);
   return { ...base, kind: meta.kind ?? (pr.kind === 'video' ? 'video' : 'image'), w: pr.w, h: pr.h, ...(pr.kind === 'video' && { dur: pr.dur }), ...(dhash && { dhash }) };
 }

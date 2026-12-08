@@ -13,7 +13,7 @@ import { compileAss } from '../packages/motion/src/compile.ts';
 import { Project, timelineWords } from '../packages/core/src/index.ts';
 
 test('reference video -> safe plan -> captioned MP4; slow reference changes pacing', {timeout:180000}, async()=>{
-  const dir=await mkdtemp(path.join(tmpdir(),'tmep-reference-e2e-'));
+  const dir=await mkdtemp(path.join(tmpdir(),'frame-reference-e2e-'));
   const ctx:api.Ctx={project:dir,detail:'standard'};
   try {
     const source=path.join(dir,'source.mp4'), fast=path.join(dir,'fast.mp4'), slow=path.join(dir,'slow.mp4');
@@ -49,7 +49,7 @@ test('reference video -> safe plan -> captioned MP4; slow reference changes paci
     assert.ok(output.audio);
     assert.ok(Math.abs(output.dur-8)<0.1);
     assert.equal(output.w,540);
-    const cli = fileURLToPath(new URL('../bin/tmep.js', import.meta.url));
+    const cli = fileURLToPath(new URL('../bin/frame.js', import.meta.url));
     const slowPlan = JSON.parse((await runBinary(process.execPath, [cli, 'plan', '--project', dir, '--src', 'v1', '--reference', 'v3', '--no-graphics', '--no-sfx', '--no-zooms'])).toString());
     assert.ok(Number(fastPlan.clips)>Number(slowPlan.clips));
     await writeFile(truth,JSON.stringify({words,approx:true}));

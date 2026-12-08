@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promises as fsp, openSync, writeFileSync, closeSync, readFileSync, readdirSync, statSync, unlinkSync, mkdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { ownerTag, processIsGone } from './recovery.ts';
 
 export interface RenderLeaseRecord {
@@ -55,7 +55,7 @@ const LEASE_STALE_MS = 45_000;
 const HEARTBEAT_MS = 5_000;
 
 export function admissionDir(override?: string): string {
-  return override ?? process.env.FRAME_ADMISSION_DIR ?? process.env.TMEP_ADMISSION_DIR ?? path.join(os.tmpdir(), 'frame-render-leases');
+  return override ?? process.env.FRAME_ADMISSION_DIR ?? path.join(os.tmpdir(), 'frame-render-leases');
 }
 
 function hostFreeMemoryMB(override?: number): number {
@@ -66,11 +66,11 @@ function hostFreeMemoryMB(override?: number): number {
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new TmepError('E_CANCELLED', 'render cancelled while waiting for memory headroom'));
+  if (signal?.aborted) return Promise.reject(new FrameError('E_CANCELLED', 'render cancelled while waiting for memory headroom'));
   return new Promise((resolve, reject) => {
     const onAbort = () => {
       clearTimeout(t);
-      reject(new TmepError('E_CANCELLED', 'render cancelled while waiting for memory headroom'));
+      reject(new FrameError('E_CANCELLED', 'render cancelled while waiting for memory headroom'));
     };
     const t = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
@@ -167,7 +167,7 @@ export async function admitRender(opts: AdmissionOptions): Promise<AdmissionGran
   let notifiedQueue = false;
   for (;;) {
     if (opts.signal?.aborted) {
-      throw new TmepError('E_CANCELLED', 'render cancelled before admission');
+      throw new FrameError('E_CANCELLED', 'render cancelled before admission');
     }
     const freeMB = hostFreeMemoryMB(opts.freeMBOverride);
     const safeHostMB = Math.max(minProcessMB, Math.floor(freeMB * 0.72));

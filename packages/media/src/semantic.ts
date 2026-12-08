@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { extractGestureCues, type GestureCue, type HandObs } from './gesture.ts';
 import type { Box, FootageAnalysis, Shot } from './footage.ts';
 import { modelDir, modelStatus, semanticRuntime } from './models.ts';
@@ -113,9 +113,9 @@ export async function runWorker(python: string, env: NodeJS.ProcessEnv, ffmpeg: 
     p.on('error', reject);
     p.on('close', (code) => {
       o.signal?.removeEventListener('abort', abort);
-      if (o.signal?.aborted) return reject(new TmepError('E_CANCELLED', 'analysis cancelled'));
+      if (o.signal?.aborted) return reject(new FrameError('E_CANCELLED', 'analysis cancelled'));
       // MediaPipe can print harmless destructor errors at interpreter exit; the "done" line is authoritative.
-      if (!done) return reject(new TmepError('E_ANALYSIS_FAILED', `semantic worker failed (exit ${code})`, undefined, { tail: err.split('\n').filter((l) => !/__del__|TypeError: 'NoneType'/.test(l)).slice(-6).join('\n') }));
+      if (!done) return reject(new FrameError('E_ANALYSIS_FAILED', `semantic worker failed (exit ${code})`, undefined, { tail: err.split('\n').filter((l) => !/__del__|TypeError: 'NoneType'/.test(l)).slice(-6).join('\n') }));
       resolve({ frames, loadMs, maxRssMB });
     });
   });
@@ -463,7 +463,7 @@ export function semanticFps(seconds: number): number { return seconds <= 600 ? 2
 export async function semanticAvailability(tasks: string[]): Promise<{ ok: boolean; python?: string; env: NodeJS.ProcessEnv; reason?: string }> {
   const st = await modelStatus(tasks);
   const missing = st.models.filter((m) => !m.verified);
-  if (missing.length) return { ok: false, env: process.env, reason: `models not installed in ${st.dir}: ${missing.map((m) => m.file).join(', ')} (${(st.downloadBytes / 1e6).toFixed(1)} MB, Apache-2.0); run \`tmep models install --yes\`` };
+  if (missing.length) return { ok: false, env: process.env, reason: `models not installed in ${st.dir}: ${missing.map((m) => m.file).join(', ')} (${(st.downloadBytes / 1e6).toFixed(1)} MB, Apache-2.0); run \`frame models install --yes\`` };
   const rt = await semanticRuntime();
   return rt.python ? { ok: true, python: rt.python, env: rt.env } : { ok: false, env: rt.env, reason: rt.reason };
 }

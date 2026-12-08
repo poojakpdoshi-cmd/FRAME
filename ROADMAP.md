@@ -15,7 +15,7 @@ Shared per-source planning, evidence-backed critique, encoded correction compari
 - **1.3** Core correctness (locked RMW & optimistic concurrency, `clipId` anchor identity, frame-rounding tail fixes, integer revisions, `zooms: false` fix, multi-source allocation).
 - **1.4** Cache & rendering integrity (post-`probe()` `.tmep` markers, media revalidation, Chrome CDP timeouts/cleanup, `package-lock.json`).
 - **1.5** Agent integration (MCP parity for `doctor`, `transcribe-batch`, `script`, `storyboard`, `ratio`, `rev`/`parallel`/`encoder`; `notifications/cancelled`; compact help).
-- **1.6** Staged FRAME identity migration (public FRAME branding, internal TMEP protocol, backward-compatible aliases).
+- **1.6** Staged FRAME identity migration (public FRAME branding, internal FRAME protocol, backward-compatible aliases).
 
 ## Phase 2 — Generalized Canvas Composition & Creative Quality (Complete, PR #29)
 - Generalize `VisualScene` + `VectorRun` into `CanvasRun` (`rrect`, `gradient`, measured `text`, `image`, `chart`).
@@ -32,7 +32,7 @@ Shared per-source planning, evidence-backed critique, encoded correction compari
 - **4.0** Closure of Phases 1–3 against complete renders (effect matrix, A/V sync, colour reference) — complete.
 - **4A** Frame-accurate animated masks, motion engine (kinetic text, morphing, motion paths, reveals, depth, motion blur), composition presets and style profiles, public FRAME identity — see `docs/phase-4/`.
 - **4B** Local footage intelligence (first architecture): `frame.footage/1` records (observed vs inferred), shots/scenes, audio activity, candidate moments, optional faces/OCR, task briefs, compiler and Inspector integration — see `docs/phase-4/INTELLIGENCE.md`. Real-footage evaluation is blocked in this environment.
-- The repository name, the MCP server key `tmep`, `.tmep/` projects and the `tmep/1` protocol stay for compatibility.
+- The repository name, the MCP server key `frame`, `.tmep/` projects and the `tmep/1` protocol stay for compatibility.
 
 ## Phase 5 — Semantic Intelligence & Visual Assets (Current, PR #32)
 - **5.0** Audit defects fixed (transitions, rounding, phrase edits, validation, stale locks, gain staging); Phase 4 analysis and effects evaluated on 33 licensed real clips (YouTube UGC, CC BY) — `docs/phase-5/INTELLIGENCE.md`.

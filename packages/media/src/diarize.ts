@@ -131,7 +131,7 @@ const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x
 const labelOf = (idx: number) => `SPEAKER_${String(idx).padStart(2, '0')}`;
 
 function speechHomeDir(): string {
-  const home = process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame');
+  const home = process.env.FRAME_HOME ?? path.join(os.homedir(), '.cache', 'frame');
   return path.join(home, 'speech');
 }
 
@@ -162,7 +162,7 @@ export async function diarizeAvailability(): Promise<{
   if (!segModel) {
     return {
       ok: false,
-      reason: `missing pinned ${DIARIZE_MODELS.seg.dir} model (run tmep setup --only diarize-seg --confirm)`,
+      reason: `missing pinned ${DIARIZE_MODELS.seg.dir} model (run frame setup --only diarize-seg --confirm)`,
     };
   }
   let embedOk = false;
@@ -173,12 +173,12 @@ export async function diarizeAvailability(): Promise<{
   if (!embedOk) {
     return {
       ok: false,
-      reason: `missing or unverified ${DIARIZE_MODELS.embed.file} (run tmep setup --only diarize-embed --confirm)`,
+      reason: `missing or unverified ${DIARIZE_MODELS.embed.file} (run frame setup --only diarize-embed --confirm)`,
     };
   }
 
   const pyCandidates = [
-    process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON,
+    process.env.FRAME_PYTHON,
     path.join(path.dirname(sDir), 'py', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python3'),
     'python3',
     'python',
@@ -189,7 +189,7 @@ export async function diarizeAvailability(): Promise<{
       if (r.code === 0) return { ok: true, python: py, segModel, embedModel: embedPath };
     } catch { /* next */ }
   }
-  return { ok: false, reason: 'sherpa_onnx Python runtime not found (run tmep setup --only sherpa-onnx)' };
+  return { ok: false, reason: 'sherpa_onnx Python runtime not found (run frame setup --only sherpa-onnx)' };
 }
 
 function l2norm(v: number[]): number[] {

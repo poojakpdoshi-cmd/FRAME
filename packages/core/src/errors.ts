@@ -1,7 +1,8 @@
+import './env.ts';
 /**
  * Structured error codes. Every failure surfaced to an agent carries a stable code,
  * a one-line message and (when possible) a hint describing the fix. Codes are part of
- * the TMEP contract: agents may branch on them without parsing prose.
+ * the FRAME contract: agents may branch on them without parsing prose.
  */
 export const ERROR_CODES = {
   E_INPUT: 'Invalid tool/command input',
@@ -29,14 +30,14 @@ export const ERROR_CODES = {
 
 export type ErrorCode = keyof typeof ERROR_CODES;
 
-export class TmepError extends Error {
+export class FrameError extends Error {
   readonly code: ErrorCode;
   readonly hint: string | undefined;
   readonly detail: unknown;
 
   constructor(code: ErrorCode, message: string, hint?: string, detail?: unknown) {
     super(message);
-    this.name = 'TmepError';
+    this.name = 'FrameError';
     this.code = code;
     this.hint = hint;
     this.detail = detail;
@@ -50,11 +51,14 @@ export class TmepError extends Error {
   }
 }
 
-export function asTmepError(e: unknown): TmepError {
-  if (e instanceof TmepError) return e;
+export function asFrameError(e: unknown): FrameError {
+  if (e instanceof FrameError) return e;
   const err = e as NodeJS.ErrnoException;
   if (err && typeof err.code === 'string' && /^E[A-Z0-9_]+$/.test(err.code)) {
-    return new TmepError('E_IO', `${err.code}: ${err.message}`);
+    return new FrameError('E_IO', `${err.code}: ${err.message}`);
   }
-  return new TmepError('E_INTERNAL', e instanceof Error ? e.message : String(e), undefined, e instanceof Error ? e.stack : undefined);
+  return new FrameError('E_INTERNAL', e instanceof Error ? e.message : String(e), undefined, e instanceof Error ? e.stack : undefined);
 }
+
+/** Old names, kept so scripts written against TMEP keep working. */
+export { FrameError as TmepError, asFrameError as asTmepError };

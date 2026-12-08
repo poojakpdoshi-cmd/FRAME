@@ -11,7 +11,7 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { TmepError, hashOf } from '../../core/src/index.ts';
+import { FrameError, hashOf } from '../../core/src/index.ts';
 import { hamming, estimateGlyphHeightPx, type LibraryEntry } from '../../media/src/library.ts';
 import { runBinary } from '../../media/src/exec.ts';
 import { browserCapability, captureUrl, type CaptureStep } from '../../media/src/capture.ts';
@@ -221,6 +221,6 @@ export async function verifyDeclaredOcr(ffmpeg: string, file: string, r: Pick<Re
 }
 export function assertRequirement(acq: Acquisition | undefined, id: unknown): Requirement {
   const r = acq?.requirements.find((x) => x.id === id);
-  if (!r) throw new TmepError('E_NOT_FOUND', `requirement ${String(id)} not found`, 'section:"requirements" lists them');
+  if (!r) throw new FrameError('E_NOT_FOUND', `requirement ${String(id)} not found`, 'section:"requirements" lists them');
   return r;
 }

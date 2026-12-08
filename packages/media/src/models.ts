@@ -3,13 +3,13 @@
  * install would download — sizes, checksums and licences are shown before anything is fetched, and a
  * download happens only through `installModels(..., { confirm: true })`.
  *
- * Models live outside the repository: $FRAME_MODELS (alias $TMEP_MODELS) or ~/.cache/frame/models.
+ * Models live outside the repository: $FRAME_MODELS (old name $TMEP_MODELS) or ~/.cache/frame/models.
  */
 import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { run } from './exec.ts';
 
 const BASE = 'https://storage.googleapis.com/mediapipe-models/';
@@ -35,11 +35,11 @@ export const RUNTIME = {
 };
 
 export function frameHomeDir(): string {
-  return process.env.FRAME_HOME ?? process.env.TMEP_HOME ?? path.join(os.homedir(), '.cache', 'frame');
+  return process.env.FRAME_HOME ?? path.join(os.homedir(), '.cache', 'frame');
 }
 
 export function modelDir(): string {
-  return process.env.FRAME_MODELS ?? process.env.TMEP_MODELS ?? path.join(frameHomeDir(), 'models');
+  return process.env.FRAME_MODELS ?? path.join(frameHomeDir(), 'models');
 }
 
 const sha256 = async (f: string) => createHash('sha256').update(await fsp.readFile(f)).digest('hex');
@@ -70,10 +70,10 @@ export async function installModels(names: string[], opts: { confirm?: boolean }
   for (const m of planned) {
     const spec = MODELS.find((x) => x.name === m.name)!;
     const r = await fetch(spec.url);
-    if (!r.ok) throw new TmepError('E_DOWNLOAD', `${spec.file}: HTTP ${r.status} from ${new URL(spec.url).host}`);
+    if (!r.ok) throw new FrameError('E_DOWNLOAD', `${spec.file}: HTTP ${r.status} from ${new URL(spec.url).host}`);
     const buf = Buffer.from(await r.arrayBuffer());
     const got = createHash('sha256').update(buf).digest('hex');
-    if (got !== spec.sha256) throw new TmepError('E_DOWNLOAD', `${spec.file}: sha256 ${got.slice(0, 12)}… does not match the pinned ${spec.sha256.slice(0, 12)}… (upstream "latest" changed); not installed`);
+    if (got !== spec.sha256) throw new FrameError('E_DOWNLOAD', `${spec.file}: sha256 ${got.slice(0, 12)}… does not match the pinned ${spec.sha256.slice(0, 12)}… (upstream "latest" changed); not installed`);
     const tmp = path.join(st.dir, `.${spec.file}.${process.pid}`);
     await fsp.writeFile(tmp, buf);
     await fsp.rename(tmp, path.join(st.dir, spec.file));
@@ -82,14 +82,14 @@ export async function installModels(names: string[], opts: { confirm?: boolean }
   return { planned, installed, downloadBytes: st.downloadBytes };
 }
 
-/** A Python interpreter that can import mediapipe, honouring FRAME_PYTHON/TMEP_PYTHON and FRAME_PYTHONPATH. */
+/** A Python interpreter that can import mediapipe, honouring FRAME_PYTHON and FRAME_PYTHONPATH. */
 export async function semanticRuntime(): Promise<{ python?: string; env: NodeJS.ProcessEnv; reason?: string }> {
   const env = { ...process.env };
-  const extra = process.env.FRAME_PYTHONPATH ?? process.env.TMEP_PYTHONPATH;
+  const extra = process.env.FRAME_PYTHONPATH;
   if (extra) env.PYTHONPATH = [extra, env.PYTHONPATH].filter(Boolean).join(path.delimiter);
   let last = '';
   const venvPy = path.join(frameHomeDir(), 'py', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python3');
-  const candidates = [process.env.FRAME_PYTHON ?? process.env.TMEP_PYTHON, venvPy, ...(process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'])].filter(Boolean) as string[];
+  const candidates = [process.env.FRAME_PYTHON, venvPy, ...(process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'])].filter(Boolean) as string[];
   for (const py of candidates) {
     try {
       const r = await run(py, ['-c', 'import mediapipe, numpy; from mediapipe.tasks.python import vision'], { timeoutMs: 60000, env });

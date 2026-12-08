@@ -1,5 +1,5 @@
 {
-  "name": "@tmep/motion",
+  "name": "@frame/motion",
   "version": "0.1.0",
   "description": "ASS/libass motion-graphics compiler: captions, presets, icons, fonts",
   "license": "MIT",

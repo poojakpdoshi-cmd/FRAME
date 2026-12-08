@@ -10,7 +10,7 @@ import * as api from '../../engine/src/api.ts';
 
 test('security: assertSafeId rejects traversal, separators, and reserved names', () => {
   assert.equal(assertSafeId('j1234abcd', 'job id'), 'j1234abcd');
-  for (const bad of ['', '../tmep', '..\\tmep', 'a/b', 'a\\b', 'CON', 'nul.json', 'a\0b']) {
+  for (const bad of ['', '../frame', '..\\frame', 'a/b', 'a\\b', 'CON', 'nul.json', 'a\0b']) {
     assert.throws(() => assertSafeId(bad, 'job id'), /invalid job id/i);
   }
 });
@@ -114,7 +114,7 @@ test('security: MCP blocks out-of-workspace project, render out overwrite, impor
       jsonrpc: '2.0',
       id: 5,
       method: 'tools/call',
-      params: { name: 'video_status', arguments: { job: '../tmep' } },
+      params: { name: 'video_status', arguments: { job: '../frame' } },
     })) as any;
     assert.equal(evilStatus.result.isError, true);
     assert.match(evilStatus.result.content[0].text, /E_SECURITY/);
@@ -143,7 +143,7 @@ test('security: Project.revision and checkout reject non-integer revisions', asy
       await assert.rejects(() => p.revision(bad), /invalid revision/i);
       await assert.rejects(() => p.checkout(bad), /invalid revision/i);
     }
-    await assert.rejects(() => api.status({ project: dir, detail: 'minimal' }, { job: '../tmep' }), /invalid job id/i);
+    await assert.rejects(() => api.status({ project: dir, detail: 'minimal' }, { job: '../frame' }), /invalid job id/i);
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });
   }

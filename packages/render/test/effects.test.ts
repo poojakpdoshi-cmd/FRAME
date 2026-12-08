@@ -124,7 +124,7 @@ test('ffmpeg: full unit graph with fit + zoom + fx renders the exact frame count
   const os = await import('node:os');
   const fs = await import('node:fs');
   const path = await import('node:path');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmep-fx-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frame-fx-'));
   const src = path.join(dir, 'in.mp4');
   assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=30:d=2', '-pix_fmt', 'yuv420p', src]).status, 0);
   const tl = emptyTimeline('9:16', 30);

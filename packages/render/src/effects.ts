@@ -18,7 +18,7 @@ import {
   sampleKeys, ease, springHorizon,
 } from '../../core/src/index.ts';
 import { canvasModule } from '../../motion/src/vector.ts';
-import { TmepError } from '../../core/src/errors.ts';
+import { FrameError } from '../../core/src/errors.ts';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
@@ -339,7 +339,7 @@ export async function rasterizeComplexMaskSequence(
   await fsp.mkdir(dir, { recursive: true });
   let last = '', png: Buffer | undefined, encoded = 0;
   for (let f = 0; f < frames; f++) {
-    if (signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled');
+    if (signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled');
     const s = maskState(m, f / fps);
     const key = [s.x, s.y, s.w, s.h, s.f, s.r, s.p].map((v) => v.toFixed(5)).join(',');
     if (key !== last || !png) {

@@ -16,7 +16,7 @@ Use in every agent loop to keep context clean and fast while preserving FRAME's 
 - **Fast iteration**: use `video_inspect {what:"review"}` (fast draft PNGs) and `preview:true` before `until:"final"`.
 
 ## Common Mistakes & Prohibitions
-- Writing raw FFmpeg filtergraphs or ASS text by hand instead of TMEP ops / `frame.direction/2`.
+- Writing raw FFmpeg filtergraphs or ASS text by hand instead of FRAME ops / `frame.direction/2`.
 - Polling `video_status` in tight loops (use `wait` on `video_render` / `video_transcribe`).
 - Passing `detail:"debug"` by default.
 

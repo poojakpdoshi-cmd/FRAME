@@ -27,7 +27,7 @@ test('Whisper.cpp preserves usable token starts and flags reconstructed timing',
 });
 
 test('batch preserves precise cached words, reports partial failures, and invalidates incompatible caches', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'tmep speech batch '));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'frame speech batch '));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const project = await Project.open(root, { create: true });
   const model = path.join(root, 'missing model.bin');
@@ -47,9 +47,9 @@ test('batch preserves precise cached words, reports partial failures, and invali
     inputs.push({ key, cache, tr });
   }
   const cli = (args: string[], exit: number, bin = binary) => {
-    const result = spawnSync(process.execPath, ['bin/tmep.js', ...args, '-p', root,
+    const result = spawnSync(process.execPath, ['bin/frame.js', ...args, '-p', root,
       '--engine', 'whisper.cpp', '--lang', 'en'], { encoding: 'utf8',
-      env: { ...process.env, TMEP_WHISPER_CPP: bin, TMEP_WHISPER_MODEL: model } });
+      env: { ...process.env, FRAME_WHISPER_CPP: bin, FRAME_WHISPER_MODEL: model } });
     assert.ifError(result.error);
     assert.equal(result.status, exit, result.stdout + result.stderr);
     assert.equal(result.stderr, '');

@@ -1,6 +1,6 @@
 /**
  * FRAME Phase 9 — provider-neutral usage recorder. Opt-in (`FRAME_USAGE_LOG=<file.jsonl>`, alias
- * `TMEP_USAGE_LOG`). Two kinds of records, never mixed:
+ * `FRAME_USAGE_LOG`). Two kinds of records, never mixed:
  *  - `tool`: what an agent sent to and received from FRAME (characters, wall time) — measured by FRAME;
  *  - `provider`: tokens reported by a model provider, appended by an integration that has them. FRAME makes
  *    no model calls and never invents provider numbers.
@@ -12,7 +12,7 @@ export interface ToolUsage { kind: 'tool'; at: string; tool: string; mode?: stri
 export interface ProviderUsage { kind: 'provider'; at: string; provider: string; model: string; task?: string; input: number; output: number; cacheRead?: number; cacheWrite?: number; reasoning?: number }
 export type UsageRecord = ToolUsage | ProviderUsage;
 
-export const usageLog = (): string | undefined => process.env.FRAME_USAGE_LOG ?? process.env.TMEP_USAGE_LOG;
+export const usageLog = (): string | undefined => process.env.FRAME_USAGE_LOG;
 
 export function recordUsage(r: Omit<ToolUsage, 'at'> | Omit<ProviderUsage, 'at'>, file = usageLog()): void {
   if (!file) return;

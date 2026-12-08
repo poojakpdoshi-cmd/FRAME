@@ -1,5 +1,5 @@
 {
-  "name": "@tmep/mcp",
+  "name": "@frame/mcp",
   "version": "0.1.0",
   "description": "Dependency-free dual-era MCP stdio server",
   "license": "MIT",

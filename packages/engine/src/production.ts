@@ -13,7 +13,7 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, exists, hashOf, readJsonOr, writeJson, layout, timelineWords, resolveAnchor, duration, r2 } from '../../core/src/index.ts';
+import { FrameError, exists, hashOf, readJsonOr, writeJson, layout, timelineWords, resolveAnchor, duration, r2 } from '../../core/src/index.ts';
 import { boundaryRecords, decideTransitions, soundCues, type Boundary, type TransitionDecision } from '../../story/src/temporal.ts';
 import { buildLongform, longformView, srcTimeOnTimeline } from './longform.ts';
 import { compileDirection, opSpan, script, sentenceSegments, validateDirection, type BeatResult, type Direction } from './direction.ts';
@@ -318,9 +318,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     const op = inp.op ?? 'get';
     let entries = inp.entries;
     if ((op === 'approve' || op === 'reject') && !entries?.length && inp.domain === undefined && inp.id) {
-      if (!/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
+      if (!/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new FrameError('E_INPUT', 'production id required');
       const targetPr = await readProduction(file(p.root, inp.id));
-      if (!targetPr) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
+      if (!targetPr) throw new FrameError('E_NOT_FOUND', `production ${inp.id} not found`);
       entries = extractPreferenceSignals(targetPr);
     }
     return api.preferences(ctx, {
@@ -344,19 +344,19 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   let pr: Production;
   if (action === 'start') {
     if (inp.assets?.length) {
-      if (inp.assets.length > 64) throw new TmepError('E_INPUT', 'at most 64 sources per production');
+      if (inp.assets.length > 64) throw new FrameError('E_INPUT', 'at most 64 sources per production');
       const srcs = await Promise.all(inp.assets.map((id) => p.asset(id)));
       const ref = srcs.find((a) => a.kind === 'video' && a.tr) ?? srcs.find((a) => a.kind === 'video');
-      if (!ref) throw new TmepError('E_INPUT', 'production needs at least one video source');
+      if (!ref) throw new FrameError('E_INPUT', 'production needs at least one video source');
       inp = { ...inp, asset: ref.id };
     }
-    if (!inp.asset) throw new TmepError('E_INPUT', 'produce needs asset', 'import the footage first; e.g. {asset:"v1", genre:"informative"}');
-    if (inp.genre !== undefined && (typeof inp.genre !== 'string' || !inp.genre.trim() || inp.genre.length > 80)) throw new TmepError('E_INPUT', 'genre must be a nonempty description up to 80 characters, or omitted for neutral direction');
+    if (!inp.asset) throw new FrameError('E_INPUT', 'produce needs asset', 'import the footage first; e.g. {asset:"v1", genre:"informative"}');
+    if (inp.genre !== undefined && (typeof inp.genre !== 'string' || !inp.genre.trim() || inp.genre.length > 80)) throw new FrameError('E_INPUT', 'genre must be a nonempty description up to 80 characters, or omitted for neutral direction');
     inp.genre ??= 'generic';
     await p.asset(inp.asset);
     if (inp.reference) await p.asset(inp.reference);
     const id = inp.id ?? `p${Date.now().toString(36)}`;
-    if (!/^[a-z0-9-]{1,40}$/i.test(id)) throw new TmepError('E_INPUT', 'production id: letters, digits, dashes (≤ 40)');
+    if (!/^[a-z0-9-]{1,40}$/i.test(id)) throw new FrameError('E_INPUT', 'production id: letters, digits, dashes (≤ 40)');
     pr = { schema: PRODUCTION_SCHEMA, id, created: now(), updated: now(), asset: inp.asset, genre: inp.genre, ...(inp.goal && { goal: inp.goal }), constraints: inp.constraints ?? {}, ...(inp.reference && { reference: inp.reference }), overrides: inp.overrides ?? {}, stages: Object.fromEntries(STAGES.map((s) => [s, { status: 'pending' }])) as Production['stages'], history: [{ at: now(), event: 'start' }] };
     if (inp.assets && inp.assets.length > 1) pr.assets = [...inp.assets];
     if (inp.direction) pr.direction = validateDirection(inp.direction);
@@ -372,14 +372,14 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       }
     }
   } else {
-    if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new TmepError('E_INPUT', 'production id required');
+    if (!inp.id || !/^[a-z0-9-]{1,40}$/i.test(inp.id)) throw new FrameError('E_INPUT', 'production id required');
     const prev = await readProduction(file(p.root, inp.id));
-    if (!prev) throw new TmepError('E_NOT_FOUND', `production ${inp.id} not found`);
+    if (!prev) throw new FrameError('E_NOT_FOUND', `production ${inp.id} not found`);
     pr = prev;
     if ((action === 'status' || action === 'report') && inp.section === 'script') {
       // The director's evidence: every sentence with a stable id, its source time, overlapping opportunities, and visual context.
       const tl = await p.timeline().catch(() => undefined);
-      if (!tl) throw new TmepError('E_STATE', 'no edit yet: run the production at least to roughcut');
+      if (!tl) throw new FrameError('E_STATE', 'no edit yet: run the production at least to roughcut');
       const trs = await api.transcriptsFor(p, pr.assets ?? [pr.asset]);
       const lib = (await api.readLibrary(p)).entries;
       const opps = [
@@ -441,11 +441,11 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       let res: { ok: true; id: string } | { ok: false; why: string[] };
       if (inp.url) {
         const auth = authFrom((pr.constraints as { capture?: unknown }).capture);
-        if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized for this production', 'revise with constraints.capture {hosts:[...]}');
+        if (!auth) throw new FrameError('E_SECURITY', 'browser capture is not authorized for this production', 'revise with constraints.capture {hosts:[...]}');
         const c = await captureFor(r, { ...auth, urls: { [r.id]: inp.url } }, path.join(p.root, '.tmep', 'acquired'));
         res = c.file ? await admitTo(p, ctx, pr, r, c.file, 'browser', 'captured', c.meta) : { ok: false, why: [c.why ?? 'capture failed'] };
       } else {
-        if (!inp.path) throw new TmepError('E_INPUT', 'fulfill needs path (a capture file) or url (an authorized page)');
+        if (!inp.path) throw new FrameError('E_INPUT', 'fulfill needs path (a capture file) or url (an authorized page)');
         const env = parseAllowedRoots();
         const f = await api.resolveSafePath(inp.path, ctx.project, ctx.mediaRoots ?? (env.length ? [ctx.project, ...env] : undefined), 'fulfill path');
         res = await admitTo(p, ctx, pr, r, f, 'agent', 'declared', { source: path.basename(f) });
@@ -457,9 +457,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       if (!inp.until) inp = { ...inp, until: ([...STAGES].reverse().find((st) => pr.stages[st].status === 'done') ?? 'correct') as Stage };
     }
     if (action === 'capture') {
-      if (!inp.url) throw new TmepError('E_INPUT', 'capture needs url');
+      if (!inp.url) throw new FrameError('E_INPUT', 'capture needs url');
       const auth = authFrom((pr.constraints as { capture?: unknown }).capture) ?? (inp.hosts?.length ? authFrom({ hosts: inp.hosts }) : undefined);
-      if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
+      if (!auth) throw new FrameError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
       const dir = path.join(p.root, '.tmep', 'acquired');
       const out = path.join(dir, `adhoc-${Date.now().toString(36)}.png`);
       const c = await captureUrl(inp.url, out, {
@@ -472,7 +472,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         ...(inp.selector && { selector: inp.selector }),
       });
       const probe = await describeAsset(c.file, {}, 'probe').catch(() => undefined);
-      if (!probe) throw new TmepError('E_MEDIA', 'captured file unreadable');
+      if (!probe) throw new FrameError('E_MEDIA', 'captured file unreadable');
       const lib = (await api.readLibrary(p)).entries;
       const why = await verifyAcquired((await ffmpegInfo()).ffmpeg, c.file, lib, probe);
       if (why.length) { await fsp.rm(c.file, { force: true }).catch(() => undefined); return { ok: 0, id: pr.id, rejected: why }; }
@@ -490,21 +490,21 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       return { ok: 1, id: pr.id, asset: assetId, url: c.finalUrl, title: c.title, regions: c.regions?.length ?? 0 };
     }
     if (action === 'critique') {
-      if (!Array.isArray(inp.findings)) throw new TmepError('E_INPUT', 'critique needs findings:[{code, class, msg, at?, evidence?, fixOps?}]');
+      if (!Array.isArray(inp.findings)) throw new FrameError('E_INPUT', 'critique needs findings:[{code, class, msg, at?, evidence?, fixOps?}]');
       const actor = ctx.actor ?? 'agent';
       const rKind: ReviewerKind = inp.reviewerKind === 'human' || inp.reviewerKind === 'independent-critic'
         ? inp.reviewerKind
         : (actor === 'human' && !inp.reviewerKind ? 'human' : 'agent-self-review');
       if (actor === 'agent' && rKind === 'human') {
-        throw new TmepError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
+        throw new FrameError('E_SECURITY', 'agent sessions cannot claim reviewerKind:"human"; use agent-self-review or independent-critic with verified inspectedFrames');
       }
       if (rKind === 'independent-critic' && ctx.reviewAuthority !== 'independent-critic') {
-        throw new TmepError('E_SECURITY', 'independent critic review requires trusted host attestation; use agent-self-review for the editing agent');
+        throw new FrameError('E_SECURITY', 'independent critic review requires trusted host attestation; use agent-self-review for the editing agent');
       }
       const rejectedPrefs: PreferenceObservation[] = [];
       const cleaned: Finding[] = inp.findings.map((raw, idx) => {
         const f = raw as Record<string, unknown>;
-        if (!f || typeof f.code !== 'string' || typeof f.msg !== 'string') throw new TmepError('E_INPUT', `finding ${idx} needs code and msg`);
+        if (!f || typeof f.code !== 'string' || typeof f.msg !== 'string') throw new FrameError('E_INPUT', `finding ${idx} needs code and msg`);
         const rp = f.rejectPreference as { domain?: unknown; key?: unknown; value?: unknown; reason?: unknown } | undefined;
         if (rp && typeof rp.domain === 'string' && typeof rp.key === 'string' && rp.value !== undefined) {
           rejectedPrefs.push({ domain: rp.domain as PreferenceDomain, key: rp.key, value: rp.value, ...(typeof rp.reason === 'string' ? { reason: rp.reason } : { reason: f.msg }) });
@@ -586,9 +586,9 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
     if (action === 'demo') {
       // #3/#24: a semantic demonstration brief → a verified, speech-choreographed capture → a ui beat in the direction.
       const auth = authFrom((pr.constraints as { capture?: unknown }).capture) ?? (inp.hosts?.length ? authFrom({ hosts: inp.hosts }) : undefined);
-      if (!auth) throw new TmepError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
+      if (!auth) throw new FrameError('E_SECURITY', 'browser capture is not authorized', 'pass hosts:[...] or set constraints.capture.hosts');
       const brief = validateDemoBrief(inp.demo, auth.hosts);
-      if (!(await p.manifest()).head) throw new TmepError('E_STATE', 'a demonstration is timed to the edit: run the production to "roughcut" first');
+      if (!(await p.manifest()).head) throw new FrameError('E_STATE', 'a demonstration is timed to the edit: run the production to "roughcut" first');
       const tl0 = await p.timeline();
       const tlw = timelineWords(tl0, await api.transcriptsFor(p, tl0.clips.map((cl) => cl.src)));
       const times = stepTimes(brief, (a) => resolveAnchor(tl0, tlw, a).t);
@@ -606,7 +606,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
         acquisition: { method: 'browser', source: c.finalUrl, production: pr.id, authenticity: 'captured', title: c.title, at: now(), brief: hashOf(brief), steps: c.steps },
       } as never }) as { added?: { id: string }[] };
       const libId = added.added?.[0]?.id;
-      if (!libId) throw new TmepError('E_MEDIA', 'the demonstration capture could not be added to the library');
+      if (!libId) throw new FrameError('E_MEDIA', 'the demonstration capture could not be added to the library');
       const beatId = `demo-${hashOf(brief.url + JSON.stringify(brief.steps.map((x) => x.target ?? x.do))).slice(0, 8)}`;
       const beat = demoBeat(brief, c, times, libId, beatId);
       const prevDir = pr.direction ?? { schema: 'frame.direction/2', beats: [] } as unknown as Direction;
@@ -633,16 +633,16 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   let libSigV = '';
   // One runner per production: a lock file with the owner pid; a dead owner's lock is reclaimed.
   const lock = file(p.root, pr.id).replace(/\.json$/, '.lock');
-  if (RUNNING.has(lock)) throw new TmepError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
+  if (RUNNING.has(lock)) throw new FrameError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
   RUNNING.add(lock); // claimed synchronously with the check: no in-process race
   try {
   await fsp.mkdir(path.dirname(lock), { recursive: true });
   for (let attempt = 0; ; attempt++) {
     try { await fsp.writeFile(lock, String(process.pid), { flag: 'wx' }); break; } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || attempt) throw new TmepError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || attempt) throw new FrameError('E_CONFLICT', `production ${pr.id} is already running`, 'wait for it, or cancel it');
       const owner = Number(await fsp.readFile(lock, 'utf8').catch(() => '0'));
       let alive = false; try { if (owner) { process.kill(owner, 0); alive = true; } } catch { /* dead */ }
-      if (alive && owner !== process.pid) throw new TmepError('E_CONFLICT', `production ${pr.id} is running in pid ${owner}`, 'wait for it, or cancel it');
+      if (alive && owner !== process.pid) throw new FrameError('E_CONFLICT', `production ${pr.id} is running in pid ${owner}`, 'wait for it, or cancel it');
       await fsp.rm(lock, { force: true });
     }
   }
@@ -683,13 +683,13 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   async function run(): Promise<Record<string, unknown>> {
 
   async function buildVariants(): Promise<Record<string, unknown>> {
-    if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} needs strategy/roughcut before comparing variants`);
+    if (!pr.strategy) throw new FrameError('E_INPUT', `production ${pr.id} needs strategy/roughcut before comparing variants`);
     const tlBase = await p.timeline().catch(() => undefined);
-    if (!tlBase) throw new TmepError('E_INPUT', `production ${pr.id} has no timeline yet; run through roughcut or motion first`);
+    if (!tlBase) throw new FrameError('E_INPUT', `production ${pr.id} has no timeline yet; run through roughcut or motion first`);
     const s = pr.strategy;
     const list = (inp.profiles?.length ? inp.profiles : ['editorial', 'bold', 'minimal'])
       .filter((n, i, arr) => n in STYLE_PROFILES && arr.indexOf(n) === i);
-    if (!list.length) throw new TmepError('E_INPUT', `variants requires known STYLE_PROFILES names (${Object.keys(STYLE_PROFILES).join(', ')})`);
+    if (!list.length) throw new FrameError('E_INPUT', `variants requires known STYLE_PROFILES names (${Object.keys(STYLE_PROFILES).join(', ')})`);
     const origHead = (await p.manifest()).head;
     const lib = (await api.readLibrary(p)).entries;
     const allAssets = await p.assets();
@@ -832,7 +832,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
   delete pr.headDrift;
   for (const [k, st] of STAGES.entries()) {
     if (k > stop) break;
-    if (signal?.aborted) { pr.stages[st] = { status: 'cancelled' }; pr.history.push({ at: now(), event: `cancelled before ${st}` }); await save(); throw new TmepError('E_CANCELLED', `production ${pr.id} cancelled before ${st}; resume to continue`); }
+    if (signal?.aborted) { pr.stages[st] = { status: 'cancelled' }; pr.history.push({ at: now(), event: `cancelled before ${st}` }); await save(); throw new FrameError('E_CANCELLED', `production ${pr.id} cancelled before ${st}; resume to continue`); }
     // Editing stages chain on each other plus their own strategy section; the strategy stage itself is
     // not in their chain, so only the stages whose section changed (and later ones) recompute.
     const up = st === 'roughcut' ? hashOf([intelHash, strategySection(st, pr.strategy)]) : EDIT_STAGES.includes(st) && st !== 'correct' ? hashOf([upstream, strategySection(st, pr.strategy)]) : upstream;
@@ -879,7 +879,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       if (out.rev !== undefined) lastRev = out.rev as number;
       recomputed.push(st);
     } catch (e) {
-      pr.stages[st] = { status: (e as TmepError).code === 'E_CANCELLED' ? 'cancelled' : 'failed', hash: undefined, ms: Date.now() - t0, error: (e as Error).message };
+      pr.stages[st] = { status: (e as FrameError).code === 'E_CANCELLED' ? 'cancelled' : 'failed', hash: undefined, ms: Date.now() - t0, error: (e as Error).message };
       pr.history.push({ at: now(), event: `${st} failed: ${(e as Error).message}`.slice(0, 300) });
       await save();
       throw e;
@@ -1046,7 +1046,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             const sid = typeof item === 'string' ? item : item.sentence;
             const hold = typeof item === 'object' && item.hold !== undefined ? item.hold : 0;
             const seg = segMap.get(sid);
-            if (!seg) throw new TmepError('E_ANCHOR', `direction.structure sentence ${sid} not found`, 'see action:"status", section:"script" for valid "<src>:<n>" ids');
+            if (!seg) throw new FrameError('E_ANCHOR', `direction.structure sentence ${sid} not found`, 'see action:"status", section:"script" for valid "<src>:<n>" ids');
             const maxDur = assetDur.get(seg.src) ?? analyses.get(seg.src)?.asset.dur ?? 3600;
             const t0 = Math.max(0, Math.round((seg.s0 - 0.12) * 1000) / 1000);
             const t1 = Math.min(maxDur, Math.round((seg.s1 + 0.15 + hold) * 1000) / 1000);
@@ -1077,7 +1077,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           // and scaling chapter durations down proportionally when constraints.target is smaller than combined source length.
           const prevTl0 = await p.timeline().catch(() => undefined);
           const clear0 = prevTl0 ? [...prevTl0.broll, ...prevTl0.gfx, ...prevTl0.sfx, ...(prevTl0.scenes ?? [])].map((x) => ({ op: 'remove', id: x.id })) : [];
-          if (!pr.longformOps.keep.length) throw new TmepError('E_STATE', 'the long-form plan keeps nothing', 'check section:"chapters" and constraints.chapters');
+          if (!pr.longformOps.keep.length) throw new FrameError('E_STATE', 'the long-form plan keeps nothing', 'check section:"chapters" and constraints.chapters');
           const hasAnyWords = Object.values(wordsBy).some((ws) => ws.length > 0);
           let opsKeep = pr.longformOps.keep.map((k) => ({
             ...k,
@@ -1530,7 +1530,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       case 'preview': {
         const out = path.join(p.root, 'renders', `${pr.id}-preview.mp4`);
         const r = await api.render(ctx, { out, preview: true, wait: 600, ...budget }) as { state: string; out?: string; s?: number; result?: { units?: number; unitsCached?: number } };
-        if (r.state !== 'done') throw new TmepError('E_INTERNAL', `preview render ${r.state}`);
+        if (r.state !== 'done') throw new FrameError('E_INTERNAL', `preview render ${r.state}`);
         return { file: path.relative(p.root, out), seconds: r.s, ...unitStats(r) };
       }
       case 'inspect': { const q = await qaReport(); const f = prioritize(q.findings as Finding[]); return { findings: f, critique: q.critique, objective: f.filter(objective).length, note: 'no objective findings is not proof of creative quality' }; }
@@ -1538,7 +1538,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
       case 'final': {
         const out = path.join(p.root, 'renders', `${pr.id}.mp4`);
         const r = await api.render(ctx, { out, quality: 'high' as never, wait: 3600, ...budget }) as { state: string; s?: number; result?: { units?: number; unitsCached?: number } };
-        if (r.state !== 'done') throw new TmepError('E_INTERNAL', `final render ${r.state}`);
+        if (r.state !== 'done') throw new FrameError('E_INTERNAL', `final render ${r.state}`);
         const checked = await qaReport(path.relative(p.root, out));
         const tlFinal = await p.timeline().catch(() => undefined);
         const totalDur = tlFinal ? duration(tlFinal) : (r.s ?? 3);
@@ -1904,7 +1904,7 @@ async function readProduction(f: string): Promise<Production | undefined> {
     if (!(e instanceof SyntaxError)) throw e;
     const bak = await readJsonOr<Production | undefined>(`${f}.bak`, undefined).catch(() => undefined);
     if (bak?.schema === PRODUCTION_SCHEMA) { bak.history.push({ at: now(), event: `recovered from ${path.basename(f)}.bak (state file was unreadable)` }); return bak; }
-    throw new TmepError('E_CORRUPT', `production state ${path.basename(f)} is unreadable and has no usable backup`, 'start a new production (project revisions, analyses and renders are kept), or restore the file from version control');
+    throw new FrameError('E_CORRUPT', `production state ${path.basename(f)} is unreadable and has no usable backup`, 'start a new production (project revisions, analyses and renders are kept), or restore the file from version control');
   }
 }
 
@@ -1990,8 +1990,8 @@ async function exportThumbnail(
 
 /** Save the user-approved decisions of a production as a reusable profile; records pending agent-recommendations unless confirmed by an authenticated human session. */
 async function approve(root: string, pr: Production, name?: string, prefProfile?: string, promote?: boolean, humanConfirmed?: boolean, actor: 'agent' | 'human' = 'agent'): Promise<Record<string, unknown>> {
-  if (!name || !/^[a-z0-9-]{1,40}$/i.test(name)) throw new TmepError('E_INPUT', 'approve needs name (letters, digits, dashes)');
-  if (!pr.strategy) throw new TmepError('E_INPUT', `production ${pr.id} has no strategy yet; run it first`);
+  if (!name || !/^[a-z0-9-]{1,40}$/i.test(name)) throw new FrameError('E_INPUT', 'approve needs name (letters, digits, dashes)');
+  if (!pr.strategy) throw new FrameError('E_INPUT', `production ${pr.id} has no strategy yet; run it first`);
   const p = await api.openProject(root, false);
   const s = pr.strategy;
   const houseCap: Exclude<CaptionConstraint, boolean> = {
@@ -2059,7 +2059,7 @@ async function approve(root: string, pr: Production, name?: string, prefProfile?
 /** Reuse a profile: constraints, style and house defaults always; story structure only when transcript is unchanged. */
 async function applyProfile(root: string, pr: Production, name: string, hash: string): Promise<void> {
   const prof = await readJsonOr<{ version: string; constraints?: Constraints; style?: StyleProfile; house?: HouseStyle; story?: { structure: string; asset: string; wordsHash: string } } | undefined>(profileFile(root, name), undefined);
-  if (!prof) throw new TmepError('E_NOT_FOUND', `profile ${name} not found`);
+  if (!prof) throw new FrameError('E_NOT_FOUND', `profile ${name} not found`);
   const reused: string[] = [], stale: string[] = [];
   if (prof.version !== PROFILE_VERSION) { stale.push(`profile version ${prof.version} ≠ ${PROFILE_VERSION}: nothing reused`); pr.profile = { name, reused, stale }; return; }
   if (prof.constraints) { pr.constraints = { ...prof.constraints, ...pr.constraints }; reused.push('constraints'); }
@@ -2239,15 +2239,15 @@ async function section(pr: Production, name: string): Promise<Record<string, unk
   if (name === 'camera') return { camera: pr.camera ?? null, mode: pr.direction?.camera ?? pr.constraints.camera ?? 'punch' };
   if (name === 'semantics') {
     const u = s?.understanding;
-    if (!u?.segments?.length) throw new TmepError('E_STATE', 'no understanding yet', 'run the production to "strategy" first');
+    if (!u?.segments?.length) throw new FrameError('E_STATE', 'no understanding yet', 'run the production to "strategy" first');
     return semanticRequest({ ...u, segments: u.segments } as never, { id: pr.id, ...(pr.goal && { goal: pr.goal as never }) });
   }
   if (name === 'temporal') { const t = pr.temporal; return { boundaries: t?.boundaries.length ?? 0, records: (t?.boundaries ?? []).map((b) => ({ t: b.t, role: b.role, sameShot: b.sameShot, lumaDelta: b.lumaDelta, motion: b.motion, camera: b.camera, sentenceEnd: b.sentenceEnd, speechAfter: b.speechAfter })), transitions: (t?.transitions ?? []).map((d) => ({ t: d.t, kind: d.kind, confidence: d.confidence, reason: d.reason, ...(d.alternatives.length && { alternatives: d.alternatives.map((x) => x.kind) }) })), cues: t?.cues ?? [], cueSkips: t?.cueSkips ?? [] }; }
   if (name === 'requirements') return { requirements: (pr.acquisition?.requirements ?? []).map((r) => ({ id: r.id, source: r.source, at: r.at, priority: r.priority, status: r.status, describe: r.describe, genuine: r.genuine, ...(r.asset && { asset: r.asset }), providers: r.providers.filter((v) => v.available).map((v) => v.name), ...(r.instructions && { instructions: r.instructions }), ...(r.attempts.length && { attempts: r.attempts.slice(-3) }) })) };
   if (name === 'routes') return { routes: pr.routes ?? [], summary: routeSummary(pr.routes ?? []) };
   if (name === 'timeline') return { ranges: s?.story?.ranges ?? null, structure: s?.story?.structure ?? null, revisions: rep.revisions };
-  if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new TmepError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
-  throw new TmepError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | camera | audio | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
+  if (name.startsWith('stage:')) { const st = name.slice(6) as Stage; if (!STAGES.includes(st)) throw new FrameError('E_INPUT', `unknown stage ${st}`); return { stage: st, state: pr.stages[st] }; }
+  throw new FrameError('E_INPUT', `unknown section "${name}"`, 'section: ask | decisions | quality | critique | routes | timeline | opportunities | semantics | camera | audio | visual-plan | requirements | temporal | chapters | selection | sources | longform | script | direction | stage:<name>');
 }
 
 export { mapToTimeline };

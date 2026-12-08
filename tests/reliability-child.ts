@@ -36,7 +36,7 @@ function ffmpegChildren(): string[] {
 }
 
 async function newProject(withMusic: 'none' | 'ok' | 'corrupt' = 'none', clips = 6, distinct = false): Promise<api.Ctx> {
-  const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'tmep-rel-')), detail: 'standard' };
+  const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'frame-rel-')), detail: 'standard' };
   const paths = [path.join(fixtures, 'clip.mp4')];
   let music: string | undefined;
   if (withMusic !== 'none') {
@@ -127,7 +127,7 @@ switch (scenario) {
     while (!existsSync(rest[2]!)) await new Promise((res) => setTimeout(res, 5));
     const r = (await api.render(ctx, { wait: 600, out: rest[1]! })) as Record<string, unknown>;
     // which file the custom font resolved to in THIS process (custom-font tests set the name)
-    const fontName = process.env.TMEP_TEST_FONT_NAME;
+    const fontName = process.env.FRAME_TEST_FONT_NAME;
     const fontFile = fontName ? (await import('../packages/motion/src/fonts.ts')).resolveFont(fontName).file : undefined;
     emit({ job: view(ctx, r), cachedUnits: r.cached, fontFile });
     break;

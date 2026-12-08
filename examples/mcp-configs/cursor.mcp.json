@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "tmep": {
+    "frame": {
       "command": "node",
-      "args": ["C:/Users/you/tmep/bin/tmep-mcp.js"],
-      "env": { "TMEP_PROJECT": "C:/Users/you/Videos/my-reel" }
+      "args": ["C:/Users/you/FRAME/bin/frame-mcp.js"],
+      "env": { "FRAME_PROJECT": "C:/Users/you/Videos/my-reel" }
     }
   }
 }

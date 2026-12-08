@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. TMEP aims to stay small, dependency-free and honest about what works.
+Thanks for helping. FRAME aims to stay small, dependency-free and honest about what works.
 
 ## Setup
 

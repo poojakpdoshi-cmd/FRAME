@@ -17,7 +17,7 @@ import { promises as fsp, openSync, closeSync, unlinkSync, statSync, writeSync, 
 import path from 'node:path';
 import { hostname } from 'node:os';
 import { assertSafeId } from './security.ts';
-import { TmepError } from './errors.ts';
+import { FrameError } from './errors.ts';
 import { readJsonOr, writeJson, readJson, exists } from './util.ts';
 import type { Timeline } from './timeline.ts';
 
@@ -82,7 +82,7 @@ export class Project {
     const p = new Project(abs);
     const has = await exists(p.manifestPath);
     if (!has) {
-      if (!opts.create) throw new TmepError('E_STATE', `no TMEP project at ${abs}`, 'create one with `tmep init` or pass create:true');
+      if (!opts.create) throw new FrameError('E_STATE', `no FRAME project at ${abs}`, 'create one with `frame init` or pass create:true');
       await fsp.mkdir(path.join(p.dir, 'revs'), { recursive: true });
       await fsp.mkdir(path.join(abs, 'renders'), { recursive: true });
       const m: Manifest = { v: 1, name: opts.name ?? path.basename(abs), created: new Date().toISOString(), head: 0, revs: 0, redo: [] };
@@ -155,7 +155,7 @@ export class Project {
         } catch {
           /* raced */
         }
-        if (Date.now() > deadline) throw new TmepError('E_STATE', `project is locked by another process (${(() => { try { return `pid ${readFileSync(lock, 'utf8').split(':')[0]}`; } catch { return 'unknown owner'; } })()})`, 'a lock held by a crashed process on this machine is reclaimed automatically; otherwise wait for the other edit to finish');
+        if (Date.now() > deadline) throw new FrameError('E_STATE', `project is locked by another process (${(() => { try { return `pid ${readFileSync(lock, 'utf8').split(':')[0]}`; } catch { return 'unknown owner'; } })()})`, 'a lock held by a crashed process on this machine is reclaimed automatically; otherwise wait for the other edit to finish');
         await new Promise((r) => setTimeout(r, 40));
       }
     }
@@ -186,7 +186,7 @@ export class Project {
     const a = db.assets[id];
     if (!a) {
       const known = Object.keys(db.assets);
-      throw new TmepError('E_NOT_FOUND', `asset ${id} not found`, known.length ? `known: ${known.slice(0, 10).join(',')}` : 'import media first');
+      throw new FrameError('E_NOT_FOUND', `asset ${id} not found`, known.length ? `known: ${known.slice(0, 10).join(',')}` : 'import media first');
     }
     return a;
   }
@@ -217,7 +217,7 @@ export class Project {
     return this.withLock(async () => {
       const db = await this.assetDb();
       const a = db.assets[id];
-      if (!a) throw new TmepError('E_NOT_FOUND', `asset ${id} not found`);
+      if (!a) throw new FrameError('E_NOT_FOUND', `asset ${id} not found`);
       Object.assign(a, patch);
       await writeJson(path.join(this.dir, 'assets.json'), db);
       return a;
@@ -233,10 +233,10 @@ export class Project {
     const m = await this.manifest();
     const r = rev ?? m.head;
     if (typeof r !== 'number' || !Number.isInteger(r) || r < 0) {
-      throw new TmepError('E_INPUT', `invalid revision "${String(rev)}"`, 'revision must be a non-negative integer');
+      throw new FrameError('E_INPUT', `invalid revision "${String(rev)}"`, 'revision must be a non-negative integer');
     }
-    if (r === 0) throw new TmepError('E_STATE', 'project has no timeline yet', 'run video_plan (or `tmep plan`) or add clips with video_edit');
-    if (r > m.revs) throw new TmepError('E_NOT_FOUND', `revision ${r} not found (head ${m.head})`);
+    if (r === 0) throw new FrameError('E_STATE', 'project has no timeline yet', 'run video_plan (or `frame plan`) or add clips with video_edit');
+    if (r > m.revs) throw new FrameError('E_NOT_FOUND', `revision ${r} not found (head ${m.head})`);
     return readJson<Revision>(this.revPath(r));
   }
 
@@ -288,11 +288,11 @@ export class Project {
 
   async checkout(rev: number): Promise<number> {
     if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 0) {
-      throw new TmepError('E_INPUT', `invalid revision "${String(rev)}"`, 'revision must be a non-negative integer');
+      throw new FrameError('E_INPUT', `invalid revision "${String(rev)}"`, 'revision must be a non-negative integer');
     }
     return this.withLock(async () => {
       const m = await this.manifest();
-      if (rev > m.revs) throw new TmepError('E_NOT_FOUND', `revision ${rev} not found`);
+      if (rev > m.revs) throw new FrameError('E_NOT_FOUND', `revision ${rev} not found`);
       m.head = rev;
       m.redo = [];
       await writeJson(this.manifestPath, m);

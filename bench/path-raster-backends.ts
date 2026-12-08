@@ -45,13 +45,13 @@ if (backend === 'skia') {
   const page = path.join(out, 'page.html');
   writeFileSync(page, `<!doctype html><body style="margin:0;background:transparent"><svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">${
     paths.map((d, i) => `<path id="p${i}" d="${d}" pathLength="1" fill="none" stroke="#92E7CE" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 1" stroke-dashoffset="1"/>`).join('')
-  }</svg><script>const ease=${ease.toString()};window.TMEP={ready:true,frame(f){for(let i=0;i<${paths.length};i++){const p=ease(Math.min(1,Math.max(0,(f/${FPS}-i*.3)/1.6)));document.getElementById('p'+i).setAttribute('stroke-dashoffset',String(1-p));}}};</script></body>`);
+  }</svg><script>const ease=${ease.toString()};window.FRAME={ready:true,frame(f){for(let i=0;i<${paths.length};i++){const p=ease(Math.min(1,Math.max(0,(f/${FPS}-i*.3)/1.6)));document.getElementById('p'+i).setAttribute('stroke-dashoffset',String(1-p));}}};</script></body>`);
   const chrome = await ChromePage.launch();
   try {
     await chrome.open(pathToFileURL(page).href, W, H);
     firstFrameAt = performance.now();
     for (let f = 0; f < N; f++) {
-      await chrome.eval(`TMEP.frame(${f})`);
+      await chrome.eval(`FRAME.frame(${f})`);
       writeFileSync(file(f), await chrome.screenshot(W, H));
     }
   } finally {

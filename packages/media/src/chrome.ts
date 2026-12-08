@@ -1,16 +1,16 @@
 /**
  * Minimal Chromium driver over the DevTools Protocol (CDP), no dependencies.
  * Uses Node's built-in WebSocket (Node >= 22). Works with Google Chrome, Chromium and
- * Microsoft Edge (preinstalled on Windows). Set TMEP_CHROME to choose a binary.
+ * Microsoft Edge (preinstalled on Windows). Set FRAME_CHROME to choose a binary.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TmepError } from '../../core/src/errors.ts';
+import { FrameError } from '../../core/src/errors.ts';
 
 export function chromeCandidates(): string[] {
-  const chrome = process.env.FRAME_CHROME ?? process.env.TMEP_CHROME;
+  const chrome = process.env.FRAME_CHROME;
   const env = chrome ? [chrome] : [];
   if (process.platform === 'win32') {
     const roots = [process.env['ProgramFiles'], process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean) as string[];
@@ -56,11 +56,11 @@ export class ChromePage {
   }
 
   static async launch(opts: { signal?: AbortSignal; allowFileAccess?: boolean } = {}): Promise<ChromePage> {
-    if (opts.signal?.aborted) throw new TmepError('E_CANCELLED', 'browser launch cancelled');
+    if (opts.signal?.aborted) throw new FrameError('E_CANCELLED', 'browser launch cancelled');
     const bin = findChrome();
-    if (!bin) throw new TmepError('E_ENGINE_MISSING', 'no Chromium-based browser found for the web compositor', 'install Chrome/Edge or set TMEP_CHROME; or use captions engine "ass"');
+    if (!bin) throw new FrameError('E_ENGINE_MISSING', 'no Chromium-based browser found for the web compositor', 'install Chrome/Edge or set FRAME_CHROME; or use captions engine "ass"');
     const p = new ChromePage();
-    p.userDir = mkdtempSync(path.join(os.tmpdir(), 'tmep-chrome-'));
+    p.userDir = mkdtempSync(path.join(os.tmpdir(), 'frame-chrome-'));
     const args = [
       '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${p.userDir}`,
       '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
@@ -78,7 +78,7 @@ export class ChromePage {
       // wall time for the debugging port, and stop at once if the browser exits.
       const deadline = Date.now() + 30_000;
       while (!port && Date.now() < deadline) {
-        if (opts.signal?.aborted) throw new TmepError('E_CANCELLED', 'browser launch cancelled');
+        if (opts.signal?.aborted) throw new FrameError('E_CANCELLED', 'browser launch cancelled');
         await new Promise((r) => setTimeout(r, 50));
         const f = path.join(p.userDir, 'DevToolsActivePort');
         try {
@@ -89,19 +89,19 @@ export class ChromePage {
         }
         if (p.proc.exitCode !== null) break;
       }
-      if (!port) throw new TmepError('E_ENGINE_FAILED', `browser did not start (${bin})`);
+      if (!port) throw new FrameError('E_ENGINE_FAILED', `browser did not start (${bin})`);
       const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: opts.signal })).json()) as { type: string; webSocketDebuggerUrl: string }[];
       const page = targets.find((t) => t.type === 'page');
-      if (!page) throw new TmepError('E_ENGINE_FAILED', 'no page target');
+      if (!page) throw new FrameError('E_ENGINE_FAILED', 'no page target');
       p.ws = new WebSocket(page.webSocketDebuggerUrl);
       await new Promise<void>((res, rej) => {
         p.ws.onopen = () => res();
-        p.ws.onerror = () => rej(new TmepError('E_ENGINE_FAILED', 'CDP websocket failed'));
+        p.ws.onerror = () => rej(new FrameError('E_ENGINE_FAILED', 'CDP websocket failed'));
       });
       const failPending = (reason: string) => {
         for (const [id, pd] of p.pending) {
           p.pending.delete(id);
-          pd.reject(new TmepError('E_ENGINE_FAILED', reason));
+          pd.reject(new FrameError('E_ENGINE_FAILED', reason));
         }
       };
       p.ws.onclose = () => failPending('CDP websocket closed unexpectedly');
@@ -112,7 +112,7 @@ export class ChromePage {
           const pd = p.pending.get(d.id);
           if (!pd) return;
           p.pending.delete(d.id);
-          if (d.error) pd.reject(new TmepError('E_ENGINE_FAILED', `CDP: ${d.error.message}`));
+          if (d.error) pd.reject(new FrameError('E_ENGINE_FAILED', `CDP: ${d.error.message}`));
           else pd.resolve(d.result ?? {});
         } else if (d.method) {
           if (p.events.length >= 200) p.events.shift();
@@ -131,7 +131,7 @@ export class ChromePage {
 
   send(method: string, params: Record<string, unknown> = {}, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
     const timeoutMs = opts.timeoutMs ?? 15_000;
-    if (opts.signal?.aborted) return Promise.reject(new TmepError('E_CANCELLED', 'CDP command cancelled'));
+    if (opts.signal?.aborted) return Promise.reject(new FrameError('E_CANCELLED', 'CDP command cancelled'));
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const cleanup = () => {
@@ -141,12 +141,12 @@ export class ChromePage {
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return;
         cleanup();
-        reject(new TmepError('E_ENGINE_FAILED', `CDP timeout after ${timeoutMs}ms (${method})`));
+        reject(new FrameError('E_ENGINE_FAILED', `CDP timeout after ${timeoutMs}ms (${method})`));
       }, timeoutMs);
       const onAbort = () => {
         if (!this.pending.delete(id)) return;
         cleanup();
-        reject(new TmepError('E_CANCELLED', `CDP command cancelled (${method})`));
+        reject(new FrameError('E_CANCELLED', `CDP command cancelled (${method})`));
       };
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(id, {
@@ -159,7 +159,7 @@ export class ChromePage {
 
   async eval<T = unknown>(expression: string): Promise<T> {
     const r = (await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })) as { result?: { value?: T }; exceptionDetails?: { text: string; exception?: { description?: string } } };
-    if (r.exceptionDetails) throw new TmepError('E_ENGINE_FAILED', `page error: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+    if (r.exceptionDetails) throw new FrameError('E_ENGINE_FAILED', `page error: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
     return r.result?.value as T;
   }
 
@@ -174,7 +174,7 @@ export class ChromePage {
       await new Promise((r) => setTimeout(r, 50));
     }
     const errs = this.events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => JSON.stringify(e.params).slice(0, 400));
-    throw new TmepError('E_ENGINE_FAILED', 'compositor page did not become ready', errs.join(' | ') || undefined);
+    throw new FrameError('E_ENGINE_FAILED', 'compositor page did not become ready', errs.join(' | ') || undefined);
   }
 
   async screenshot(w: number, h: number, scale = 1, format: 'png' | 'jpeg' = 'png'): Promise<Buffer> {

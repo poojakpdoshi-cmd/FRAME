@@ -23,7 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CHILD = path.join(here, 'reliability-child.ts');
 const FAULT = path.join(here, 'fault-rename.ts');
 const READER = path.join(here, 'json-reader-child.ts');
-const FIX = path.join(os.tmpdir(), 'tmep-reliability-fixture');
+const FIX = path.join(os.tmpdir(), 'frame-reliability-fixture');
 let skip: string | undefined;
 
 before(async () => {
@@ -66,7 +66,7 @@ async function statusFromHere(project: string, job: string): Promise<Record<stri
 
 test('transient rename failures on the terminal write: the job is recorded as done, not interrupted', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const r = await run(CHILD, ['render-once', FIX], { TMEP_FAULT_RENAME: 'done:3:EPERM' });
+  const r = await run(CHILD, ['render-once', FIX], { FRAME_FAULT_RENAME: 'done:3:EPERM' });
   assert.equal(r.code, 0, r.stderr.slice(-1500));
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -79,7 +79,7 @@ test('transient rename failures on the terminal write: the job is recorded as do
 
 test('transient failures on progress writes are retried; nothing is left behind', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const r = await run(CHILD, ['render-once', FIX], { TMEP_FAULT_RENAME: 'running:4:EBUSY' });
+  const r = await run(CHILD, ['render-once', FIX], { FRAME_FAULT_RENAME: 'running:4:EBUSY' });
   assert.equal(r.code, 0, r.stderr.slice(-1500));
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -89,7 +89,7 @@ test('transient failures on progress writes are retried; nothing is left behind'
 
 test('a terminal write that keeps failing is reported, not silently accepted, and never leaves the job "running" forever', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const r = await run(CHILD, ['render-once', FIX], { TMEP_FAULT_RENAME: 'done:all:EPERM' });
+  const r = await run(CHILD, ['render-once', FIX], { FRAME_FAULT_RENAME: 'done:all:EPERM' });
   assert.equal(r.code, 0, `child survives: ${r.stderr.slice(-1500)}`);
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done', 'the render itself succeeded');
@@ -106,7 +106,7 @@ test('a terminal write that keeps failing is reported, not silently accepted, an
 test('a failing read in the cross-process cancel poll does not crash the job process', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
   // first reads of the job record fail (the poll runs every second); keep the process alive past several polls
-  const r = await run(CHILD, ['render-once', FIX, '2500'], { TMEP_FAULT_READ: '50:EBUSY' });
+  const r = await run(CHILD, ['render-once', FIX, '2500'], { FRAME_FAULT_READ: '50:EBUSY' });
   assert.equal(r.code, 0, `child crashed: ${r.stderr.slice(-1500)}`);
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -119,7 +119,7 @@ test('a failing read in the cross-process cancel poll does not crash the job pro
  * whether this OS really raises sharing violations under concurrent reads.
  */
 async function contention(readers: number, everyMs: number, attempts: number | undefined, ms = 4000, minWrites = 6) {
-  const d = mkdtempSync(path.join(os.tmpdir(), 'tmep-share-'));
+  const d = mkdtempSync(path.join(os.tmpdir(), 'frame-share-'));
   const file = path.join(d, 'jobs', 'jshare.json');
   const stopFile = path.join(d, 'stop');
   mkdirSync(path.dirname(file), { recursive: true });
@@ -171,7 +171,7 @@ test('job-record writes succeed while other processes poll the record (status/ca
   if (skip) return t.skip(skip);
   // Deterministic controlled fault injection + synchronized cross-process reader polling:
   // 1) Inject transient EPERM on running job writes while polling status.
-  const rFault = await run(CHILD, ['render-once', FIX, '1200'], { TMEP_FAULT_RENAME: 'running:4:EPERM' });
+  const rFault = await run(CHILD, ['render-once', FIX, '1200'], { FRAME_FAULT_RENAME: 'running:4:EPERM' });
   assert.equal(rFault.code, 0, rFault.stderr.slice(-1500));
   const { project, view } = rFault.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -208,7 +208,7 @@ test('stale-heartbeat recovery keeps its evidence until E_INTERRUPTED is persist
   // A job owned by a process that is ALIVE but has stopped heartbeating (e.g. hung).
   const owner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
   try {
-    const project = (await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-stale-')), { create: true })).dir.replace(/[\\/]\.tmep$/, '');
+    const project = (await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-stale-')), { create: true })).dir.replace(/[\\/]\.tmep$/, '');
     const p = await Project.open(project);
     const id = 'jstale01';
     const rec = { id, kind: 'render', state: 'running', progress: 0.4, phase: 'video', rev: 1, opts: {}, started: new Date().toISOString(), pid: owner.pid, host: os.hostname() };
@@ -220,7 +220,7 @@ test('stale-heartbeat recovery keeps its evidence until E_INTERRUPTED is persist
     utimesSync(hb, old, old); // heartbeat expired (> STALE_MS)
 
     // Two status checks from other processes while every write of the error record fails.
-    const failing = { TMEP_FAULT_RENAME: 'error:all:EPERM' };
+    const failing = { FRAME_FAULT_RENAME: 'error:all:EPERM' };
     for (const n of [1, 2]) {
       const r = await run(CHILD, ['status', FIX, project, id], failing);
       assert.equal(r.code, 0, r.stderr.slice(-800));

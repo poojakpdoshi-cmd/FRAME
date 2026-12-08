@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
-const bin = path.join(import.meta.dirname, '..', 'bin', 'tmep.js');
+const bin = path.join(import.meta.dirname, '..', 'bin', 'frame.js');
 test('doctor --require fails closed without ffmpeg and passes with it', () => {
   const bad = spawnSync(process.execPath, [bin, 'doctor', '--require'], { env: { ...process.env, FRAME_FFMPEG: path.join(import.meta.dirname, 'no-such-dir', 'ffmpeg'), FRAME_FFPROBE: '' }, encoding: 'utf8' });
   assert.equal(bad.status, 2, bad.stderr);

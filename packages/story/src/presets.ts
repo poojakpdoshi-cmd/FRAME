@@ -10,7 +10,7 @@
  * Output is ordinary Visual Scene ops, validated by the same scene checker as hand-written specs.
  */
 import {
-  arr, bool, num, obj, oneOf, str, union, formatIssues, TmepError,
+  arr, bool, num, obj, oneOf, str, union, formatIssues, FrameError,
   visualSceneSchema, defaultCaptions, type Infer, type Ratio, type VisualScene, RATIOS, type Ease,
 } from '../../core/src/index.ts';
 import { canvasModule, parseAccentMarkup, wrapMeasuredText } from '../../motion/src/vector.ts';
@@ -194,7 +194,7 @@ export function placeBox(w: number, h: number, prefer: { x: number; y: number },
   let best: { box: Box; overlap: number; score: number } | undefined;
   const x0 = area.x - area.w / 2 + w / 2, x1 = area.x + area.w / 2 - w / 2;
   const y0 = area.y - area.h / 2 + h / 2, y1 = area.y + area.h / 2 - h / 2;
-  if (x1 < x0 - 1e-9 || y1 < y0 - 1e-9) throw new TmepError('E_RANGE', `a ${w.toFixed(2)}×${h.toFixed(2)} element does not fit the safe area`);
+  if (x1 < x0 - 1e-9 || y1 < y0 - 1e-9) throw new FrameError('E_RANGE', `a ${w.toFixed(2)}×${h.toFixed(2)} element does not fit the safe area`);
   for (let y = y0; y <= y1 + 1e-9; y += 0.01) {
     for (let x = x0; x <= x1 + 1e-9; x += 0.01) {
       const box = { x, y, w, h };
@@ -259,7 +259,7 @@ export function balancedWidth(text: string, weight: string, size: number, maxW: 
 /** Compile a motion preset intent into a validated scene op. */
 export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPos?: 'lower' | 'middle' | 'upper' } = {}): { ops: Record<string, unknown>[]; spec: VisualScene; corrections: PresetCorrection[] } {
   const parsed = presetSchema.parse(raw);
-  if (!parsed.ok) throw new TmepError('E_INPUT', `invalid preset intent: ${formatIssues(parsed.issues)}`);
+  if (!parsed.ok) throw new FrameError('E_INPUT', `invalid preset intent: ${formatIssues(parsed.issues)}`);
   const inp = parsed.value;
   const ratio: Ratio = inp.ratio ?? defaults.ratio ?? '9:16';
   const [W, H] = RATIOS[ratio];
@@ -1312,10 +1312,10 @@ export function compilePreset(raw: unknown, defaults: { ratio?: Ratio; captionPo
 
   const rawSpec = { v: 1 as const, at: inp.at, offset: 0, duration: D, ratio, z: inp.z, safe, styles, layers, ...(camera.length && { camera }) };
   const checked = visualSceneSchema.parse(rawSpec);
-  if (!checked.ok) throw new TmepError('E_INTERNAL', `preset ${inp.kind} produced an invalid scene: ${formatIssues(checked.issues)}`);
+  if (!checked.ok) throw new FrameError('E_INTERNAL', `preset ${inp.kind} produced an invalid scene: ${formatIssues(checked.issues)}`);
   return { ops: [{ op: 'scene', spec: checked.value }], spec: checked.value, corrections };
 }
 
 function bad(msg: string): never {
-  throw new TmepError('E_INPUT', msg);
+  throw new FrameError('E_INPUT', msg);
 }

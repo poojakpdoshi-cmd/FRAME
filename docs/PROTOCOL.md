@@ -1,6 +1,6 @@
-# TMEP: Token-Minimal Editing Protocol (v1)
+# FRAME: Token-Minimal Editing Protocol (v1)
 
-TMEP is the contract between an AI agent and the editing engine. Its goal: the agent
+FRAME is the contract between an AI agent and the editing engine. Its goal: the agent
 spends tokens on *decisions*, never on *data* (media metadata, transcripts, timelines)
 or on *code* (FFmpeg graphs, animation code).
 
@@ -128,14 +128,14 @@ A batch is atomic: if any op fails, nothing is committed.
 
 | MCP tool | CLI | Purpose |
 |---|---|---|
-| `video_import` | `tmep import` | register media |
-| `video_transcribe` | `tmep transcribe` | local STT with word timing (cached) |
-| `video_plan` | `tmep plan` | full edit from transcript + template |
-| `video_edit` | `tmep edit` / `undo` / `redo` / `checkout` | ops batch -> revision |
-| `video_inspect` | `tmep inspect` | selective reads |
-| `video_render` | `tmep render` | background render job |
-| `video_status` | `tmep status` / `jobs` | job progress, cancellation |
-| `video_help` | `tmep help <topic>` | references on demand |
+| `video_import` | `frame import` | register media |
+| `video_transcribe` | `frame transcribe` | local STT with word timing (cached) |
+| `video_plan` | `frame plan` | full edit from transcript + template |
+| `video_edit` | `frame edit` / `undo` / `redo` / `checkout` | ops batch -> revision |
+| `video_inspect` | `frame inspect` | selective reads |
+| `video_render` | `frame render` | background render job |
+| `video_status` | `frame status` / `jobs` | job progress, cancellation |
+| `video_help` | `frame help <topic>` | references on demand |
 
 Every MCP tool accepts optional `project` (path); edit/inspect/render accept `detail`.
 

@@ -9,7 +9,7 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError } from '../../core/src/errors.ts';
+import { FrameError } from '../../core/src/errors.ts';
 import { ffmpeg, ffmpegInfo, probe, type FfmpegInfo } from './ffmpeg.ts';
 
 export interface RestoreOptions {
@@ -58,7 +58,7 @@ export function planRestore(info: Pick<FfmpegInfo, 'filters'>, src: { w: number;
 export async function restoreVideo(src: string, out: string, o: RestoreOptions = {}): Promise<{ out: string; scaler: string; w: number; h: number; note?: string }> {
   const info = await ffmpegInfo();
   const pr = await probe(src);
-  if (pr.kind !== 'video' || !pr.w || !pr.h) throw new TmepError('E_INPUT', `restore needs a video file with a picture: ${path.basename(src)}`);
+  if (pr.kind !== 'video' || !pr.w || !pr.h) throw new FrameError('E_INPUT', `restore needs a video file with a picture: ${path.basename(src)}`);
   await fsp.mkdir(path.dirname(out), { recursive: true });
   const attempt = async (plan: RestorePlan) => {
     const args = [...plan.pre, '-i', src, '-vf', plan.filter, '-c:v', 'libx264', '-preset', 'slow', '-crf', '14', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'];

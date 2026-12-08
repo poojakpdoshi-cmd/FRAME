@@ -5,7 +5,7 @@ This is a concrete recovery checkpoint, not acceptance of universal professional
 ## Verified takeover
 
 - Local repository: `C:\Users\Poojak Doshi\tmep`, branch `feat/phase-20-product-integration`, HEAD `0d8f1801580a4faff526361209a29d9182774138`. Working tree was clean at takeover, one commit ahead of origin. Existing history and Antigravity implementation were retained.
-- [PR #48](https://github.com/poojakpdoshi-cmd/tmep/pull/48) was checked read-only: open, draft, unmerged; remote head `952edb1d1d1dd97d677a584b048bd6903a7378bf`. The local recovery remains uncommitted and unpublished.
+- [PR #48](https://github.com/poojakpdoshi-cmd/FRAME/pull/48) was checked read-only: open, draft, unmerged; remote head `952edb1d1d1dd97d677a584b048bd6903a7378bf`. The local recovery remains uncommitted and unpublished.
 - Node `24.19.0`, FFmpeg `9.0-full_build`, required rendering filters/encoders available. Local whisper.cpp runs; nine vision weights verify. Semantic perception executed on three used source clips. Diarization currently reports unavailable, despite the historical validation report. No model downloads or additional providers were used.
 - The existing preference file at `C:\Users\Poojak Doshi\.gemini\antigravity\scratch\agentproof-production\.tmep\preferences\default.json` retained the same SHA-256: **16 quarantined settings, no active settings**. Its values were not adopted.
 

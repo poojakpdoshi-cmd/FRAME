@@ -1,9 +1,9 @@
 /**
- * Repeatable token benchmark: TMEP (MCP tools) vs a conventional agent workflow
+ * Repeatable token benchmark: FRAME (MCP tools) vs a conventional agent workflow
  * (shell + file-write tools, the agent reads probe/transcript output and writes the
  * subtitle/graphics file and FFmpeg commands itself) for the SAME editing task.
  *
- * TMEP side: real MCP server, real tool calls, real responses, real renders.
+ * FRAME side: real MCP server, real tool calls, real responses, real renders.
  * Baseline side: a scripted replay. Every payload is a real artifact produced from the
  * same input (actual ffprobe JSON, the word-level transcript, the ASS file and FFmpeg
  * commands that implement the identical edit, actual FFmpeg logs). What is modeled is
@@ -46,7 +46,7 @@ const USER_PROMPT =
   'Edit my raw footage talking_head.mp4 into a professional 20-second Instagram reel (9:16) with animated word-by-word subtitles, a title "AI video in 20s", motion graphics for key points, punch zooms and sound effects. Then: make the captions boxed and zoom in on the word "faster".';
 const SYSTEM = 'You are a coding agent with tools. Complete the user task using the tools.';
 
-async function tmepWorkflow(fixture: Awaited<ReturnType<typeof makeFixture>>, dir: string, detail: 'minimal' | 'standard'): Promise<Workflow> {
+async function frameWorkflow(fixture: Awaited<ReturnType<typeof makeFixture>>, dir: string, detail: 'minimal' | 'standard'): Promise<Workflow> {
   const server = new McpServer({ cwd: dir, detail });
   const tools = (await server.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))!.result as { tools: unknown[] };
   const init = (await server.handle({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } }))!.result as { instructions: string };
@@ -76,7 +76,7 @@ async function tmepWorkflow(fixture: Awaited<ReturnType<typeof makeFixture>>, di
   const fin = await renderDone({});
   msgs.push({ role: 'assistant', text: `Done: ${String(fin.out)}`, label: 'answer' });
   return {
-    name: `TMEP (MCP, detail=${detail})`,
+    name: `FRAME (MCP, detail=${detail})`,
     staticCtx: SYSTEM + init.instructions + JSON.stringify(tools.tools),
     msgs,
     ms: Date.now() - t0,
@@ -140,7 +140,7 @@ async function baselineWorkflow(fixture: Awaited<ReturnType<typeof makeFixture>>
   };
   const r1 = await artifacts(await p.timeline(1));
   write('gfx.ass', r1.ass, 'write ass');
-  // sound effects must be produced too (TMEP synthesizes them internally)
+  // sound effects must be produced too (FRAME synthesizes them internally)
   sh('ffmpeg -f lavfi -i "aevalsrc=...pop..." sfx_pop.wav && ffmpeg ... (whoosh, ding, click, swoosh)', 'ok', 'sfx');
   // real ffmpeg log for a unit-sized render (agents read at least the tail)
   const unitLog = await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=1080x1920:r=30:d=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-f', 'null', '-'] });
@@ -157,7 +157,7 @@ async function baselineWorkflow(fixture: Awaited<ReturnType<typeof makeFixture>>
     name: 'Conventional agent (shell + write_file), scripted lower bound',
     staticCtx: SYSTEM + JSON.stringify(shellTools),
     msgs,
-    correctness: 'not executed by an agent; artifacts are the exact commands/ASS TMEP rendered successfully',
+    correctness: 'not executed by an agent; artifacts are the exact commands/ASS FRAME rendered successfully',
   };
 }
 
@@ -201,25 +201,25 @@ async function main() {
   const useAnthropic = args.includes('--anthropic');
   const outFile = args.includes('--out') ? args[args.indexOf('--out') + 1]! : path.join('bench', 'results', 'latest.json');
   const count = useAnthropic ? anthropicCounter() : estimateCounter;
-  const fixtureDir = path.join(os.tmpdir(), 'tmep-bench-fixture');
+  const fixtureDir = path.join(os.tmpdir(), 'frame-bench-fixture');
   const tempDirs: string[] = [fixtureDir];
   try {
     const fixture = await makeFixture(fixtureDir);
     const results: Score[] = [];
     let baselineDir = '';
     for (const detail of ['standard', 'minimal'] as const) {
-      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), `tmep-bench-${detail}-`));
+      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), `frame-bench-${detail}-`));
       tempDirs.push(dir);
       await fsp.copyFile(fixture.video, path.join(dir, 'talking_head.mp4'));
       await fsp.copyFile(fixture.truth, path.join(dir, 'talking_head.words.json'));
-      const w = await tmepWorkflow(fixture, dir, detail);
+      const w = await frameWorkflow(fixture, dir, detail);
       results.push(await score(w, count));
       if (detail === 'standard') baselineDir = dir;
     }
     results.push(await score(await baselineWorkflow(fixture, baselineDir), count));
     const out = {
       date: new Date().toISOString(),
-      tokenizer: useAnthropic ? `anthropic count_tokens (${process.env.TMEP_BENCH_MODEL ?? 'claude-sonnet-5-5'})` : 'heuristic estimate (bench/tokens.ts, +-20% absolute)',
+      tokenizer: useAnthropic ? `anthropic count_tokens (${process.env.FRAME_BENCH_MODEL ?? 'claude-sonnet-5-5'})` : 'heuristic estimate (bench/tokens.ts, +-20% absolute)',
       task: USER_PROMPT,
       fixture: { dur: fixture.dur, words: fixture.words.length, tts: fixture.tts },
       machine: `${os.platform()} ${os.arch()} ${os.cpus().length} cpu, node ${process.version}`,

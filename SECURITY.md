@@ -7,7 +7,7 @@ Please do not open public issues for security problems. We aim to acknowledge wi
 ## Design guarantees (tested)
 - **Workspace containment:** project, media and output paths are resolved inside allowed roots (`E_SECURITY`);
   identifiers are validated.
-- **No implicit network:** editing, analysis and rendering run locally. Downloads happen only in `tmep setup` /
+- **No implicit network:** editing, analysis and rendering run locally. Downloads happen only in `frame setup` /
   `models install` with explicit confirmation, over HTTPS, from listed sources.
 - **Verified downloads:** pinned SHA-256 per file or archive. Mismatches are deleted, never installed.
   Archives are extracted into a private staging folder and moved into place only after verification.

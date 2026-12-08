@@ -11,7 +11,7 @@
  *     callouts, optional spotlight/zoom focus) whose scene starts `lead` seconds before the first spoken step.
  * Nothing is drawn that the capture did not show: an unverified step fails the brief instead of being faked.
  */
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 import { checkCaptureUrl, type Capture, type CaptureExpect, type CaptureOptions, type CaptureStep, type CaptureTarget } from '../../media/src/capture.ts';
 
 export const DEMO_SCHEMA = 'frame.demo/1';
@@ -45,28 +45,28 @@ const plainText = (v: unknown, max: number) => typeof v === 'string' && v.length
 /** Validate an untrusted brief against the capture authorization. Throws E_INPUT / E_SECURITY with the reason. */
 export function validateDemoBrief(raw: unknown, hosts: string[]): DemoBrief {
   const b = raw as DemoBrief;
-  if (!b || typeof b !== 'object' || typeof b.url !== 'string' || !Array.isArray(b.steps)) throw new TmepError('E_INPUT', 'demo brief needs url and steps:[...]', `schema ${DEMO_SCHEMA}: {url, steps:[{do, target:{text|role|selector}, value?, expect:{text|selector|url}, say:"@phrase", callout?}]}`);
-  if (b.schema !== undefined && b.schema !== DEMO_SCHEMA) throw new TmepError('E_INPUT', `demo schema must be ${DEMO_SCHEMA}`);
+  if (!b || typeof b !== 'object' || typeof b.url !== 'string' || !Array.isArray(b.steps)) throw new FrameError('E_INPUT', 'demo brief needs url and steps:[...]', `schema ${DEMO_SCHEMA}: {url, steps:[{do, target:{text|role|selector}, value?, expect:{text|selector|url}, say:"@phrase", callout?}]}`);
+  if (b.schema !== undefined && b.schema !== DEMO_SCHEMA) throw new FrameError('E_INPUT', `demo schema must be ${DEMO_SCHEMA}`);
   checkCaptureUrl(b.url, hosts);
-  if (!b.steps.length || b.steps.length > 12) throw new TmepError('E_INPUT', 'a demo has 1–12 steps');
+  if (!b.steps.length || b.steps.length > 12) throw new FrameError('E_INPUT', 'a demo has 1–12 steps');
   b.steps.forEach((st, i) => {
-    if (!['click', 'type', 'hover', 'scroll', 'wait'].includes(st?.do)) throw new TmepError('E_INPUT', `step ${i}: do must be click|type|hover|scroll|wait`);
+    if (!['click', 'type', 'hover', 'scroll', 'wait'].includes(st?.do)) throw new FrameError('E_INPUT', `step ${i}: do must be click|type|hover|scroll|wait`);
     const t = st.target;
     if (['click', 'type', 'hover'].includes(st.do)) {
-      if (!t || !(plainText(t.text, 80) || plainText(t.role, 32) || plainText(t.selector, 200))) throw new TmepError('E_INPUT', `step ${i}: ${st.do} needs target {text | role | selector}`);
+      if (!t || !(plainText(t.text, 80) || plainText(t.role, 32) || plainText(t.selector, 200))) throw new FrameError('E_INPUT', `step ${i}: ${st.do} needs target {text | role | selector}`);
     }
-    if (t?.nth !== undefined && !(Number.isInteger(t.nth) && t.nth >= 0 && t.nth < 50)) throw new TmepError('E_INPUT', `step ${i}: target.nth must be 0–49`);
-    if (st.do === 'type' && !plainText(st.value, 200)) throw new TmepError('E_INPUT', `step ${i}: type needs value (≤ 200 characters)`);
-    if ((st.do === 'click' || st.do === 'type') && !st.expect) throw new TmepError('E_INPUT', `step ${i}: ${st.do} needs expect {text | selector | url} so the result can be verified`);
-    if (st.expect && !(plainText(st.expect.text, 120) || plainText(st.expect.selector, 200) || plainText(st.expect.url, 200))) throw new TmepError('E_INPUT', `step ${i}: expect needs text, selector or url`);
-    if (st.callout !== undefined && !plainText(st.callout, 40)) throw new TmepError('E_INPUT', `step ${i}: callout must be text ≤ 40 characters`);
-    if (st.say !== undefined && !(typeof st.say === 'number' ? st.say >= 0 : plainText(st.say, 160))) throw new TmepError('E_INPUT', `step ${i}: say must be an anchor ("@phrase", "w:N") or seconds`);
+    if (t?.nth !== undefined && !(Number.isInteger(t.nth) && t.nth >= 0 && t.nth < 50)) throw new FrameError('E_INPUT', `step ${i}: target.nth must be 0–49`);
+    if (st.do === 'type' && !plainText(st.value, 200)) throw new FrameError('E_INPUT', `step ${i}: type needs value (≤ 200 characters)`);
+    if ((st.do === 'click' || st.do === 'type') && !st.expect) throw new FrameError('E_INPUT', `step ${i}: ${st.do} needs expect {text | selector | url} so the result can be verified`);
+    if (st.expect && !(plainText(st.expect.text, 120) || plainText(st.expect.selector, 200) || plainText(st.expect.url, 200))) throw new FrameError('E_INPUT', `step ${i}: expect needs text, selector or url`);
+    if (st.callout !== undefined && !plainText(st.callout, 40)) throw new FrameError('E_INPUT', `step ${i}: callout must be text ≤ 40 characters`);
+    if (st.say !== undefined && !(typeof st.say === 'number' ? st.say >= 0 : plainText(st.say, 160))) throw new FrameError('E_INPUT', `step ${i}: say must be an anchor ("@phrase", "w:N") or seconds`);
   });
-  if (b.lead !== undefined && !(b.lead >= 0.4 && b.lead <= 2)) throw new TmepError('E_INPUT', 'lead must be 0.4–2 s');
-  if (b.tail !== undefined && !(b.tail >= 0.3 && b.tail <= 4)) throw new TmepError('E_INPUT', 'tail must be 0.3–4 s');
-  if (b.focus !== undefined && !['none', 'spotlight', 'zoom'].includes(b.focus)) throw new TmepError('E_INPUT', 'focus must be none|spotlight|zoom');
-  if (b.redact !== undefined && (!Array.isArray(b.redact) || b.redact.length > 20 || b.redact.some((x) => !plainText(x, 200)))) throw new TmepError('E_INPUT', 'redact must be ≤ 20 CSS selectors');
-  if (b.title !== undefined && !plainText(b.title, 120)) throw new TmepError('E_INPUT', 'title must be text ≤ 120 characters');
+  if (b.lead !== undefined && !(b.lead >= 0.4 && b.lead <= 2)) throw new FrameError('E_INPUT', 'lead must be 0.4–2 s');
+  if (b.tail !== undefined && !(b.tail >= 0.3 && b.tail <= 4)) throw new FrameError('E_INPUT', 'tail must be 0.3–4 s');
+  if (b.focus !== undefined && !['none', 'spotlight', 'zoom'].includes(b.focus)) throw new FrameError('E_INPUT', 'focus must be none|spotlight|zoom');
+  if (b.redact !== undefined && (!Array.isArray(b.redact) || b.redact.length > 20 || b.redact.some((x) => !plainText(x, 200)))) throw new FrameError('E_INPUT', 'redact must be ≤ 20 CSS selectors');
+  if (b.title !== undefined && !plainText(b.title, 120)) throw new FrameError('E_INPUT', 'title must be text ≤ 120 characters');
   return b;
 }
 
@@ -75,7 +75,7 @@ export function stepTimes(b: DemoBrief, resolveAt: (a: string | number) => numbe
   const out: number[] = [];
   b.steps.forEach((st, i) => {
     const t = st.say !== undefined ? resolveAt(st.say) : i ? out[i - 1]! + 1.6 : 0;
-    if (i && t <= out[i - 1]! + 0.35) throw new TmepError('E_INPUT', `step ${i} is spoken ${Math.round((t - out[i - 1]!) * 100) / 100} s after step ${i - 1}: steps need ≥ 0.35 s between them, in order`);
+    if (i && t <= out[i - 1]! + 0.35) throw new FrameError('E_INPUT', `step ${i} is spoken ${Math.round((t - out[i - 1]!) * 100) / 100} s after step ${i - 1}: steps need ≥ 0.35 s between them, in order`);
     out.push(Math.round(t * 1000) / 1000);
   });
   return out;

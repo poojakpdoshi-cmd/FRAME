@@ -38,7 +38,7 @@ export function createLaunchReel(story){
       arrow(490,752,583,752);phone(626,510,302,610,local);text('REEL OUT',658,1190,25,P.blue,600);
       box(80,1250,850,96,'#10263d',18);center('Less editing. More creating.',505,1312,40,P.ink);
     }else if(s.kind==='intro'){
-      const q=ease(local/1.2);c.save();c.translate(505,820);c.scale(.93+.07*q,.93+.07*q);center('TMEP',0,30,192,P.ink,700);c.restore();line(90,944,920,944,P.blue,4);
+      const q=ease(local/1.2);c.save();c.translate(505,820);c.scale(.93+.07*q,.93+.07*q);center('FRAME',0,30,192,P.ink,700);c.restore();line(90,944,920,944,P.blue,4);
       text('AN OPEN-SOURCE VIDEO EDITING PROJECT',90,1020,28,P.muted,600);icon('code',90,1120,85);text('Built in public.',220,1180,48);text('Designed around your ideas.',220,1240,32,P.muted);
     }else if(s.kind==='problem'){
       box(80,545,850,680);timeline(115,620,770,local,false);
@@ -55,21 +55,21 @@ export function createLaunchReel(story){
     }else if(s.kind==='modes'){
       phone(115,545,338,652,local,true);phone(580,545,338,652,local,false);center('WITH FACECAM',284,1270,30,P.ink);center('VOICE + VISUALS',749,1270,30,P.ink);line(515,700,515,1070,P.line,2);
     }else if(s.kind==='open'){
-      box(80,550,850,392);circle(112,587,6,P.blue);circle(136,587,6,P.muted);circle(160,587,6,P.line);text('tmep / open source',197,596,24,P.muted);line(105,622,905,622);icon('code',120,695,95);text('Explore. Contribute. Improve.',265,755,39,P.ink,600);text('A project you can help shape.',265,820,30,P.muted);
+      box(80,550,850,392);circle(112,587,6,P.blue);circle(136,587,6,P.muted);circle(160,587,6,P.line);text('frame / open source',197,596,24,P.muted);line(105,622,905,622);icon('code',120,695,95);text('Explore. Contribute. Improve.',265,755,39,P.ink,600);text('A project you can help shape.',265,820,30,P.muted);
       const nodes=[[200,1110],[505,1015],[810,1110],[505,1270]];for(let i=0;i<4;i++){const [x,y]=nodes[i];if(i)line(200,1110,x,y,P.blue,3);}nodes.forEach(([x,y],i)=>{circle(x,y,24,P.panel);circle(x,y,10,i===3?P.mint:P.blue);});
-      center('github.com/poojakpdoshi-cmd/tmep',505,1380,30,P.muted);
+      center('github.com/poojakpdoshi-cmd/FRAME',505,1380,30,P.muted);
     }else if(s.kind==='progress'){
       const labels=['PROGRESS','CHALLENGES','RESULTS'];for(let i=0;i<3;i++){const y=590+i*220;box(80,y,850,176);text(`0${i+1}`,110,y+67,31,P.blue);text(labels[i],210,y+69,38,P.ink,600);text(['What works today','What still needs work','What we learn next'][i],210,y+124,31,P.muted);line(110,y+143,160,y+143,i===1?P.amber:P.mint,4);}
       box(80,1290,850,70,'#263024',14);center('STILL UNDER DEVELOPMENT',505,1337,27,P.amber,600);
     }else{
-      center('TMEP',505,820,190,P.ink,700);line(90,912,920,912,P.blue,4);center('OPEN SOURCE. IN PROGRESS.',505,992,31,P.muted,600);
-      box(160,1100,690,132,P.blue,24);center('Follow the build',505,1186,52,P.bg,700);center('github.com/poojakpdoshi-cmd/tmep',505,1320,30,P.muted);
+      center('FRAME',505,820,190,P.ink,700);line(90,912,920,912,P.blue,4);center('OPEN SOURCE. IN PROGRESS.',505,992,31,P.muted,600);
+      box(160,1100,690,132,P.blue,24);center('Follow the build',505,1186,52,P.bg,700);center('github.com/poojakpdoshi-cmd/FRAME',505,1320,30,P.muted);
     }
   }
   const wrap=(s,width,size)=>{c.font=`600 ${size}px "Segoe UI"`;const rows=[''];for(const w of s.split(' ')){const i=rows.length-1;if(rows[i]&&c.measureText(rows[i]+' '+w).width>width)rows.push(w);else rows[i]+=(rows[i]?' ':'')+w;}return rows;};
   for(const cap of captions){cap.lines=wrap(cap.text,830,51);if(cap.lines.length>3)throw Error('Caption exceeds 3-line safe band: '+cap.text);}
   function draw(frame){const t=frame/fps;box(0,0,1080,1920,P.bg,0);const grad=c.createLinearGradient(0,0,1080,1400);grad.addColorStop(0,'rgba(38,81,122,.14)');grad.addColorStop(1,'rgba(8,19,35,0)');box(0,0,1080,1500,grad,0);
-    text('TMEP / BUILDING IN PUBLIC',80,112,25,P.muted,600);line(80,151,930,151);
+    text('FRAME / BUILDING IN PUBLIC',80,112,25,P.muted,600);line(80,151,930,151);
     let i=scenes.findLastIndex(s=>t>=s.start);i=Math.max(0,i);const s=scenes[i],local=t-s.start,p=Math.min(1,local/(s.end-s.start));const cap=captions.find(cap=>t>=cap.start&&t<cap.end)??(t>=clock?captions.at(-1):null);const page=captions.filter(cap=>cap.scene===i).findIndex(cap=>t<cap.end);
     const enter=i===0?1:ease(local/.45);c.save();c.globalAlpha=enter*(i===scenes.length-1?1:ease((s.end-t)/.25));c.translate(0,18*(1-enter));text(`${String(i+1).padStart(2,'0')} / ${s.label}`,80,216,25,P.blue,600);
     const size=s.title.some(x=>x.length>20)?67:83;text(s.title[0],78,330,size,P.ink,600);text(s.title[1],78,430,size,P.ink,600);

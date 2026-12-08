@@ -17,7 +17,7 @@ import {
   type Placed,
   readJsonOr,
   writeJson,
-  TmepError,
+  FrameError,
   layout,
   timelineWords,
   totalFrames,
@@ -106,7 +106,7 @@ export interface RenderResult {
  */
 const MB_PER_MP: Record<string, number> = { ultrafast: 33, superfast: 60, veryfast: 124, faster: 160, fast: 190, medium: 210, slow: 257, slower: 300, veryslow: 340 };
 export function unitParallelism(o: { w: number; h: number; preset: string; vcodec: string; cpus: number; budgetMB?: number }): { parallel: number; estUnitMB: number; budgetMB: number } {
-  const budgetMB = o.budgetMB ?? (Number(process.env.FRAME_RENDER_MEMORY_MB ?? process.env.TMEP_RENDER_MEMORY_MB) || 1024);
+  const budgetMB = o.budgetMB ?? (Number(process.env.FRAME_RENDER_MEMORY_MB) || 1024);
   const mp = (o.w * o.h) / 1e6;
   const estUnitMB = Math.round((99 + (o.vcodec === 'libx264' ? (MB_PER_MP[o.preset] ?? 257) : 40) * mp) * 1.2);
   const cpuPar = o.cpus >= 8 ? 3 : o.cpus >= 4 ? 2 : 1;
@@ -122,7 +122,7 @@ export async function ensureDiskSpace(dir: string, needed: number): Promise<void
   const st = await fsp.mkdir(dir, { recursive: true }).then(() => fsp.statfs(dir)).catch(() => undefined);
   if (!st) return; // statfs unsupported: do not block
   const free = Number(st.bavail) * Number(st.bsize);
-  if (free < needed) throw new TmepError('E_NO_SPACE', `not enough disk space for this render: ${(free / 1e6).toFixed(0)} MB free, about ${(needed / 1e6).toFixed(0)} MB needed in ${dir}`, 'free disk space (e.g. delete old renders or the .tmep/cache/units folder of finished projects) or render a preview / shorter range');
+  if (free < needed) throw new FrameError('E_NO_SPACE', `not enough disk space for this render: ${(free / 1e6).toFixed(0)} MB free, about ${(needed / 1e6).toFixed(0)} MB needed in ${dir}`, 'free disk space (e.g. delete old renders or the .tmep/cache/units folder of finished projects) or render a preview / shorter range');
 }
 
 const ENC: Record<Quality, { preset: string; crf: number }> = {
@@ -134,10 +134,10 @@ const ENC: Record<Quality, { preset: string; crf: number }> = {
 async function pickEncoder(want: RenderOptions['encoder']): Promise<string> {
   const info = await ffmpegInfo();
   if (want && want !== 'auto') {
-    if (!info.encoders.has(want)) throw new TmepError('E_FFMPEG_MISSING', `encoder ${want} not available in this ffmpeg build`);
+    if (!info.encoders.has(want)) throw new FrameError('E_FFMPEG_MISSING', `encoder ${want} not available in this ffmpeg build`);
     return want;
   }
-  if (!info.encoders.has('libx264')) throw new TmepError('E_FFMPEG_MISSING', 'libx264 encoder not available', 'install a GPL FFmpeg build');
+  if (!info.encoders.has('libx264')) throw new FrameError('E_FFMPEG_MISSING', 'libx264 encoder not available', 'install a GPL FFmpeg build');
   return 'libx264'; // hardware encoders are opt-in: quality/availability vary per machine
 }
 
@@ -146,7 +146,7 @@ async function mediaMap(project: Project, tl: Timeline): Promise<Record<string, 
   const out: Record<string, MediaRef> = {};
   for (const id of ids) {
     const a = await project.asset(id);
-    if (!(await exists(a.path))) throw new TmepError('E_NOT_FOUND', `media for ${id} is missing: ${a.path}`, 're-import the file (same content keeps the same ID)');
+    if (!(await exists(a.path))) throw new FrameError('E_NOT_FOUND', `media for ${id} is missing: ${a.path}`, 're-import the file (same content keeps the same ID)');
     const st = await fsp.stat(a.path);
     let hash = a.hash;
     const addedMs = Date.parse(a.added);
@@ -213,7 +213,7 @@ async function exclusive<T>(key: string, signal: AbortSignal | undefined, onQueu
       onQueued();
       await prev;
     }
-    if (signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled while queued');
+    if (signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled while queued');
     return await fn();
   } finally {
     release();
@@ -281,10 +281,10 @@ async function stageDialogueGain(project: Project, placed: Placed[], media: Reco
 
 async function renderUnlocked(project: Project, tl: Timeline, transcripts: Record<string, Word[] | undefined>, opts: RenderOptions, hooks: RenderHooks, work: string): Promise<RenderResult> {
   const t0 = Date.now();
-  if (!tl.clips.length) throw new TmepError('E_STATE', 'timeline has no clips');
+  if (!tl.clips.length) throw new FrameError('E_STATE', 'timeline has no clips');
   const info = await ffmpegInfo();
   for (const f of ['subtitles', 'xfade', 'perspective', 'loudnorm', 'sidechaincompress', 'amix', 'acrossfade', 'asetnsamples', 'adelay', 'apad', 'atrim']) {
-    if (!info.filters.has(f)) throw new TmepError('E_FFMPEG_MISSING', `ffmpeg lacks filter "${f}"`, 'use a full FFmpeg build with libass (gyan.dev full / BtbN GPL)');
+    if (!info.filters.has(f)) throw new FrameError('E_FFMPEG_MISSING', `ffmpeg lacks filter "${f}"`, 'use a full FFmpeg build with libass (gyan.dev full / BtbN GPL)');
   }
   const quality: Quality = opts.quality ?? (opts.preview ? 'draft' : 'standard');
   const hasVidstab = info.filters.has('vidstabdetect') && info.filters.has('vidstabtransform');
@@ -380,7 +380,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       if (b && b.type === 'blend') unsupported.push(`graphic "${g.id}" uses blend mode "${b.mode}" (blends against underlying footage)`);
     }
     if (unsupported.length) {
-      throw new TmepError('E_INPUT', `alpha overlay export cannot render footage-dependent effects: ${unsupported.join('; ')}`, 'render normally (composited export) to include footage-dependent effects, or remove them before an alpha overlay export');
+      throw new FrameError('E_INPUT', `alpha overlay export cannot render footage-dependent effects: ${unsupported.join('; ')}`, 'render normally (composited export) to include footage-dependent effects, or remove them before an alpha overlay export');
     }
     const alphaNotes: string[] = [];
     if (origBrollCount > 0) alphaNotes.push(`${origBrollCount} cutaway B-roll clip(s) omitted from graphics-only alpha overlay export`);
@@ -392,7 +392,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     const dur = frames / fps;
     progress(0.05, 'overlay');
     for (const { run, overlay } of vectors) {
-      if (hooks.signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled');
+      if (hooks.signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled');
       if (await exists(overlay.seq)) continue;
       const tmp = tmpFor(overlay.seq, '');
       try {
@@ -457,7 +457,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   if (opts.range) {
     const [a, b] = opts.range;
     units = units.filter((u) => u.startFrame / fps < b && (u.startFrame + u.frames) / fps > a);
-    if (!units.length) throw new TmepError('E_RANGE', `range ${a}-${b} is outside the timeline (0-${r2(frames / fps)})`);
+    if (!units.length) throw new FrameError('E_RANGE', `range ${a}-${b} is outside the timeline (0-${r2(frames / fps)})`);
     span = [units[0]!.startFrame / fps, (units[units.length - 1]!.startFrame + units[units.length - 1]!.frames) / fps];
   }
   if (scenes) {
@@ -482,7 +482,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       let active = 0, peak = 0;
       for (const ev of events) { active += ev.dt; if (active > peak) peak = active; }
       if (peak > 16 || inUnit.length > 48) {
-        throw new TmepError('E_INPUT', 'a video render unit supports at most 16 concurrent (48 total) Visual Scene layers', 'reduce concurrent layers or split scenes across separate video units');
+        throw new FrameError('E_INPUT', 'a video render unit supports at most 16 concurrent (48 total) Visual Scene layers', 'reduce concurrent layers or split scenes across separate video units');
       }
     }
   }
@@ -567,7 +567,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   const verifyOutput = async (file: string) => {
     const v = await probe(file);
     if (Math.abs(v.dur - expect) > 2 / fps + 0.06 || v.w !== W || v.h !== H || !v.audio) {
-      throw new TmepError('E_INTERNAL', `output verification failed: got ${v.dur}s ${v.w}x${v.h} audio=${v.audio}, expected ${r2(expect, 3)}s ${W}x${H}`);
+      throw new FrameError('E_INTERNAL', `output verification failed: got ${v.dur}s ${v.w}x${v.h} audio=${v.audio}, expected ${r2(expect, 3)}s ${W}x${H}`);
     }
     return v;
   };
@@ -600,7 +600,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   let admission: AdmissionGrant | undefined;
   let par = requestedPar;
   let failure: unknown;
-  const isCancel = (e: unknown) => e instanceof TmepError && e.code === 'E_CANCELLED';
+  const isCancel = (e: unknown) => e instanceof FrameError && e.code === 'E_CANCELLED';
   const fail = (e: unknown) => {
     // keep the root cause: sibling processes killed by our own abort report E_CANCELLED
     if (failure === undefined || (isCancel(failure) && !isCancel(e))) failure = e;
@@ -717,7 +717,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
       fail,
     );
     await audioTask;
-    if (failure === undefined && ctrl.signal.aborted) failure = new TmepError('E_CANCELLED', 'render cancelled');
+    if (failure === undefined && ctrl.signal.aborted) failure = new FrameError('E_CANCELLED', 'render cancelled');
     if (failure !== undefined) throw failure;
 
     // ---- concat + mux (stream copy) ----

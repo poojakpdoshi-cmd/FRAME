@@ -8,7 +8,7 @@ import {
   type Word,
   type Captions,
   type Ratio,
-  TmepError,
+  FrameError,
   RATIOS,
   emptyTimeline,
   newClip,
@@ -64,8 +64,8 @@ export interface PlanSummary {
 
 export function planTimeline(inp: PlanInput): { tl: Timeline; summary: PlanSummary } {
   const tpl = getTemplate(inp.template);
-  if (!tpl) throw new TmepError('E_INPUT', `unknown template "${inp.template}"`, `templates: ${Object.keys(TEMPLATES).join(',')}`);
-  if (!inp.sources.length) throw new TmepError('E_INPUT', 'plan needs at least one source asset');
+  if (!tpl) throw new FrameError('E_INPUT', `unknown template "${inp.template}"`, `templates: ${Object.keys(TEMPLATES).join(',')}`);
+  if (!inp.sources.length) throw new FrameError('E_INPUT', 'plan needs at least one source asset');
   const ratio = inp.ratio ?? tpl.ratio;
   const tl = emptyTimeline(ratio, tpl.fps);
   const [w, h] = RATIOS[ratio];
@@ -123,7 +123,7 @@ export function planTimeline(inp: PlanInput): { tl: Timeline; summary: PlanSumma
     totalSentences += countSentences(src.words);
     for (const [s, e] of rc.ranges) tl.clips.push(newClip(tl, src.id, s, Math.min(e, src.dur), { fit: tpl.fit }));
   }
-  if (!tl.clips.length) throw new TmepError('E_STATE', 'rough cut produced no clips (is the transcript empty?)');
+  if (!tl.clips.length) throw new FrameError('E_STATE', 'rough cut produced no clips (is the transcript empty?)');
 
   // 2) framing: crop centre, jump-cut alternation, push-ins
   const allowZooms = inp.zooms !== false;

@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "tmep": {
+    "frame": {
       "type": "stdio",
       "command": "node",
-      "args": ["/abs/path/tmep/bin/tmep-mcp.js"],
-      "env": { "TMEP_PROJECT": "/abs/path/my-reel" }
+      "args": ["/abs/path/FRAME/bin/frame-mcp.js"],
+      "env": { "FRAME_PROJECT": "/abs/path/my-reel" }
     }
   }
 }

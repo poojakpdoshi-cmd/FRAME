@@ -7,7 +7,7 @@ import { obj, str, num, oneOf, arr, bool } from '../src/schema.ts';
 import { emptyTimeline, newClip, layout, timelineWords, resolveAnchor, cutTimeline, duration, srcToTl, type Word } from '../src/timeline.ts';
 import { applyOps, parseOpString, normalizeOp, diffTimelines } from '../src/ops.ts';
 import { Project } from '../src/project.ts';
-import { TmepError } from '../src/errors.ts';
+import { FrameError } from '../src/errors.ts';
 
 test('schema: defaults, coercion, strict keys with suggestions, JSON schema', () => {
   const s = obj({ name: str({ min: 1 }), n: num({ min: 0 }).default(3), mode: oneOf(['a', 'b'] as const).optional(), on: bool().optional(), xs: arr(num()).optional() });
@@ -58,7 +58,7 @@ test('anchors: phrase, prefix, nth, word index, clip end', () => {
   assert.equal(resolveAnchor(tl, tw, '@generative ai^end').t, 3.4);
   assert.equal(resolveAnchor(tl, tw, 'w:0').t, 0.5);
   assert.equal(resolveAnchor(tl, tw, 'c:c1^end').t, 4.5);
-  assert.throws(() => resolveAnchor(tl, tw, '@missing words'), (e: TmepError) => e.code === 'E_ANCHOR');
+  assert.throws(() => resolveAnchor(tl, tw, '@missing words'), (e: FrameError) => e.code === 'E_ANCHOR');
 });
 
 test('cuts keep anchored items synced to their words', () => {
@@ -90,7 +90,7 @@ test('compact op strings parse positionals, quotes, props and phrase anchors', (
   assert.deepEqual(parseOpString('cut 1.5 3'), { op: 'cut', from: 1.5, to: 3 });
   assert.deepEqual(parseOpString("gfx title 0 props.text='Hello world' d=2"), { op: 'gfx', preset: 'title', at: 0, props: { text: 'Hello world' }, d: 2 });
   assert.deepEqual(parseOpString('zoom @generative ai 1.2'), { op: 'zoom', at: '@generative ai', to: 1.2 });
-  assert.throws(() => normalizeOp('zom 3'), (e: TmepError) => e.code === 'E_INPUT' && /did you mean "zoom"/.test(e.hint ?? ''));
+  assert.throws(() => normalizeOp('zom 3'), (e: FrameError) => e.code === 'E_INPUT' && /did you mean "zoom"/.test(e.hint ?? ''));
   assert.throws(() => normalizeOp({ op: 'zoom', at: 1, to: 9 }), /to: must be <= 3/);
 });
 
@@ -108,11 +108,11 @@ test('ops batch is atomic and diff is compact', () => {
 test('cutTimeline rejects empty range', () => {
   const tl = emptyTimeline();
   tl.clips.push(newClip(tl, 'v1', 0, 6));
-  assert.throws(() => cutTimeline(tl, 2, 2), (e: TmepError) => e.code === 'E_RANGE');
+  assert.throws(() => cutTimeline(tl, 2, 2), (e: FrameError) => e.code === 'E_RANGE');
 });
 
 test('project: assets dedupe by hash, revisions, undo/redo', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tmep-proj-'));
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-proj-'));
   const p = await Project.open(dir, { create: true });
   const a = await p.addAsset({ kind: 'video', path: '/x.mp4', name: 'x.mp4', hash: 'h1', dur: 10, audio: true, size: 1 });
   const b = await p.addAsset({ kind: 'video', path: '/moved/x.mp4', name: 'x.mp4', hash: 'h1', dur: 10, audio: true, size: 1 });
@@ -129,7 +129,7 @@ test('project: assets dedupe by hash, revisions, undo/redo', async () => {
   assert.equal((await p.timeline()).captions.style, 'kinetic');
   assert.equal(await p.redo(), 2);
   assert.equal((await p.timeline()).captions.style, 'clean');
-  await assert.rejects(p.asset('v9'), (e: TmepError) => e.code === 'E_NOT_FOUND');
+  await assert.rejects(p.asset('v9'), (e: FrameError) => e.code === 'E_NOT_FOUND');
   await fsp.rm(dir, { recursive: true, force: true });
 });
 

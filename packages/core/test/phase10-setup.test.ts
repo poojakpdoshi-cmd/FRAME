@@ -67,8 +67,8 @@ test('archives are extracted and every expected file is verified', { skip: spawn
 
 test('readiness: detection needs no network; missing speech degrades only speech; FRAME-home engines are found', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'frame-home-'));
-  const saved = { FRAME_HOME: process.env.FRAME_HOME, FRAME_WHISPER_CPP: process.env.FRAME_WHISPER_CPP, TMEP_WHISPER_CPP: process.env.TMEP_WHISPER_CPP, FRAME_SHERPA_MODEL: process.env.FRAME_SHERPA_MODEL, FRAME_MODELS: process.env.FRAME_MODELS };
-  process.env.FRAME_HOME = home; delete process.env.FRAME_WHISPER_CPP; delete process.env.TMEP_WHISPER_CPP; delete process.env.FRAME_SHERPA_MODEL; delete process.env.FRAME_MODELS;
+  const saved = { FRAME_HOME: process.env.FRAME_HOME, FRAME_WHISPER_CPP: process.env.FRAME_WHISPER_CPP, FRAME_SHERPA_MODEL: process.env.FRAME_SHERPA_MODEL, FRAME_MODELS: process.env.FRAME_MODELS };
+  process.env.FRAME_HOME = home; delete process.env.FRAME_WHISPER_CPP; delete process.env.FRAME_SHERPA_MODEL; delete process.env.FRAME_MODELS;
   const realFetch = globalThis.fetch; globalThis.fetch = (() => { throw new Error('detection must not use the network'); }) as never;
   try {
     const { plan } = await import('../../engine/src/setup.ts');

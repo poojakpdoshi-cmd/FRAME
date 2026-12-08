@@ -1,7 +1,7 @@
 /**
  * Minimal, dependency-free schema layer (validation + defaults + JSON Schema emission).
  *
- * Why not Zod? TMEP's core is deliberately zero-dependency so the CLI and MCP server
+ * Why not Zod? FRAME's core is deliberately zero-dependency so the CLI and MCP server
  * run straight from a git clone with `node` (Node >= 22.18 strips TypeScript types).
  * We need exactly three things: validate agent input, apply defaults, and emit compact
  * JSON Schema (2020-12 subset) for MCP `inputSchema`. That fits in ~250 lines.

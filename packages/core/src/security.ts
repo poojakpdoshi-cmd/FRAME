@@ -1,13 +1,13 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import { TmepError } from './errors.ts';
+import { FrameError } from './errors.ts';
 
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const WIN_RESERVED_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 
 export function assertSafeId(id: unknown, kind = 'id'): string {
   if (typeof id !== 'string' || !SAFE_ID_RE.test(id) || id.includes('..') || WIN_RESERVED_RE.test(id)) {
-    throw new TmepError('E_SECURITY', `invalid ${kind} "${String(id)}"`, `use a simple ${kind} without path separators or ".."`);
+    throw new FrameError('E_SECURITY', `invalid ${kind} "${String(id)}"`, `use a simple ${kind} without path separators or ".."`);
   }
   return id;
 }
@@ -53,24 +53,24 @@ export function isWithinRoot(targetCanonical: string, rootCanonical: string): bo
 
 export async function resolveContainedPath(raw: string, allowedRoots: string[], label = 'path'): Promise<string> {
   if (typeof raw !== 'string' || !raw.trim() || raw.includes('\0')) {
-    throw new TmepError('E_SECURITY', `invalid ${label}`);
+    throw new FrameError('E_SECURITY', `invalid ${label}`);
   }
   if (!allowedRoots.length) {
-    throw new TmepError('E_SECURITY', `no allowed root configured for ${label}`);
+    throw new FrameError('E_SECURITY', `no allowed root configured for ${label}`);
   }
   if (isUncOrDevicePath(raw) && !allowedRoots.some((r) => isUncOrDevicePath(r))) {
-    throw new TmepError('E_SECURITY', `${label} cannot use UNC or device paths: ${raw}`);
+    throw new FrameError('E_SECURITY', `${label} cannot use UNC or device paths: ${raw}`);
   }
   const candidate = path.resolve(allowedRoots[0]!, raw);
   const canonTarget = await canonicalPath(candidate);
   const canonRoots = await Promise.all(allowedRoots.map((r) => canonicalPath(r)));
   if (!canonRoots.some((r) => isWithinRoot(canonTarget, r))) {
-    throw new TmepError('E_SECURITY', `${label} escapes allowed workspace boundary: ${raw}`, `keep ${label} inside ${allowedRoots[0]}`);
+    throw new FrameError('E_SECURITY', `${label} escapes allowed workspace boundary: ${raw}`, `keep ${label} inside ${allowedRoots[0]}`);
   }
   return canonTarget;
 }
 
-export function parseAllowedRoots(raw = process.env.FRAME_MEDIA_ROOTS ?? (process.env.FRAME_MEDIA_ROOTS ?? process.env.TMEP_MEDIA_ROOTS)): string[] {
+export function parseAllowedRoots(raw = process.env.FRAME_MEDIA_ROOTS): string[] {
   if (!raw) return [];
   return raw
     .split(path.delimiter)
