@@ -1,0 +1,24 @@
+{
+  "schema": "frame.style-pack/1",
+  "id": "story-explainer",
+  "name": "Story explainer",
+  "use": "Split-screen reel: dark animated panel on top, speaker below, clean sentence-case captions with serif-italic emphasis on the seam between them.",
+  "look": {
+    "theme": {
+      "surface": "#121722", "ink": "#E8ECF3", "muted": "#8A93A6", "line": "#1F2633",
+      "accent": "#4C8DFF", "danger": "#FF4D4D", "ok": "#2BD576",
+      "fonts": { "ui": "regular", "strong": "semibold", "mono": "mono" },
+      "radius": 22
+    },
+    "captions": {
+      "engine": "canvas", "motion": "rise", "highlight": "color",
+      "upper": false, "maxWords": 3, "font": "semibold", "emphasisFont": "serif-italic",
+      "stroke": 0, "shadow": true, "color": "#FFFFFF", "accent": "#4C8DFF", "y": 0.5
+    },
+    "grade": { "contrast": 1.05, "saturation": 1.05, "temp": 6800 }
+  },
+  "layout": { "hookFull": [2, 5], "splitShare": [0.55, 0.85], "maxSplitRun": 14, "fullFor": ["hook", "punchline", "reveal"] },
+  "pacing": { "maxStatic": 4, "shot": [1.5, 6] },
+  "sound": { "lufs": -14, "sfx": ["pop", "swoosh", "whoosh", "ding", "chime", "click"], "maxSfxPerMin": 14 },
+  "checks": { "captionBand": [0.45, 0.56] }
+}
