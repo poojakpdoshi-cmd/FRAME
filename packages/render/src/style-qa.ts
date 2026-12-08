@@ -124,7 +124,11 @@ export function styleCheck(tl: Timeline, pack: StylePack, o: { lufs?: number } =
   // sfx-density
   const perMin = dur > 0 ? tl.sfx.length / (dur / 60) : 0;
   if (perMin > pack.sound.maxSfxPerMin + EPS) {
-    out.push({ rule: 'sfx-density', value: r2(perMin), limit: pack.sound.maxSfxPerMin, fix: `remove ${tl.sfx.slice(Math.max(0, Math.floor(pack.sound.maxSfxPerMin * dur / 60))).map((s) => s.id).join(",")}` });
+    // One op per finding: drop the sfx that sits furthest from any visual change (the least anchored one).
+    const when = (x: { ref: { at?: number } }) => resolveRef(placed, x.ref) ?? 0;
+    const near = (t: number) => pts.reduce((m, p) => Math.min(m, Math.abs(p - t)), Infinity);
+    const worst = [...tl.sfx].sort((a, b) => near(when(b)) - near(when(a)))[0]!;
+    out.push({ rule: 'sfx-density', value: r2(perMin), limit: pack.sound.maxSfxPerMin, at: r2(when(worst)), fix: `remove ${worst.id}` });
   }
 
   // loudness: only when a measured value is supplied.

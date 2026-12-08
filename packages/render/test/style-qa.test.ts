@@ -77,7 +77,12 @@ test('long split run, short hook and share are measured', () => {
 test('sfx density and loudness', () => {
   const tl = explainer();
   for (let i = 0; i < 10; i++) tl.sfx.push({ id: `x${i}`, kind: 'pop', ref: { at: i }, vol: 1 });
-  assert.ok(styleCheck(tl, pack).findings.some((x) => x.rule === 'sfx-density'));
+  const dense = styleCheck(tl, pack).findings.find((x) => x.rule === 'sfx-density');
+  assert.ok(dense);
+  assert.match(dense.fix, /^remove x\d+$/);
+  // The fix is a runnable op: applying it removes exactly one sfx.
+  const fixed = applyOps(tl, [dense.fix], ctx).tl;
+  assert.equal(fixed.sfx.length, tl.sfx.length - 1);
   assert.ok(!styleCheck(explainer(), pack).findings.some((x) => x.rule === 'loudness'));
   assert.ok(!styleCheck(explainer(), pack, { lufs: -14.5 }).findings.some((x) => x.rule === 'loudness'));
   assert.ok(styleCheck(explainer(), pack, { lufs: -20 }).findings.some((x) => x.rule === 'loudness'));
