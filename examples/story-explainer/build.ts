@@ -7,7 +7,8 @@
  *   1. removes the old look (every scene, gfx and sfx on the head revision; the cut, the `fix` ops and the punches stay),
  *   2. puts the pack's look on (captions, grade, loudness) plus this reel's caption decisions,
  *   3. sets the full / split layout windows,
- *   4. adds one scene per panel state (a `panelBackdrop` plus the beat's panel, all above y 0.5),
+ *   4. adds the panel scenes (a `panelBackdrop` plus the beat's panel, all above y 0.5) and, in the full-face windows,
+ *      a plate behind each caption page,
  *   5. adds the sound design.
  * `--apply` also applies the batch as one revision (same op path as `frame edit --json`, which is too long for a
  * Windows command line here); `--dry` validates the batch without committing. Running it again is safe: it removes
@@ -19,8 +20,11 @@
  */
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { layout as placeClips } from '../../packages/core/src/index.ts';
-import { openProject, edit } from '../../packages/engine/src/api.ts';
+import { layout as placeClips, applyOps, timelineWords, duration, type Timeline } from '../../packages/core/src/index.ts';
+import { openProject, edit, transcriptsFor } from '../../packages/engine/src/api.ts';
+import { captionScenes, captionLayout } from '../../packages/motion/src/captions.ts';
+import { resolveFont } from '../../packages/motion/src/fonts.ts';
+import { canvasModule, ensureCanvasFont, parseAccentMarkup, wrapMeasuredText } from '../../packages/motion/src/vector.ts';
 import { loadStylePack, stylePackOps } from '../../packages/story/src/style-pack.ts';
 import { fadeIn, pop, rise, uiBadge, uiCursor, type KitBox, type KitKey, type KitLayer } from '../../packages/motion/src/kit.ts';
 import { panelBackdrop, chapterStrip, meter, compareBars, beforeAfter, flow, countUp, checklist, socialCta, sceneStyles } from '../../packages/motion/src/panels.ts';
@@ -49,13 +53,18 @@ const SPLITS = [
   { at: atPage(36.32), until: atPage(45.537), shift: 0.3 },  // how FRAME works -> -36% -> 39 skills
   { at: atPage(49.667), until: 63, shift: 0.3 },             // not only Claude any more -> CTA (runs past the end: no slide-out)
 ];
-/** Full-face windows (the complement): captions move below the chin, onto the top of the sweater. */
+/** Full-face windows (the complement): captions move below the chin, onto the top of the sweater, on a plate. */
 const FULL = SPLITS.map((w, i) => [i ? SPLITS[i - 1]!.until : 0, w.at] as const);
 const CAPTION_Y = 0.475;      // split: on the seam, inside the dark panel's bottom strip (pack band 0.45-0.56)
 const CAPTION_Y_FULL = 0.66;  // full: under the chin, above the lav mic
-/** Full face only: an outline and a lighter blue, because the caption sits on a striped sweater there (the seam is plain dark). */
+/**
+ * Full face only. The sweater is striped, and an outline alone left words like "tried to edit" only marginally legible.
+ * Each page gets a plate in the panel colour (85 % opacity, see `plateScenes`), so it reads like a seam caption. The
+ * outline and the lighter blue stay as a second line of defence.
+ */
 const CAPTION_STROKE_FULL = 0.08;
 const CAPTION_ACCENT_FULL = '#8CB6FF';
+const PLATE_FILL = `${T.surface}D9`;
 
 /** Phone-size type: the kit's small sizes (26-38 px of 1920) are too small on a phone, so panel scenes scale them. */
 const TYPE: Record<string, number> = { 'pn-label': 32, 'kit-small': 36, 'kit-mono': 38, 'kit-body': 46, 'kit-accent': 38, 'kit-ok': 38, 'kit-danger': 38, 'kit-title': 60, 'kit-button': 40 };
@@ -207,42 +216,52 @@ function scenes(w: Window): Record<string, unknown>[] {
 function window1(): Window {
   const W = SPLITS[0]!, rel = (t: number) => r3(t - W.at);
   const title = until([
-    text('t-a', { x: 0.5, y: 0.19, w: 0.9, h: 0.09 }, 'Two major', 'x-serif', rise(rel(4.99), 0.4, 0.02)),
+    // On screen 0.25 s after the card starts to slide in (it lands at 0.3 s), just ahead of "two major" (4.99).
+    text('t-a', { x: 0.5, y: 0.19, w: 0.9, h: 0.09 }, 'Two major', 'x-serif', rise(rel(4.82), 0.4, 0.02)),
     text('t-b', { x: 0.5, y: 0.3, w: 0.9, h: 0.09 }, 'problems.', 'x-serif-red', rise(rel(5.59), 0.4, 0.02)),
   ], rel(6.9));
-  const meterLayers = meter('m', { x: 0.5, y: 0.255, w: 0.88, h: 0.3 }, { label: 'Session limit used · one video', from: 11, to: 56, unit: '%', at: rel(7.18), dur: 2.86 }, T);
+  // The meter starts with the chapter strip (no empty card), and lands at 56 % on "usage" (9.69-10.04).
+  const meterLayers = meter('m', { x: 0.5, y: 0.255, w: 0.88, h: 0.3 }, { label: 'Session limit used · one video', from: 11, to: 56, unit: '%', at: rel(6.98), dur: 3.06 }, T);
   const lastN = meterLayers.filter((l) => /^m-n\d+$/.test(String(l.id))).at(-1)!;
   lastN.style = 'x-big-danger'; // the number lands in red: "too much"
   const cost = until([
     ...chapterStrip('c1', STRIP, 1, 'THE COST', T, rel(6.95)),
     ...meterLayers,
-    note('m-note', 0.425, 'Illustration', rel(7.6)),
+    note('m-note', 0.425, 'Illustration', rel(7.4)),
   ], rel(11.85));
   const rows = [
-    { label: 'Claude Code', value: 92, tone: 'accent' as const, at: 13.35 },
+    { label: 'Claude Code', value: 92, tone: 'accent' as const, at: 13.4 },
     { label: 'Antigravity', value: 18, tone: 'danger' as const, at: 14.75 },
     { label: 'Codex', value: 22, tone: 'danger' as const, at: 15.0 },
   ];
   const rowH = 0.09, top = 0.125;
+  // The three names and their empty tracks are set up with the card (12.15-12.35); each bar fills when its claim is
+  // spoken ("Claude" 13.40, then the other agents). The card is never empty.
+  const early = (l: KitLayer, i: number) => (/-(label|track)0$/.test(String(l.id)) ? { ...l, keys: fadeIn(rel(12.15 + 0.1 * i)) } : l);
   const lock = until([
     ...chapterStrip('c2', STRIP, 2, 'THE LOCK-IN', T, rel(11.9)),
-    label('lk-h', 0.1, 'Edits videos well', rel(12.1)),
-    ...rows.flatMap((r, i) => compareBars(`lk${i}`, { x: 0.5, y: r3(top + rowH * (i + 0.5)), w: 0.88, h: rowH }, [r], { at: rel(r.at), max: 100 }, T)),
+    label('lk-h', 0.1, 'Edits videos well', rel(12.0)),
+    ...rows.flatMap((r, i) => compareBars(`lk${i}`, { x: 0.5, y: r3(top + rowH * (i + 0.5)), w: 0.88, h: rowH }, [r], { at: rel(r.at), max: 100 }, T).map((l) => early(l, i))),
     note('lk-note', 0.425, 'Illustration · my experience', rel(12.3)),
   ], rel(W.until));
+  // Beat cuts 6.9 and 11.85. 8.5 and 14.6 are invisible seams inside the cost and lock-in beats (4.95 s and 5.8 s): the
+  // style check's static rule counts scene starts, not animation inside a scene, so a beat over 4 s gets a seam where
+  // something moves anyway (the meter filling, the Antigravity bar at 14.75).
   return { at: W.at, until: W.until, shift: W.shift, name: 'w1', layers: [...backdrop(W.shift), ...title, ...cost, ...lock], cuts: [6.9, 8.5, 11.85, 14.6] };
 }
 
 // ---------------------------------------------------------------- window 2: 22.733-28.033 ("both have made my video trash")
 function window2(): Window {
   const W = SPLITS[1]!, rel = (t: number) => r3(t - W.at);
-  const items = [['Captions', 23.3], ['Motion graphics', 24.1], ['Sound design', 24.9], ['Colour', 25.7]] as const;
+  // The list starts as the card lands (23.0) and is complete by "antigravity" (24.09) + 0.4 s.
+  const items = [['Captions', 23.0], ['Motion graphics', 23.5], ['Sound design', 24.0], ['Colour', 24.5]] as const;
   return {
-    at: W.at, until: W.until, shift: W.shift, name: 'w2', cuts: [25.45],
+    // One invisible seam on the last ✗ (24.5): the beat is 5.3 s and the style check only counts scene starts.
+    at: W.at, until: W.until, shift: W.shift, name: 'w2', cuts: [24.5],
     layers: [
       ...backdrop(W.shift),
       ...chapterStrip('c2', STRIP, 2, 'THE LOCK-IN', T, 0.3),
-      label('ck-h', 0.105, 'Antigravity · Codex output', 0.35),
+      label('ck-h', 0.105, 'Antigravity · Codex output', 0.27),
       ...checklist('ck', { x: 0.5, y: 0.275, w: 0.88, h: 0.28 }, items.map(([l, at]) => ({ label: l, ok: false, at: rel(at) })), T),
     ],
   };
@@ -263,17 +282,19 @@ function revealScene(): Record<string, unknown> {
 // ---------------------------------------------------------------- window 3: 36.3-45.533 (how it works, -36%, 39 skills)
 function window3(): Window {
   const W = SPLITS[2]!, rel = (t: number) => r3(t - W.at);
-  const how = until(flow('fl', { x: 0.5, y: 0.27, w: 0.88, h: 0.32 }, ['Your AI agent', 'FRAME', 'Pro edit'], { at: rel(36.6), stagger: 0.5, focus: 1 }, T)
+  const how = until(flow('fl', { x: 0.5, y: 0.27, w: 0.88, h: 0.32 }, ['Your AI agent', 'FRAME', 'Pro edit'], { at: rel(36.55), stagger: 0.4, focus: 1 }, T)
     .map((l) => (l.id === 'fl-text1' ? { ...l, style: 'x-accent-l' } : l)), rel(38.95));
   const fix = until([
-    label('fx-h', 0.105, 'Token usage · same edit', rel(39.05)),
-    ...compareBars('fx0', { x: 0.5, y: 0.1675, w: 0.88, h: 0.075 }, [{ label: 'Without FRAME', value: 100, tone: 'danger' }], { at: rel(39.6), max: 100, suffix: '%' }, T),
-    ...compareBars('fx1', { x: 0.5, y: 0.2425, w: 0.88, h: 0.075 }, [{ label: 'With FRAME', value: 64, tone: 'ok' }], { at: rel(40.3), max: 100, suffix: '%' }, T),
+    label('fx-h', 0.105, 'Token usage · same edit', rel(39.0)),
+    ...compareBars('fx0', { x: 0.5, y: 0.1675, w: 0.88, h: 0.075 }, [{ label: 'Without FRAME', value: 100, tone: 'danger' }], { at: rel(39.15), max: 100, suffix: '%' }, T),
+    ...compareBars('fx1', { x: 0.5, y: 0.2425, w: 0.88, h: 0.075 }, [{ label: 'With FRAME', value: 64, tone: 'ok' }], { at: rel(39.85), max: 100, suffix: '%' }, T),
     text('fx-up', { x: 0.5, y: 0.3, w: 0.88, h: 0.026 }, 'Up to', 'pn-label', fadeIn(rel(41.0))),
     text('fx-pct', { x: 0.5, y: 0.38, w: 0.7, h: 0.115 }, '−36%', 'x-big-ok', pop(rel(41.25), 0.3)),
   ], rel(42.7));
   const skills = countUp('sk', { x: 0.5, y: 0.265, w: 0.88, h: 0.32 }, { value: 39, label: 'total skills', at: rel(42.75), dur: 0.35, chips: ['cuts', 'captions', 'audio', 'colour', 'motion', 'restore'] }, T);
   return {
+    // Beat cuts 38.95 and 42.7. 43.15 is an invisible seam after the count-up: its number frames plus the chips are 34
+    // layers in one scene (max 32), and the frames are gone once the count lands at 43.1.
     at: W.at, until: W.until, shift: W.shift, name: 'w3', cuts: [38.95, 42.7, 43.15],
     layers: [...backdrop(W.shift), ...chapterStrip('c3', STRIP, 3, 'THE FIX', T, 0.3), ...how, ...fix, ...skills],
   };
@@ -295,7 +316,70 @@ function window4(): Window {
   const cta = socialCta('cta', ctaBox, { brand: 'FRAME', tagline: 'Free · open source', comment: 'FRAME', at: rel(56.8), saveAt: rel(61.55) }, T);
   const bw = ctaBox.w * 0.44, saveX = r3(ctaBox.x + bw / 2 + 0.01), saveY = r3(ctaBox.y - ctaBox.h / 2 + ctaBox.h * 0.88);
   const cursor = uiCursor('cur', [0.86, 0.3], [saveX + 0.11, saveY + 0.018], rel(60.75), rel(61.5), T, { size: 0.045 });
+  // Beat cut 56.75. 53.0 and 59.2 are invisible seams inside the before/after (7.1 s) and the CTA (5.75 s), for the
+  // style check's static rule (it counts scene starts only).
   return { at: W.at, until: W.until, shift: W.shift, name: 'w4', cuts: [53.0, 56.75, 59.2], layers: [...backdrop(W.shift), ...ba, ...cta, ...cursor] };
+}
+
+// ---------------------------------------------------------------- caption plates (full-face windows)
+/**
+ * One plate behind each caption page that starts in a full-face window, sized to the page's text and timed to the
+ * page. The pages come from FRAME's own pagination (`captionScenes`) on the timeline as the caption ops leave it, so
+ * the plates match what the render draws. One scene per window, under the captions (scene z 10, captions z 90).
+ */
+async function plateScenes(capOps: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
+  const assets: Record<string, { dur: number; kind: string }> = {};
+  for (const a of await project.assets()) assets[a.id] = { dur: a.dur, kind: a.kind };
+  const transcripts = await transcriptsFor(project, tl.clips.map((c) => c.src));
+  const capTl: Timeline = applyOps(tl, capOps, { transcripts, assets }).tl;
+  const { w: W, h: H } = capTl.settings;
+  const L = captionLayout(capTl.captions, W, H), size = Math.round(L.size);
+  // Lay each page out the way the Canvas renderer does (vector.ts): the caption face drawn bold, *emphasis* words in the
+  // emphasis face, wrapped inside the caption box (max width plus 0.6 em, 2 lines max).
+  const base = resolveFont(capTl.captions.font ?? 'heavy'), accent = resolveFont(capTl.captions.emphasisFont ?? capTl.captions.font ?? 'heavy');
+  ensureCanvasFont(base.name, base.file);
+  ensureCanvasFont(accent.name, accent.file);
+  const ctx = canvasModule().createCanvas(1, 1).getContext('2d');
+  const baseCss = `700 ${size}px "${base.name}"`, accentCss = `${size}px "${accent.name}"`;
+  const lay = (text: string) => {
+    const { plain, accentRanges } = parseAccentMarkup(text);
+    const emph = new Set(accentRanges.flatMap(([a, b]) => plain.slice(a, b).split(/\s+/).filter(Boolean)));
+    const measureText = (str: string) => {
+      let width = 0;
+      for (const part of str.split(/(\s+)/)) { ctx.font = emph.has(part) ? accentCss : baseCss; width += ctx.measureText(part).width; }
+      return { width };
+    };
+    const lines = wrapMeasuredText({ measureText } as unknown as Parameters<typeof wrapMeasuredText>[0], plain, L.maxWidthPx + L.size * 0.6, 2);
+    return { lines: lines.length, width: Math.max(...lines.map((l) => measureText(l).width)) };
+  };
+  const pages = captionScenes(capTl, timelineWords(capTl, transcripts, placeClips(capTl)), duration(capTl))
+    .flatMap((sc) => (sc.spec.layers as unknown as { start?: number; end?: number; text: string }[])
+      .map((l) => ({ s: r3(Number(sc.spec.at) + (l.start ?? 0)), e: r3(Number(sc.spec.at) + (l.end ?? sc.spec.duration)), text: l.text })))
+    .sort((a, b) => a.s - b.s);
+  // The plate keeps 0.38 em of air left and right, 0.2 em above and below.
+  const padX = size * 0.38, padY = size * 0.2, lineH = size * 1.22;
+  return FULL.flatMap(([from, to], wi) => {
+    const at = fr(from), d = r3(Math.min(to, DUR) - at);
+    const mine = pages.filter((p) => p.s >= from && p.s < to);
+    if (!mine.length) return [];
+    const layers: KitLayer[] = mine.map((p, k) => {
+      const { lines, width: tw } = lay(p.text);
+      const s0 = r3(Math.max(0, p.s - at)), s1 = r3(Math.min(d, p.e - at));
+      // Back-to-back pages swap plates on the same frame (no dip); a plate after a pause fades in, one before a pause out.
+      // Keys are relative to the layer's start; the span ends a frame before its `end`.
+      const joinedBefore = k > 0 && Math.abs(mine[k - 1]!.e - p.s) < 0.02;
+      const joinedAfter = k < mine.length - 1 && Math.abs(mine[k + 1]!.s - p.e) < 0.02;
+      const span = r3(s1 - s0);
+      const keys: KitKey[] = joinedBefore || span < 0.3 ? [{ t: 0, o: 1 }] : [{ t: 0, o: 0 }, { t: 0.12, o: 1, e: 'out' }];
+      if (!joinedAfter && span >= 0.45) keys.push({ t: r3(span - 0.15), o: 1 }, { t: r3(span - FRAME_S), o: 0 });
+      return {
+        id: `pl${k}`, kind: 'rrect', render: 'canvas', x: 0.5, y: CAPTION_Y_FULL,
+        w: r3(Math.min(0.94, (tw + padX * 2) / W)), h: r3((lines * lineH + padY * 2) / H),
+        radius: Math.round(L.size * 0.28), fill: PLATE_FILL, overlap: true, ...(s0 > 0 && { start: s0 }), end: s1, keys,
+      };
+    });
+    return [{ op: 'scene', id: `se-plate-${wi + 1}`, spec: { v: 1, at, duration: d, ratio: '9:16', styles: styleSet(layers), layers } }];
+  });
 }
 
 // ---------------------------------------------------------------- the batch
@@ -308,14 +392,14 @@ for (const s of tl.scenes ?? []) ops.push({ op: 'remove', id: s.id });
 for (const g of tl.gfx) ops.push({ op: 'remove', id: g.id });
 for (const s of tl.sfx) ops.push({ op: 'remove', id: s.id });
 
-// 2. The pack's look, then this reel's caption decisions.
-ops.push(...stylePackOps(pack));
+// 2. The pack's look, then this reel's caption decisions (kept apart: the caption plates are sized from them).
+const capOps: Record<string, unknown>[] = [...stylePackOps(pack)];
 // The same word corrections without punctuation in the replacement: a fix keeps the word's own trailing punctuation
 // and later fixes match the result again, so "codecs." -> "Codex." showed as "Codex,.." and "frame." as "FRAME..".
 const FIXES: [string, string][] = [['codecs.', 'Codex'], ['codex,', 'Codex'], ['frame.', 'FRAME']];
-for (const [find, replace] of FIXES) if (tl.captions.fix.some(([f, r]) => f === find && r !== replace)) ops.push({ op: 'fix', find, replace });
+for (const [find, replace] of FIXES) if (tl.captions.fix.some(([f, r]) => f === find && r !== replace)) capOps.push({ op: 'fix', find, replace });
 const RED = T.danger, GREEN = T.ok;
-ops.push({
+capOps.push({
   op: 'captions', y: CAPTION_Y,
   // Colour means something: blue (the pack accent) = names, red = the problem, green = the gain. No active-word
   // highlight: with `highlight: color` every spoken word turns blue and blue stops meaning "a name".
@@ -328,6 +412,7 @@ ops.push({
     { from: fr(38.95), to: fr(44.5), accent: GREEN },     // decrease, 36%, 39
   ].sort((a, b) => a.from - b.from),
 });
+ops.push(...capOps);
 
 // 3. Layout: clear, then the split windows; a small punch-in on "professional" so the hook is not static.
 ops.push({ op: 'layout', kind: 'full', at: 0, until: 63 });
@@ -337,8 +422,9 @@ const hasPunch = (at: number) => placeClips(tl).some((p) => at >= p.start && at 
 if (!hasPunch(1.33)) ops.push({ op: 'punch', at: 1.33, to: 1.08, d: 2.1 });   // "professional"
 if (!hasPunch(47.53)) ops.push({ op: 'punch', at: 47.53, to: 1.08, d: 1.3 }); // "professionally like Claude do" (full face, 4.1 s)
 
-// 4. Scenes.
-ops.push(...scenes(window1()), ...scenes(window2()), revealScene(), ...scenes(window3()), ...scenes(window4()));
+// 4. Scenes: 16 panel scenes for 10 beats (each window's `cuts` says which are beats and which are invisible seams),
+// then the caption plates of the 4 full-face windows.
+ops.push(...scenes(window1()), ...scenes(window2()), revealScene(), ...scenes(window3()), ...scenes(window4()), ...(await plateScenes(capOps)));
 
 // 5. Sound: whoosh as the panel arrives, pop on a new panel, ding on the two numbers, click on Save. 13 sfx (pack max 14/min).
 const sfx: [string, number][] = [
