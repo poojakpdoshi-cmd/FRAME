@@ -71,8 +71,11 @@ test('panels: a 60-character label shrinks to fit; a 200-character label throws 
   const layers = compareBars('cb', wide, [{ label: label60, value: 80 }, { label: 'short', value: 40 }], { at: 0 }, theme);
   compile(layers);
   const style = (layers as { id: string; style: string }[]).find((l) => l.id === 'cb-label0')!.style;
-  const size = (styles as { id: string; size: number }[]).find((s) => s.id === style)!.size;
-  assert.ok(size >= 0.7 * 28, `font size ${size}`);
+  const sizeOf = (id: string) => (styles as { id: string; size: number }[]).find((s) => s.id === id)!.size;
+  const def = sizeOf('kit-small');
+  assert.notEqual(style, 'kit-small');
+  assert.match(style, /^kit-small-\d+$/);
+  assert.ok(sizeOf(style) < def && sizeOf(style) >= 0.7 * def, `font size ${sizeOf(style)} of ${def}`);
   assert.throws(() => compareBars('cb', wide, [{ label: 'x'.repeat(200), value: 80 }], { at: 0 }, theme),
     (e: unknown) => e instanceof FrameError && e.code === 'E_INPUT' && /needs about w [\d.]+/.test(e.message));
 });
@@ -85,4 +88,13 @@ test('panels: socialCta flips Save to Saved', () => {
   assert.equal(at(2.3), 1);
   const save = layers.find((l) => l.text === 'Save')!;
   assert.equal(save.keys.at(-1)!.o, 0);
+});
+
+test('panels: a flow focus node shrinks like any other node instead of throwing', () => {
+  const label = 'Retrieve the matching documents';
+  const narrow = { x: 0.5, y: 0.25, w: 0.5, h: 0.4 };
+  const layers = flow('fl', narrow, ['Prompt', label, 'Answer'], { at: 0, focus: 1 }, theme) as { id: string; style?: string }[];
+  const style = layers.find((l) => l.id === 'fl-text1')!.style!;
+  assert.match(style, /^kit-accent-\d+$/);
+  compile(layers as KitLayer[]);
 });

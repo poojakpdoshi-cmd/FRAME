@@ -5,7 +5,7 @@
  * frame (centre x/y, size w/h), key times are scene-local seconds, and every id is prefixed with the `id` you pass.
  *
  * Scenes using these need `[...kitStyles(theme), ...panelStyles(theme)]` as their `styles`. Text is measured with the same canvas
- * metrics the scene validator uses and shrinks (never below 70% of its size) to fit; text that still clips throws `E_INPUT`.
+ * metrics the scene validator uses and shrinks (85%, then 70%, never lower) to fit; text that still clips throws `E_INPUT`.
  */
 import { FrameError } from '../../core/src/index.ts';
 import { canvasModule } from './vector.ts';
@@ -15,23 +15,23 @@ import { kitStyles, pop, fadeIn, rise, seq, uiButton, uiBadge, type KitBox, type
 const FW = 1080, FH = 1920;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const L = (o: KitLayer): KitLayer => ({ overlap: true, ...o });
-const SHRINKABLE = ['kit-small', 'kit-body', 'kit-mono', 'kit-title'] as const;
-const SHRINK = [90, 80, 70];
+const SHRINKABLE = ['kit-small', 'kit-body', 'kit-mono', 'kit-title', 'kit-accent', 'pn-big', 'pn-label'] as const;
+const SHRINK = [85, 70]; // two steps keep every panel style within the scene's 24-style cap
 
 type StyleDef = { id: string; font: string; size: number; upper?: boolean; tracking?: number };
 
-/** Extra text styles the panels use: a big number, a small mono label, and 90/80/70% variants of the kit's shrinkable styles. */
+/** Extra text styles the panels use: a big number, a small mono label, and 85/70% variants of every style the panels fit. */
 export function panelStyles(t: KitTheme): Record<string, unknown>[] {
-  const base = kitStyles(t) as { id: string; font: string; size: number; color: string }[];
-  const shrunk = SHRINKABLE.flatMap((id) => {
-    const b = base.find((s) => s.id === id)!;
-    return SHRINK.map((pct) => ({ ...b, id: `${id}-${pct}`, size: Math.round(b.size * pct / 100) }));
-  });
-  return [
+  const own = [
     { id: 'pn-big', font: t.fonts.strong, size: 140, color: t.ink },
     { id: 'pn-label', font: t.fonts.mono, size: 26, color: t.accent, upper: true, tracking: 0.08 },
-    ...shrunk,
   ];
+  const all = [...(kitStyles(t) as { id: string; size: number }[]), ...own];
+  const shrunk = SHRINKABLE.flatMap((id) => {
+    const b = all.find((x) => x.id === id)!;
+    return SHRINK.map((pct) => ({ ...b, id: `${id}-${pct}`, size: Math.round(b.size * pct / 100) }));
+  });
+  return [...own, ...shrunk];
 }
 
 /** Measure one line of `text`; same metrics and tolerance as the scene validator's text-clipping check. */
@@ -47,7 +47,7 @@ function measure(t: KitTheme, text: string, st: StyleDef): { w: number; h: numbe
   return { w: Math.ceil(Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight)), h: Math.ceil(Math.max(st.size, m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) };
 }
 
-/** The largest variant of `base` (100%, then 90/80/70%) whose single line fits the box; throws E_INPUT with the needed size if none does. */
+/** The largest variant of `base` (100%, then 85/70%) whose single line fits the box; throws E_INPUT with the needed size if none does. */
 function fit(t: KitTheme, text: string, base: string, box: KitBox, what: string): { style: string; width: number } {
   const all = [...kitStyles(t), ...panelStyles(t)] as StyleDef[];
   const variants = (SHRINKABLE as readonly string[]).includes(base) ? [base, ...SHRINK.map((p) => `${base}-${p}`)] : [base];
