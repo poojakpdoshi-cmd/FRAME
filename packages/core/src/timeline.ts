@@ -212,6 +212,8 @@ export interface Captions {
   emphasis: boolean;
   /** Optional key terms/phrases given emphasis highlight when `emphasis` is true. */
   emphasisWords?: string[];
+  /** Canvas engine: font role or name for emphasis words (and the active word when `highlight` is `color`), e.g. `serif-italic`. */
+  emphasisFont?: string;
   /** Text corrections applied at render time: [find, replace] (case-insensitive, word or phrase). */
   fix: [string, string][];
   /** Optional Devanagari -> Latin transliteration for Hinglish captions. */

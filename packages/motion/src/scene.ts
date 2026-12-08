@@ -371,7 +371,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             || layer.kind === 'rrect'
             || layer.kind === 'chart'
             || Boolean(layer.shadow || layer.clip || layer.blend)
-            || (layer.kind === 'text' && Boolean(layer.wrap || layer.bg || layer.gradient || layer.align !== 'center' || layer.accentColor || layer.spans?.length || style?.tracking || style?.upper || style?.italic || style?.strokeWidth))
+            || (layer.kind === 'text' && Boolean(layer.wrap || layer.bg || layer.gradient || layer.align !== 'center' || layer.accentColor || layer.accentFont || layer.spans?.length || style?.tracking || style?.upper || style?.italic || style?.strokeWidth))
             || ((layer.kind === 'rect' || layer.kind === 'ellipse' || layer.kind === 'polygon') && Boolean(layer.gradient || layer.strokeWidth > 0 || (layer.fill && layer.fill.length === 9)))
             || (layer.kind === 'image' && layer.radius > 0);
 
@@ -469,7 +469,8 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                     text: layer.text, fontName: font.name, fontFile: font.file, fontSize,
                     bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper,
                     ...(style?.strokeWidth && { strokeWidth: style.strokeWidth }), ...(style?.strokeColor && { strokeColor: style.strokeColor }),
-                    ...(layer.accentColor && { accentColor: layer.accentColor }), ...(layer.spans && { spans: layer.spans }),
+                    ...(layer.accentColor && { accentColor: layer.accentColor }),
+                    ...(layer.accentFont && { accentFont: resolveFont(layer.accentFont) }), ...(layer.spans && { spans: layer.spans }),
                     align: layer.align, valign: layer.valign,
                     lineHeight: layer.lineHeight, wrap: layer.wrap, maxLines: layer.maxLines, ellipsis: layer.ellipsis,
                     bg: layer.bg, pad: layer.pad, radius: layer.radius,

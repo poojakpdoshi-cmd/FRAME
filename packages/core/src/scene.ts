@@ -183,6 +183,7 @@ const content = {
       pad: num({ min: 0, max: 120 }).default(16),
       radius: num({ min: 0, max: 200 }).default(14),
       accentColor: color.optional(),
+      accentFont: str().optional(),
       spans: arr(obj({ text: str({ min: 1, max: 400 }), color: color.optional(), bold: bool().optional(), italic: bool().optional() }), { max: 24 }).optional(),
       gradient: gradient.optional(),
       /** Per character / word / line / spoken animation (kinetic typography). */

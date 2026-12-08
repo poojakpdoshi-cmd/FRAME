@@ -91,6 +91,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     font: str().optional(),
     emphasis: bool().optional(),
     emphasisWords: arr(str()).optional(),
+    emphasisFont: str().optional(),
     script: oneOf(['latin', 'native'] as const).optional(),
     engine: oneOf(['ass', 'canvas'] as const).optional(),
     motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
@@ -859,7 +860,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'emphasisFont', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;

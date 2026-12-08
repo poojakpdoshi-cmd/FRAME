@@ -302,6 +302,20 @@ function isEmphasizedWord(raw: string, c: Captions): boolean {
   return EMPH_LEXICON.has(clean);
 }
 
+/** One caption word as the canvas engine draws it: its display text, whether it is emphasised, and the font it is set in. */
+export interface CaptionWord { text: string; emphasized: boolean; font: string }
+
+/** Emphasis words take `emphasisFont` (canvas engine); every other word keeps the caption font. */
+export function captionPageWords(words: TlWord[], c: Captions): CaptionWord[] {
+  const base = resolveFont(c.font ?? 'heavy').name;
+  const emph = c.emphasisFont ? resolveFont(c.emphasisFont).name : base;
+  const cNoFix: Captions = { ...c, fix: [] };
+  return words.map((wd) => {
+    const emphasized = c.emphasis && isEmphasizedWord(wd.w, c);
+    return { text: displayWord(wd.w, cNoFix), emphasized, font: emphasized ? emph : base };
+  });
+}
+
 function lineBreak(tokens: string[], rawWords: string[], maxWidthPx: number, measure: (t: string) => number): number | undefined {
   if (tokens.length < 2) return undefined;
   const full = tokens.join(' ');
@@ -436,7 +450,6 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
   const { w: W, h: H } = tl.settings;
   const L = captionLayout(c, W, H, opts);
   const pages = paginate(words, c, L.maxChars, makeWidthMeasurer(measureFont, L.size), L.maxWidthPx);
-  const cNoFix: Captions = { ...c, fix: [] };
   const boxed = c.style === 'boxed';
   const motion = c.motion ?? (c.style === 'clean' ? 'phrase' : c.style === 'karaoke' ? 'reveal' : 'pop');
   const hl = c.highlight ?? (c.style === 'karaoke' ? 'color' : 'none');
@@ -464,7 +477,7 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
       const end = Math.min(next, p.e + 0.35, dur);
       const pageSp = p.words.find((w) => w.speaker)?.speaker;
       const prefix = speakerPrefix(p.words, c);
-      const wordsTxt = p.words.map((wd) => { const d = displayWord(wd.w, cNoFix); return c.emphasis && isEmphasizedWord(wd.w, c) ? `*${d}*` : d; }).join(' ');
+      const wordsTxt = captionPageWords(p.words, c).map((wd) => (wd.emphasized ? `*${wd.text}*` : wd.text)).join(' ');
       const text = `${prefix}${wordsTxt}`;
       const pageColor = c.speakerColors && pageSp ? speakerHex(pageSp, c) : undefined;
       const ri = rangeOf(p.s), r = ri >= 0 ? ranges[ri] : undefined;
@@ -473,6 +486,7 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
         id: `p${i0 + k}`, kind: 'text', style: r ? `cap${ri + 1}` : 'cap', text, x: L.x / W, y: py, w: boxW, h: boxH,
         start: Math.round((p.s - t0) * 1000) / 1000, end: Math.round((end - t0) * 1000) / 1000,
         wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: r?.accent ?? c.accent }),
+        ...(c.emphasisFont && { accentFont: c.emphasisFont }),
         ...(pageColor && { color: pageColor }),
         ...shadowOf(r?.shadow ?? c.shadow),
         ...(boxed && { bg: '#000000CC', pad, radius: Math.round(L.size * 0.3) }),
