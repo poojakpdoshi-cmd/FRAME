@@ -73,6 +73,8 @@ import { cleanSpeechWav, phraseChunks, cutWav, mergeChunkWords, contentCheck, tr
 import { transcribeWhisperCpp, transcribeFasterWhisper, whisperCppBatch, fasterWhisperBatch, findWhisperCpp, resolveGgmlModel, hasFasterWhisper, engineStatus, hasSherpa, transcribeSherpa, sherpaModel } from '../../speech/src/engines.ts';
 import { sentences, speechStats, keywords, searchSentences } from '../../speech/src/analyze.ts';
 import { planTimeline } from '../../story/src/planner.ts';
+import { loadStylePack } from '../../story/src/style-pack.ts';
+import { styleCheck } from '../../render/src/style-qa.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
@@ -1146,7 +1148,7 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -1425,6 +1427,18 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const jobs = [];
       for (const f of files) jobs.push(jobView(await readJob(p, f.slice(0, -5)), 'minimal'));
       return { jobs };
+    }
+    case 'style': {
+      if (!inp.style) throw new FrameError('E_INPUT', 'inspect style needs style (a style pack id)', 'e.g. {what:"style", style:"story-explainer"}');
+      const pack = loadStylePack(inp.style);
+      const tl = await p.timeline(inp.rev);
+      let lufs: number | undefined;
+      if (inp.file) {
+        const renderedPath = await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'style file');
+        lufs = (await runInspector(tl, [], { renderedPath, targetLufs: pack.sound.lufs })).metrics.integratedLufs;
+      }
+      const r = styleCheck(tl, pack, { lufs });
+      return { ok: r.ok ? 1 : 0, style: pack.id, findings: r.findings };
     }
     case 'qa': {
       const tl = await p.timeline(inp.rev);

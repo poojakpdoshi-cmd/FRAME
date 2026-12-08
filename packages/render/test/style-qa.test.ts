@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { emptyTimeline, newClip, applyOps, type Timeline } from '../../core/src/index.ts';
+import { styleCheck } from '../src/style-qa.ts';
+import { loadStylePack } from '../../story/src/style-pack.ts';
+
+const pack = loadStylePack('story-explainer');
+const ctx = { transcripts: {}, assets: { v1: { dur: 60, kind: 'video' } } };
+const backdrop = (id: string, at: number, duration: number, y = 0.25, h = 0.5) =>
+  ({ id, spec: { at, duration, layers: [{ id: `${id}-bg`, kind: 'rect', x: 0.5, y, w: 1, h, start: 0 }] } }) as never;
+
+/** A 30 s explainer: 3 s full hook, split 3–14 and 15–25 (70%), a change every <= 3 s. */
+function explainer(): Timeline {
+  let tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 30));
+  const ops: unknown[] = [
+    { op: 'layout', kind: 'split', at: 3, until: 14 },
+    { op: 'layout', kind: 'split', at: 15, until: 25 },
+  ];
+  for (const t of [1, 6, 9, 12, 18, 21, 24, 27]) ops.push({ op: 'punch', at: t, d: 0.6, to: 1.1 });
+  tl = applyOps(tl, ops, ctx).tl;
+  tl.scenes = [backdrop('s1', 3, 11), backdrop('s2', 15, 10)];
+  tl.captions.y = 0.5;
+  return tl;
+}
+
+test('clean explainer passes', () => {
+  const r = styleCheck(explainer(), pack);
+  assert.deepEqual(r.findings, []);
+  assert.equal(r.ok, true);
+});
+
+test('static stretch flagged', () => {
+  let tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 9));
+  tl = applyOps(tl, [{ op: 'layout', kind: 'split', at: 0, until: 9 }], ctx).tl;
+  const f = styleCheck(tl, pack).findings.find((x) => x.rule === 'static');
+  assert.ok(f);
+  assert.equal(f.value, 9);
+  assert.equal(f.at, 0);
+});
+
+test('split without panel flagged', () => {
+  const tl = explainer();
+  tl.scenes = [backdrop('s1', 3, 11)];
+  const f = styleCheck(tl, pack).findings.find((x) => x.rule === 'split-without-panel');
+  assert.ok(f);
+  assert.equal(f.at, 15);
+  assert.match(f.fix, /scene/);
+});
+
+test('a panel that does not reach the top is not a backdrop', () => {
+  const tl = explainer();
+  tl.scenes = [backdrop('s1', 3, 11), backdrop('s2', 15, 10, 0.4, 0.3)];
+  assert.ok(styleCheck(tl, pack).findings.some((x) => x.rule === 'split-without-panel'));
+});
+
+test('caption on the sweater flagged', () => {
+  const tl = explainer();
+  tl.captions.y = 0.8;
+  const f = styleCheck(tl, pack).findings.find((x) => x.rule === 'caption-band');
+  assert.ok(f);
+  assert.equal(f.value, 0.8);
+  assert.deepEqual(f.limit, pack.checks.captionBand);
+  tl.captions.y = 0.5;
+  tl.captions.ranges = [{ from: 16, to: 18, y: 0.9 }];
+  assert.equal(styleCheck(tl, pack).findings.find((x) => x.rule === 'caption-band')?.at, 16);
+});
+
+test('long split run, short hook and share are measured', () => {
+  const tl = explainer();
+  tl.layout = [{ at: 1, until: 29, kind: 'split', shift: 0.25, ease: 0.3 }];
+  const rules = styleCheck(tl, pack).findings.map((x) => x.rule);
+  assert.ok(rules.includes('hook-full') && rules.includes('split-run') && rules.includes('split-share'), rules.join());
+});
+
+test('sfx density and loudness', () => {
+  const tl = explainer();
+  for (let i = 0; i < 10; i++) tl.sfx.push({ id: `x${i}`, kind: 'pop', ref: { at: i }, vol: 1 });
+  assert.ok(styleCheck(tl, pack).findings.some((x) => x.rule === 'sfx-density'));
+  assert.ok(!styleCheck(explainer(), pack).findings.some((x) => x.rule === 'loudness'));
+  assert.ok(!styleCheck(explainer(), pack, { lufs: -14.5 }).findings.some((x) => x.rule === 'loudness'));
+  assert.ok(styleCheck(explainer(), pack, { lufs: -20 }).findings.some((x) => x.rule === 'loudness'));
+});
+
+test('bare timeline', () => {
+  const tl = emptyTimeline('9:16', 30);
+  const r = styleCheck(tl, pack);
+  const share = r.findings.find((x) => x.rule === 'split-share');
+  assert.ok(share);
+  assert.equal(share.value, 0);
+  assert.equal(r.ok, false);
+});

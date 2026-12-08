@@ -67,6 +67,7 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   inspect footage --asset v1 [--faces] [--ocr] [--temporalText] [--semantic [--gestures]] [--force]   local footage analysis (cached)
   inspect brief --asset v1 [--task informative|sports|cinematic|product|podcast|educational|generic] [--max n]
   inspect qa [--file out.mp4]
+  inspect style --style <id> [--file out.mp4]
   render [--preview] [--range a,b] [--quality draft|standard|high] [--out file.mp4] [--alpha] [--frames n] [--detach]
   status <job> [--cancel] [--wait s] | jobs
   render --scene id [--range localStart,localEnd]
@@ -297,6 +298,7 @@ export async function main(argv: string[]): Promise<number> {
           ...(args._[0] === 'scenes' && { scene: args.scene as string, spec: args.spec === undefined ? undefined : JSON.parse(String(args.spec)) }),
           ...((args._[0] === 'footage' || args._[0] === 'brief') && { task: args.task as string, faces: !!args.faces, ocr: !!args.ocr, temporalText: !!args.temporalText, semantic: !!args.semantic, gestures: !!args.gestures, force: !!args.force, maxSeconds: args.maxSeconds as number }),
           ...(args._[0] === 'qa' && { file: args.file as string, targetLufs: args.targetLufs as number }),
+          ...(args._[0] === 'style' && { style: args.style as string, file: args.file as string }),
           ...(args._[0] === 'review' && { file: args.file as string, maxFrames: args.maxFrames as number, width: args.width as number }),
           ...(args._[0] === 'compare' && { file: args.file as string, against: args.against as string, ...(args.at !== undefined && { at: String(args.at).split(',').map(Number) }) }) }), pretty);
         return 0;
