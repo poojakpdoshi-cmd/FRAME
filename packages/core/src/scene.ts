@@ -121,6 +121,9 @@ const staggerSpec = union([
   obj({ each: seconds.default(0.06), from: oneOf(['start', 'end', 'center', 'random'] as const).default('start'), ease: easing }),
 ]);
 
+/** Most text styles one scene may declare. */
+export const SCENE_STYLE_CAP = 24;
+
 const content = {
   safe: obj({ left: inset.default(0), top: inset.default(0), right: inset.default(0), bottom: inset.default(0) }).optional(),
   styles: arr(obj({
@@ -131,7 +134,7 @@ const content = {
     italic: bool().default(false),
     strokeColor: color.optional(),
     strokeWidth: num({ min: 0, max: 24 }).default(0),
-  }), { max: 24 }).optional(),
+  }), { max: SCENE_STYLE_CAP }).optional(),
   groups: arr(obj({
     id, parent: id.optional(), x: offset.default(0), y: offset.default(0),
     s: num({ min: .05, max: 5 }).default(1), r: motion.r.default(0),

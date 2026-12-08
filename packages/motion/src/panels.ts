@@ -4,10 +4,10 @@
  * the spoken words as text. Like kit.ts they expand to ordinary Visual Scene layers; geometry is in frame fractions of a 9:16
  * frame (centre x/y, size w/h), key times are scene-local seconds, and every id is prefixed with the `id` you pass.
  *
- * Scenes using these need `[...kitStyles(theme), ...panelStyles(theme)]` as their `styles`. Text is measured with the same canvas
+ * Scenes using these take their `styles` from `sceneStyles(theme, layers, extra)`, which keeps only the styles the layers use (the kit and panel styles together fill the scene's style cap). Text is measured with the same canvas
  * metrics the scene validator uses and shrinks (85%, then 70%, never lower) to fit; text that still clips throws `E_INPUT`.
  */
-import { FrameError } from '../../core/src/index.ts';
+import { FrameError, SCENE_STYLE_CAP } from '../../core/src/index.ts';
 import { canvasModule } from './vector.ts';
 import { resolveFont } from './fonts.ts';
 import { kitStyles, pop, fadeIn, rise, seq, uiButton, uiBadge, type KitBox, type KitKey, type KitLayer, type KitTheme, type KitTone } from './kit.ts';
@@ -222,4 +222,13 @@ export function socialCta(id: string, box: KitBox, o: { brand: string; tagline: 
     ...uiButton(`${id}-save`, { x: r3(box.x + bw / 2 + 0.01), y: r3(by), w: r3(bw), h: r3(bh) }, 'Save', t, { fill: t.line, keys: saveGone }),
     ...uiButton(`${id}-saved`, { x: r3(box.x + bw / 2 + 0.01), y: r3(by), w: r3(bw), h: r3(bh) }, 'Saved', t, { fill: t.ok, keys: savedKeys }),
   ];
+}
+
+/** The kit/panel styles `layers` actually reference (shrunk variants included) plus `extra`; throws E_INPUT past the scene's style cap. */
+export function sceneStyles(t: KitTheme, layers: KitLayer[], extra: Record<string, unknown>[] = []): Record<string, unknown>[] {
+  const used = new Set(layers.map((l) => l.style));
+  const out = [...(kitStyles(t) as { id: string }[]), ...(panelStyles(t) as { id: string }[])].filter((s) => used.has(s.id));
+  const all = [...out, ...extra];
+  if (all.length > SCENE_STYLE_CAP) throw new FrameError('E_INPUT', `scene styles: ${all.length} styles (${out.length} from the kit and panels, ${extra.length} extra) exceed the cap of ${SCENE_STYLE_CAP}; drop extra styles or reuse the kit's`);
+  return all;
 }

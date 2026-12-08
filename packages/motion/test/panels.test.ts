@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps, emptyTimeline, newClip, FrameError, visualSceneSchema } from '../../core/src/index.ts';
 import { compileScenes } from '../src/scene.ts';
+import { SCENE_STYLE_CAP } from '../../core/src/scene.ts';
 import { kitStyles, type KitLayer, type KitTheme } from '../src/kit.ts';
-import { panelStyles, panelBackdrop, chapterStrip, meter, compareBars, beforeAfter, flow, countUp, checklist, socialCta } from '../src/panels.ts';
+import { panelStyles, sceneStyles, panelBackdrop, chapterStrip, meter, compareBars, beforeAfter, flow, countUp, checklist, socialCta } from '../src/panels.ts';
 
 const theme: KitTheme = {
   surface: '#10131A', ink: '#F2F4F8', muted: '#9AA3B5', line: '#2A3040', accent: '#3B82F6', danger: '#EF4444', ok: '#22C55E',
@@ -97,4 +98,22 @@ test('panels: a flow focus node shrinks like any other node instead of throwing'
   const style = layers.find((l) => l.id === 'fl-text1')!.style!;
   assert.match(style, /^kit-accent-\d+$/);
   compile(layers as KitLayer[]);
+});
+
+test('panels: sceneStyles keeps only used styles and leaves room for a caller style', () => {
+  const layers = [...meter('m', box, { label: 'tokens', from: 11, to: 56, unit: '%', at: 0.2, dur: 1.5 }, theme), ...chapterStrip('ch', { x: 0.5, y: 0.06, w: 0.9, h: 0.04 }, 1, 'The cost', theme)];
+  const extra = { id: 'serif-title', font: 'regular', size: 60, color: '#FFFFFF', italic: true };
+  const used = sceneStyles(theme, layers, [extra]);
+  assert.ok(used.length < SCENE_STYLE_CAP && used.includes(extra));
+  const spec = { v: 1, at: 0, duration: 6, ratio: '9:16', styles: used, layers };
+  const tl = emptyTimeline();
+  tl.clips = [newClip(tl, 'v1', 0, 8)];
+  compileScenes(applyOps(tl, [{ op: 'scene', spec }], { assets, transcripts: {} }).tl, [], new Map(Object.entries(assets)));
+});
+
+test('panels: sceneStyles throws E_INPUT naming the count past the cap; the full style set fits the cap', () => {
+  const layers = meter('m', box, { label: 'tokens', from: 11, to: 56, unit: '%', at: 0.2, dur: 1.5 }, theme);
+  const extra = Array.from({ length: 30 }, (_, i) => ({ id: `x${i}`, font: 'regular', size: 30, color: '#FFFFFF' }));
+  assert.throws(() => sceneStyles(theme, layers, extra), (e: unknown) => e instanceof FrameError && e.code === 'E_INPUT' && /3\d styles/.test(e.message));
+  assert.ok(kitStyles(theme).length + panelStyles(theme).length <= SCENE_STYLE_CAP);
 });
