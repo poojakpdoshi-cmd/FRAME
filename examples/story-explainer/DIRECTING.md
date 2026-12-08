@@ -137,9 +137,15 @@ full 4.567 s, split share, longest run, no static gap over 4 s, caption band, sf
   - Loudness: -14.0 LUFS integrated, LRA 1.6 LU, true peak -5.3 dBFS.
   - Render time: 20-70 s per attempt, plus retries for the EPERM rename (see FRAME gaps).
   - It is kept as the only viewable copy of this edit until the final exists. Delete it after the final render.
-- **Final: not rendered.** C: had 0.21 GB free, below the brief's 1.5 GB floor. About 1.4 GB of it is 454 `frame-*`
-  temp directories in `%TEMP%` that a test run leaked; they are not from this edit and were left alone. With space free,
-  run:
+- **Final: not rendered yet.**
+  - First block: C: had 0.21 GB free, below the brief's 1.5 GB floor. 454 leaked `frame-*` temp dirs from a test run
+    were later cleared, which brought C: to 1.58 GB.
+  - Attempt on 2026-12-09 02:05: the high-quality render process died after 87 s, still in phase `start`. It printed
+    nothing and left job `je224ab83` marked `running`. In the same minutes, the Google Drive for desktop cache
+    (`%LOCALAPPDATA%\Google\DriveFS`) wrote about 860 MB and C: fell to 0.25 GB.
+  - A 1.6 s high-quality range render (6.9-8.5, unit span 6.5-11.8) then finished in 81 s, so the high-quality path
+    itself works. The likely cause is disk exhaustion.
+  - C: is now about 0.21 GB free, below the 1.2 GB needed to start. With space free, run:
   ```
   node bin/frame.js render --quality high --out <project>/renders/story-explainer.mp4 -p <project>
   ```
