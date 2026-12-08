@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { emptyTimeline, newClip, applyOps, type OpContext, type Timeline } from '../src/index.ts';
+
+const ctx: OpContext = { transcripts: {}, assets: { v1: { dur: 12, kind: 'video' } } };
+
+function threeClips(): Timeline {
+  const tl = emptyTimeline('9:16', 30);
+  for (const at of [0, 4, 8]) tl.clips.push(newClip(tl, 'v1', at, at + 4));
+  return tl;
+}
+
+const layoutFx = (tl: Timeline, id: string) =>
+  (tl.clips.find((c) => c.id === id)!.fx ?? []).filter((f) => f.type === 'kf' && f.tag === 'layout');
+const keysOf = (tl: Timeline, id: string) => {
+  const [f] = layoutFx(tl, id);
+  return f && f.type === 'kf' ? f.keys.map((k) => ({ t: k.t, y: k.y })) : [];
+};
+
+test('split window inside one clip', () => {
+  const { tl } = applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 1, until: 3 }], ctx);
+  assert.deepEqual(tl.layout, [{ at: 1, until: 3, kind: 'split', shift: 0.25, ease: 0.3 }]);
+  assert.equal(layoutFx(tl, 'c1').length, 1);
+  assert.deepEqual(keysOf(tl, 'c1'), [{ t: 1, y: 0 }, { t: 1.3, y: 0.25 }, { t: 2.7, y: 0.25 }, { t: 3, y: 0 }]);
+  assert.equal(layoutFx(tl, 'c2').length, 0);
+  assert.equal(layoutFx(tl, 'c3').length, 0);
+});
+
+test('window spanning clips', () => {
+  const { tl } = applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 2, until: 10 }], ctx);
+  const k1 = keysOf(tl, 'c1');
+  assert.deepEqual(k1[k1.length - 1], { t: 4, y: 0.25 });
+  assert.deepEqual(keysOf(tl, 'c2')[0], { t: 0, y: 0.25 });
+  const k3 = keysOf(tl, 'c3');
+  assert.deepEqual(k3[k3.length - 1], { t: 2, y: 0 });
+  assert.equal(k3[0]!.y, 0.25);
+});
+
+test('existing fx survive and re-running stays idempotent', () => {
+  const base = threeClips();
+  base.clips[1]!.fx = [{ type: 'kf', keys: [{ t: 0, s: 1 }, { t: 2, s: 1.1 }] }];
+  const before = structuredClone(base.clips[1]!.fx![0]);
+  const once = applyOps(base, [{ op: 'layout', kind: 'split', at: 2, until: 10 }], ctx).tl;
+  assert.deepEqual(once.clips[1]!.fx![0], before);
+  assert.equal(layoutFx(once, 'c2').length, 1);
+  const twice = applyOps(once, [{ op: 'layout', kind: 'split', at: 2, until: 10 }], ctx).tl;
+  assert.equal(layoutFx(twice, 'c2').length, 1);
+  assert.deepEqual(twice.clips[1]!.fx![0], before);
+});
+
+test('full removes or trims windows in its range', () => {
+  const { tl } = applyOps(threeClips(), [
+    { op: 'layout', kind: 'split', at: 0, until: 12 },
+    { op: 'layout', kind: 'full', at: 4, until: 8 },
+  ], ctx);
+  assert.deepEqual(tl.layout!.map((w) => [w.at, w.until]), [[0, 4], [8, 12]]);
+  assert.equal(layoutFx(tl, 'c2').length, 0);
+  assert.equal(layoutFx(tl, 'c1').length, 1);
+  assert.equal(layoutFx(tl, 'c3').length, 1);
+});
+
+test('validation rejects out-of-range shift and empty windows', () => {
+  assert.throws(() => applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 1, until: 3, shift: 0.6 }], ctx), { code: 'E_INPUT' });
+  assert.throws(() => applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 3, until: 3 }], ctx), { code: 'E_INPUT' });
+  assert.throws(() => applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 4, until: 2 }], ctx), { code: 'E_INPUT' });
+});

@@ -37,6 +37,8 @@ export interface Key {
 export interface FxTransform {
   type: 'kf';
   keys: Key[];
+  /** Marks keyframes owned by an op (e.g. `layout`) so it can rebuild them; renderers ignore it. */
+  tag?: string;
 }
 
 export type MaskShape = 'rect' | 'ellipse' | 'poly' | 'concave' | 'bezier';

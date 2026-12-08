@@ -15,6 +15,7 @@ import {
   type Timeline,
   type Word,
   type Ratio,
+  type LayoutWindow,
   RATIOS,
   layout,
   timelineWords,
@@ -35,7 +36,7 @@ import { visualSceneSchema, type VisualScene } from './scene.ts';
 import {
   FX_KINDS, FX_PRESETS, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
   parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx,
-  type Effect, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade,
+  type Effect, type Key, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade,
 } from './effects.ts';
 
 export interface OpContext {
@@ -194,6 +195,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   reframe: obj({ op: str(), clip: str().optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), keys: any().optional(), follow: any().optional() }),
   stabilize: obj({ op: str(), clip: str().optional(), smoothing: num({ int: true, min: 1, max: 60 }).default(10), shakiness: num({ int: true, min: 1, max: 10 }).default(5), accuracy: num({ int: true, min: 1, max: 15 }).default(10), off: bool().default(false) }),
   splitscreen: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), layout: oneOf(['2h', '2v', '2x2', '3v'] as const).default('2h'), gap: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(2) }),
+  layout: obj({ op: str(), kind: oneOf(['split', 'full'] as const), at: num({ min: 0 }), until: num({ min: 0 }), shift: num({ min: 0.1, max: 0.4 }).default(0.25), ease: num({ min: 0, max: 1 }).default(0.3) }),
   pip: obj({ op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }).default(4), in: num({ min: 0 }).default(0), pos: oneOf(['br', 'bl', 'tr', 'tl'] as const).default('br'), scale: num({ min: 0.1, max: 0.8 }).default(0.3), feather: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(4) }),
   parallax: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), drift: num({ min: 0.01, max: 0.3 }).default(0.08), z: num({ int: true, min: -100, max: 100 }).default(2) }),
   color: obj({
@@ -250,6 +252,7 @@ const POSITIONAL: Record<string, string[]> = {
   gfx: ['preset', 'at', 'd'],
   sfx: ['kind', 'at', 'vol'],
   transition: ['type', 'd'],
+  layout: ['kind', 'at', 'until'],
   speed: ['x'],
   captions: ['style'],
   remove: ['id'],
@@ -448,6 +451,38 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
   });
   validateTimeline(tl, ctx);
   return { tl, notes, created };
+}
+
+/**
+ * Rebuild each main clip's `tag:'layout'` keyframes from `tl.layout`. Key `y` is the picture's downward
+ * offset in frame fractions (0 outside windows, ramping to `shift` over `ease` seconds). Times are
+ * clip-local output seconds, so clip speed is already accounted for by `layout()`.
+ */
+function rebuildLayoutFx(tl: Timeline): void {
+  const eps = 1 / tl.settings.fps;
+  for (const p of layout(tl)) {
+    const c = p.clip;
+    const rest = (c.fx ?? []).filter((f) => !(f.type === 'kf' && f.tag === 'layout'));
+    const keys: Key[] = [];
+    for (const w of tl.layout ?? []) {
+      const ws = w.at - p.start;
+      const we = w.until - p.start;
+      if (we <= 0 || ws >= p.dur) continue;
+      const ramp = Math.max(Math.min(w.ease, (we - ws) / 2), eps);
+      if (ws >= 0) {
+        keys.push({ t: r3(ws), y: 0 }, { t: r3(ws + ramp), y: w.shift, e: 'io' });
+      } else {
+        // The window began in an earlier clip; enter part-way up the ramp if it is still rising.
+        keys.push({ t: 0, y: r3(Math.max(0, Math.min(1, -ws / ramp)) * w.shift) });
+        if (ws + ramp > 0) keys.push({ t: r3(ws + ramp), y: w.shift, e: 'io' });
+      }
+      if (we <= p.dur) keys.push({ t: r3(we - ramp), y: w.shift }, { t: r3(we), y: 0, e: 'io' });
+      else keys.push({ t: r3(p.dur), y: w.shift });
+    }
+    if (keys.length) rest.push({ type: 'kf', tag: 'layout', keys });
+    if (rest.length) c.fx = rest;
+    else delete c.fx;
+  }
 }
 
 function needAsset(ctx: OpContext, id: string, kinds?: string[]): { dur: number; kind: string } {
@@ -1067,6 +1102,24 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         created.push(id);
       }
       return `splitscreen ${lay} x${Math.min(srcs.length, slots.length)}`;
+    }
+    case 'layout': {
+      const at = op.at as number;
+      const until = op.until as number;
+      if (until <= at) throw new FrameError('E_INPUT', `layout until (${until}) must be after at (${at})`);
+      // Cut the new range out of existing windows, then add it back if it is a split.
+      const kept: LayoutWindow[] = [];
+      for (const w of tl.layout ?? []) {
+        if (w.until <= at || w.at >= until) { kept.push(w); continue; }
+        if (w.at < at) kept.push({ ...w, until: at });
+        if (w.until > until) kept.push({ ...w, at: until });
+      }
+      if (op.kind === 'split') kept.push({ at, until, kind: 'split', shift: op.shift as number, ease: op.ease as number });
+      kept.sort((a, b) => a.at - b.at);
+      if (kept.length) tl.layout = kept;
+      else delete tl.layout;
+      rebuildLayoutFx(tl);
+      return `layout ${op.kind as string} ${r2(at)}-${r2(until)}s`;
     }
     case 'pip': {
       const a = needAsset(ctx, op.src as string, ['video', 'image']);

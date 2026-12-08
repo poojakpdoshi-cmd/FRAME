@@ -240,6 +240,9 @@ export interface Captions {
 
 export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean }
 
+/** `shift` is the picture's downward offset as a fraction of frame height; `ease` the ramp length in seconds. */
+export interface LayoutWindow { at: number; until: number; kind: 'split'; shift: number; ease: number }
+
 export interface Timeline {
   v: 1;
   seq: number;
@@ -248,6 +251,8 @@ export interface Timeline {
   broll: BRoll[];
   gfx: Gfx[];
   scenes?: SceneEntry[];
+  /** Split-screen windows (timeline seconds), sorted and non-overlapping; main clips carry matching `tag:'layout'` keyframes. */
+  layout?: LayoutWindow[];
   sfx: Sfx[];
   music?: Music;
   captions: Captions;
