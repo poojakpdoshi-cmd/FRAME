@@ -64,3 +64,37 @@ test('validation rejects out-of-range shift and empty windows', () => {
   assert.throws(() => applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 3, until: 3 }], ctx), { code: 'E_INPUT' });
   assert.throws(() => applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 4, until: 2 }], ctx), { code: 'E_INPUT' });
 });
+
+test('layout keys follow later speed changes', () => {
+  const { tl } = applyOps(threeClips(), [
+    { op: 'layout', kind: 'split', at: 1, until: 3 },
+    { op: 'speed', clip: 'c1', x: 2 },
+  ], ctx);
+  // c1 now lasts 2 s, so the window 1..3 covers its tail (local 1..2) and the head of c2 (local 0..1).
+  const k1 = keysOf(tl, 'c1');
+  assert.deepEqual(k1[0], { t: 1, y: 0 });
+  assert.deepEqual(k1[k1.length - 1], { t: 2, y: 0.25 });
+  assert.deepEqual(keysOf(tl, 'c2').at(-1), { t: 1, y: 0 });
+  assert.equal(layoutFx(tl, 'c1').length, 1);
+  assert.equal(layoutFx(tl, 'c2').length, 1);
+  assert.equal(layoutFx(tl, 'c3').length, 0);
+});
+
+test('layout keys are re-derived after a cut, with one tagged kf per overlapping clip', () => {
+  const { tl } = applyOps(threeClips(), [
+    { op: 'layout', kind: 'split', at: 5, until: 7 },
+    { op: 'cut', from: 0, to: 2 },
+  ], ctx);
+  assert.deepEqual(tl.layout!.map((w) => [w.at, w.until]), [[5, 7]]);
+  let overlapping = 0;
+  for (const c of tl.clips) {
+    const n = (c.fx ?? []).filter((f) => f.type === 'kf' && f.tag === 'layout').length;
+    assert.ok(n <= 1, `${c.id} has ${n} layout kfs`);
+    overlapping += n;
+  }
+  assert.ok(overlapping >= 1);
+  // Keys sit at the window's current clip-local position, not where it was before the cut.
+  const holder = tl.clips.find((c) => (c.fx ?? []).some((f) => f.type === 'kf' && f.tag === 'layout'))!;
+  const [kf] = holder.fx!.filter((f) => f.type === 'kf' && f.tag === 'layout');
+  assert.ok(kf!.type === 'kf' && kf!.keys.some((k) => k.y === 0.25));
+});

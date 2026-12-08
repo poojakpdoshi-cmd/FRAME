@@ -449,6 +449,8 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
       throw e;
     }
   });
+  // Other ops (cut, speed, move, add...) move clips; windows stay in timeline seconds, so re-derive the keys.
+  if (tl.layout?.length) rebuildLayoutFx(tl);
   validateTimeline(tl, ctx);
   return { tl, notes, created };
 }
