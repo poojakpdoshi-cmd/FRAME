@@ -623,7 +623,9 @@ export async function storyboard(ctx: Ctx, input: unknown) {
   const audioFrames = Math.min(plan.frames, Math.floor((narration?.dur ?? 0) * STORYBOARD_FPS + 1e-8));
   const base = emptyTimeline('9:16', STORYBOARD_FPS);
   base.captions.style = 'none';
-  base.loudness = 0;
+  // Keep the timeline's default loudness target (-14 LUFS). This used to be 0 (mastering off), which left an animated
+  // explainer with only sound effects at -32.7 LUFS — near-silent on a phone. Pure digital silence is detected and skipped
+  // at render time, so a silent storyboard still renders. Use the `loudness` op to change the target.
   base.meta.storyboard = { v: 1, script: plan.script };
 
   const placeholder = 'storyboardBackdrop';

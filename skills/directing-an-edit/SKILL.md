@@ -132,6 +132,17 @@ On the same Gujarati shop clip, the approved hand edit beat the FRAME edit on *i
 3. **Ask for the facts a business reel needs** and the footage cannot give: shop name spelling, handle, address, phone, offer. A profile screenshot is ideal. Without them, keep the end card to the name and logo.
 4. **Information beats decoration.** A viewer of a product reel wants what it is, the sizes, where to buy. Put those on screen before any decorative motion.
 
+## 13. Videos with no footage: animation and diagrams (worked example: examples/animated-explainer/DIRECTING.md)
+
+Use `frame storyboard` with `template:"custom"` scenes (Visual Scene layers: path draw-ons, shapes, text), then `edit "sfx …"`.
+1. **Write the argument first:** one sentence per scene, each readable in about 2 s. Open on the question; name the concept last.
+2. **Each scene's picture must prove its sentence.** Every comparison needs both sides visible ("more than red" needs red on screen). Draw recognisable things (sun, eye, phone, product), not anonymous boxes.
+3. **Motion carries meaning.** A draw-on is for things that appear and stay. A travelling pulse (a `draw` window sliding along a path) is for something moving, like light, data or money. Persistent lines read as objects. Stagger repeated motion.
+4. **Keep one anchor in the same place across scenes** so hard cuts feel continuous. One palette; two type roles; text 70 px or more.
+5. **Cut when the last motion ends and the text has been readable for about 0.3 s per word.** A still second with nothing new is dead air.
+6. **Every sound effect marks a visual event.** Re-add `sfx` after each storyboard recompile. Measure the final file's loudness (about -14 LUFS for Reels).
+7. **Render a preview, then pull a contact sheet of about 15 frames and judge it as a stranger.** The first render of the example passed every automatic check and still had four faults: tree-like "scatter" lines, a missing red, dead air, and tiny text.
+
 ## Worked example
 
-`eval/directed/nvidia.ts` (speech-led, restrained, borrowed footage) and `eval/directed/pointgrab.ts` (expressive: an animated concept diagram timed to the speech, a matte-depth disc, a title lockup) are complete directed edits with every decision commented with its reason. The reasons transfer; copy none of its numbers.
+`examples/animated-explainer/DIRECTING.md` is a footage-free explainer with every decision explained and the first render's faults listed. `eval/directed/nvidia.ts` (speech-led, restrained, borrowed footage) and `eval/directed/pointgrab.ts` (expressive: an animated concept diagram timed to the speech, a matte-depth disc, a title lockup) are complete directed edits with every decision commented with its reason. The reasons transfer; copy none of its numbers.
