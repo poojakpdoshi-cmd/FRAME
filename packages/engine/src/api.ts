@@ -98,6 +98,8 @@ import { BEAT_KINDS, DIRECTION_SCHEMA } from './direction.ts';
 import { discoverFontFamilies, FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
+import { applyCaptionFixes, captionScenes } from '../../motion/src/captions.ts';
+import { planVisuals, VISUALS_SCENE_PREFIX, VISUALS_TAG } from '../../story/src/visuals.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
@@ -879,6 +881,28 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       directNotes.push(`direct ${pack.id}: ${plan.placements.length} effects on ${moments.length} moments (${kinds}; max scale ${maxScale})`, ...plan.placements.map((x) => `  ${x.t}s ${x.moment} "${x.word}": ${x.effect} - ${x.why}`), ...plan.notes);
       return plan.ops;
     };
+    // `visuals`: read what is said in the cut so far and decide the panels, the split/full layout and the captions.
+    const expandVisuals = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const pack = loadStylePack(String(o.style));
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const placedV = layout(draft);
+      const srcs = [...new Set(draft.clips.map((x) => x.src))];
+      Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
+      const words = timelineWords(draft, c.transcripts, placedV);
+      const dur = duration(draft);
+      const pages = captionScenes(draft, words, dur)
+        .flatMap((sc) => (sc.spec.layers as unknown as { start?: number }[]).map((l) => Math.round((Number(sc.spec.at) + (l.start ?? 0)) * 1000) / 1000))
+        .sort((a, b) => a - b);
+      const plan = planVisuals({
+        words: applyCaptionFixes(words, draft.captions.fix), dur, theme: pack.look.theme, pageStarts: pages,
+        hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: draft.captions.font ?? pack.look.captions.font,
+        ...(Array.isArray(o.names) && { names: o.names as string[] }), ...(typeof o.brand === 'string' && { brand: o.brand }),
+      });
+      directNotes.push(...plan.notes.map((x, k) => (k ? x : `${x} (${pack.id})`)));
+      // Re-runnable: what an earlier `visuals` added goes first.
+      const old = (draft.scenes ?? []).filter((s) => s.id.startsWith(VISUALS_SCENE_PREFIX)).map((s) => ({ op: 'remove', id: s.id }));
+      return [...old, { op: 'strip', tag: VISUALS_TAG }, ...plan.ops];
+    };
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
       const out: unknown[] = [];
       const placedBase = layout(base);
@@ -896,6 +920,8 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       for (const raw of rawList) {
         const asDirect = typeof raw === 'string' && raw.trim().split(' ')[0] === 'direct' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'direct' ? raw as Record<string, unknown> : undefined;
         if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
+        const asVisuals = typeof raw === 'string' && raw.trim().split(' ')[0] === 'visuals' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'visuals' ? raw as Record<string, unknown> : undefined;
+        if (asVisuals) { out.push(...await expandVisuals(asVisuals, out)); continue; }
         if (raw && typeof raw === 'object') {
           const o = raw as Record<string, unknown>;
           if (o.op === 'matchcut' && o.mode !== 'legacy' && !o.align && typeof o.fromClip === 'string' && typeof o.toClip === 'string') {

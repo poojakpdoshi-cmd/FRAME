@@ -25,7 +25,7 @@
     "jumpCuts": "alternate", "tight": 1.07, "perMin": 12, "minGap": 2.5,
     "rules": [
       { "on": "hook", "do": ["pull"], "sfx": "swoosh" },
-      { "on": "topic", "do": ["whip", "flash", "focus"], "sfx": "whoosh" },
+      { "on": "topic", "do": ["whip", "flash", "punch"], "sfx": "whoosh" },
       { "on": "cta", "do": ["punch"], "sfx": "pop" },
       { "on": "number", "do": ["punch+rgb", "shake"], "sfx": "ding" },
       { "on": "claim", "do": ["punch-hard+rgb", "shake", "glitch"] },

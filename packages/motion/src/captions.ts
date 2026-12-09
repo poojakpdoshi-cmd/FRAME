@@ -486,7 +486,7 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
         id: `p${i0 + k}`, kind: 'text', style: r ? `cap${ri + 1}` : 'cap', text, x: L.x / W, y: py, w: boxW, h: boxH,
         start: Math.round((p.s - t0) * 1000) / 1000, end: Math.round((end - t0) * 1000) / 1000,
         wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: r?.accent ?? c.accent }),
-        ...(c.emphasisFont && { accentFont: c.emphasisFont }),
+        ...(c.emphasisFont && { accentFont: c.emphasisFont }), ...(c.emphasis && c.emphasisBox && { accentBox: true }),
         ...(pageColor && { color: pageColor }),
         ...shadowOf(r?.shadow ?? c.shadow),
         ...(boxed && { bg: '#000000CC', pad, radius: Math.round(L.size * 0.3) }),

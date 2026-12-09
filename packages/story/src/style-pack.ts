@@ -157,5 +157,7 @@ export function stylePackOps(p: StylePack): Record<string, unknown>[] {
   ops.push({ op: 'captions', ...p.look.captions });
   if (p.look.grade) ops.push({ op: 'color', ...p.look.grade });
   ops.push({ op: 'loudness', lufs: p.sound.lufs });
+  // Last: the panels, split/full layout and meaning-coloured captions, read from the finished cut.
+  if (p.layout.splitShare[1] > 0) ops.push({ op: 'visuals', style: p.id });
   return ops;
 }

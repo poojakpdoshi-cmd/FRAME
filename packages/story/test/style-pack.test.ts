@@ -35,10 +35,12 @@ test('ops apply to a fresh timeline', () => {
   const ops = stylePackOps(loadStylePack('story-explainer'));
   // Pace first: cutting shifts every later time, so the cut is settled before anything is placed on it.
   // Then the effects on the moments of the speech, which need the engine (they read the voice level).
-  assert.deepEqual(ops.map((o) => o.op), ['clean', 'direct', 'captions', 'color', 'loudness']);
+  // Last, the panels and layout, read from the finished cut (engine-expanded too).
+  assert.deepEqual(ops.map((o) => o.op), ['clean', 'direct', 'captions', 'color', 'loudness', 'visuals']);
   assert.deepEqual(ops[0], { op: 'clean', maxPause: 0.25, breath: 0.06 });
   assert.deepEqual(ops[1], { op: 'direct', style: 'story-explainer' });
-  const { tl } = applyOps(emptyTimeline('9:16', 10), ops.filter((o) => o.op !== 'direct'), { transcripts: {}, assets: {} });
+  assert.deepEqual(ops[5], { op: 'visuals', style: 'story-explainer' });
+  const { tl } = applyOps(emptyTimeline('9:16', 10), ops.filter((o) => o.op !== 'direct' && o.op !== 'visuals'), { transcripts: {}, assets: {} });
   assert.equal(tl.captions.engine, 'canvas');
   assert.equal(tl.captions.emphasisFont, 'serif-italic');
   assert.equal(tl.loudness, -14);

@@ -100,6 +100,8 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     emphasis: bool().optional(),
     emphasisWords: arr(str()).optional(),
     emphasisFont: str().optional(),
+    /** Emphasis words on a rounded box of the accent colour (canvas engine). */
+    emphasisBox: bool().optional(),
     script: oneOf(['latin', 'native'] as const).optional(),
     engine: oneOf(['ass', 'canvas'] as const).optional(),
     motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
@@ -131,6 +133,8 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   strip: obj({ op: str(), tag: str({ min: 1 }) }),
   /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
   direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
+  /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
+  visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional() }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
   fx: obj({
@@ -262,6 +266,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
 const POSITIONAL: Record<string, string[]> = {
   cut: ['from', 'to'],
   direct: ['style'],
+  visuals: ['style'],
   strip: ['tag'],
   delete: ['text'],
   zoom: ['at', 'to', 'd'],
@@ -569,6 +574,8 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'direct':
       throw new FrameError('E_INPUT', 'direct is expanded by the engine (it reads the voice level)', 'run it through edit: "direct story-explainer"');
+    case 'visuals':
+      throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');
     case 'strip': {
       const tag = op.tag as string;
       let fx = 0, tr = 0;
@@ -932,7 +939,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'emphasisFont', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'emphasisFont', 'emphasisBox', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;

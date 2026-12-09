@@ -70,6 +70,8 @@ export interface CanvasTextSpec {
   strokeColor?: string;
   strokeWidth?: number;
   accentColor?: string;
+  /** *Accent* words sit on a rounded box of their accent colour, in white (dark on a light accent). */
+  accentBox?: boolean;
   /** Font for *accent* ranges, and for the active word of a colour highlight. */
   accentFont?: { name: string; file?: string };
   spans?: CanvasTextSpan[];
@@ -515,6 +517,14 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
   }
 }
 
+/** Relative luminance of a #RRGGBB colour (0 dark … 1 light). */
+function hexLum(hex: string): number {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex);
+  if (!m) return 0;
+  const [r, g, b] = [m[1]!, m[2]!, m[3]!].map((x) => parseInt(x, 16) / 255);
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
 function traceRound(c: { beginPath(): void; moveTo(x: number, y: number): void; arcTo(x1: number, y1: number, x2: number, y2: number, r: number): void; closePath(): void }, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.min(r, w / 2, h / 2);
   c.beginPath(); c.moveTo(x + rr, y); c.arcTo(x + w, y, x + w, y + h, rr); c.arcTo(x + w, y + h, x, y + h, rr); c.arcTo(x, y + h, x, y, rr); c.arcTo(x, y, x + w, y, rr); c.closePath();
@@ -806,6 +816,19 @@ export function drawVectorFrame(
               c.fillStyle = H.box;
               traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.28);
               c.fill();
+            }
+            // Key words on a box of their meaning's colour. Neighbouring boxes overlap across the space between them,
+            // so "two major problems" reads as one box.
+            const boxCol = ts.accentBox ? accentMask[lineBase + u.index] : undefined;
+            if (boxCol) {
+              const padX = ts.fontSize * 0.2, padY = ts.fontSize * 0.1, bh2 = ts.fontSize * 1.05 + padY * 2;
+              c.fillStyle = boxCol;
+              traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.24);
+              c.fill();
+              c.fillStyle = hexLum(boxCol) > 0.55 ? '#0B0B0B' : '#FFFFFF';
+              c.fillText(u.text, -dw / 2, 0);
+              c.restore();
+              continue;
             }
             if (A.by === 'line' && !(active && H?.color) && accentMask.some(Boolean)) {
               // A whole-line unit still honours *accent* markup: paint it as runs of one colour (the unit's first character alone must not decide the line's colour).

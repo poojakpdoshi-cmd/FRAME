@@ -469,7 +469,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
                     text: layer.text, fontName: font.name, fontFile: font.file, fontSize,
                     bold, italic: style?.italic, tracking: style?.tracking, upper: style?.upper,
                     ...(style?.strokeWidth && { strokeWidth: style.strokeWidth }), ...(style?.strokeColor && { strokeColor: style.strokeColor }),
-                    ...(layer.accentColor && { accentColor: layer.accentColor }),
+                    ...(layer.accentColor && { accentColor: layer.accentColor }), ...(layer.accentBox && { accentBox: true }),
                     ...(layer.accentFont && { accentFont: resolveFont(layer.accentFont) }), ...(layer.spans && { spans: layer.spans }),
                     align: layer.align, valign: layer.valign,
                     lineHeight: layer.lineHeight, wrap: layer.wrap, maxLines: layer.maxLines, ellipsis: layer.ellipsis,

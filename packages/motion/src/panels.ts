@@ -48,8 +48,8 @@ function measure(t: KitTheme, text: string, st: StyleDef): { w: number; h: numbe
 }
 
 /** The largest variant of `base` (100%, then 85/70%) whose single line fits the box; throws E_INPUT with the needed size if none does. */
-function fit(t: KitTheme, text: string, base: string, box: KitBox, what: string): { style: string; width: number } {
-  const all = [...kitStyles(t), ...panelStyles(t)] as StyleDef[];
+function fit(t: KitTheme, text: string, base: string, box: KitBox, what: string, extra: StyleDef[] = []): { style: string; width: number } {
+  const all = [...kitStyles(t), ...panelStyles(t), ...extra] as StyleDef[];
   const variants = (SHRINKABLE as readonly string[]).includes(base) ? [base, ...SHRINK.map((p) => `${base}-${p}`)] : [base];
   const bw = box.w * FW, bh = box.h * FH;
   let need = { w: 0, h: 0 }, last = 0;
@@ -62,10 +62,13 @@ function fit(t: KitTheme, text: string, base: string, box: KitBox, what: string)
   throw new FrameError('E_INPUT', `${what}: "${shown}" clips its box even at ${last} px (${variants.length > 1 ? 'the 70% floor' : 'no smaller size is available'}). It needs about w ${Math.ceil(need.w / FW * 1000) / 1000} × h ${Math.ceil(need.h / FH * 1000) / 1000} (${need.w}×${need.h} px); the box is w ${r3(box.w)} × h ${r3(box.h)}. Shorten the text or enlarge the box`);
 }
 
-interface TextOpts { keys?: KitKey[]; align?: 'left' | 'center' | 'right'; start?: number; end?: number; style?: string }
+interface TextOpts { keys?: KitKey[]; align?: 'left' | 'center' | 'right'; start?: number; end?: number; style?: string; /** Style definitions beyond the kit's (a scene's own big or serif styles), so they can be measured too. */ extra?: Record<string, unknown>[] }
 /** A fitted single-line text layer. `o.style` overrides the base style (still shrinks when that style allows it). */
+export function panelText(t: KitTheme, id: string, box: KitBox, text: string, base: string, o: TextOpts = {}): KitLayer {
+  return txt(t, id, box, text, base, o);
+}
 function txt(t: KitTheme, id: string, box: KitBox, text: string, base: string, o: TextOpts = {}): KitLayer {
-  const f = fit(t, text, o.style ?? base, box, id);
+  const f = fit(t, text, o.style ?? base, box, id, (o.extra ?? []) as StyleDef[]);
   return L({ id, kind: 'text', render: 'canvas', style: f.style, text, ...box, align: o.align ?? 'center',
     ...(o.start !== undefined && { start: r3(o.start) }), ...(o.end !== undefined && { end: r3(o.end) }), ...(o.keys && { keys: o.keys }) });
 }
@@ -132,16 +135,17 @@ export function meter(id: string, box: KitBox, o: { label: string; from: number;
 }
 
 /** Horizontal bars growing in from the left, longest = `max` (default the largest value). Bar `i` is the layer `${id}-bar${i}`. */
-export function compareBars(id: string, box: KitBox, rows: { label: string; value: number; tone?: KitTone }[], o: { at: number; stagger?: number; max?: number; suffix?: string }, t: KitTheme): KitLayer[] {
+export function compareBars(id: string, box: KitBox, rows: { label: string; value: number; tone?: KitTone; at?: number }[], o: { at: number; stagger?: number; max?: number; suffix?: string; values?: boolean }, t: KitTheme): KitLayer[] {
   tail(rows.length, 8, `${id}: compareBars`);
   const max = o.max ?? Math.max(...rows.map((r) => r.value), 1), rowH = box.h / rows.length, top = box.y - box.h / 2;
   const trackW = box.w, barH = Math.min(0.03, rowH * 0.3), left = box.x - box.w / 2;
   return rows.flatMap((r, i) => {
-    const at = o.at + i * (o.stagger ?? 0.18), y0 = top + rowH * i, barY = y0 + rowH * 0.72, w = Math.max(0.004, trackW * Math.min(1, r.value / max));
+    const at = r.at ?? o.at + i * (o.stagger ?? 0.18), y0 = top + rowH * i, barY = y0 + rowH * 0.72, w = Math.max(0.004, trackW * Math.min(1, r.value / max));
     const valueText = `${r.value}${o.suffix ?? ''}`;
     return [
       txt(t, `${id}-label${i}`, { x: r3(left + box.w * 0.39), y: r3(y0 + rowH * 0.28), w: r3(box.w * 0.78), h: r3(Math.max(0.02, rowH * 0.4)) }, r.label, 'kit-small', { align: 'left', keys: fadeIn(at) }),
-      txt(t, `${id}-value${i}`, { x: r3(left + box.w * 0.89), y: r3(y0 + rowH * 0.28), w: r3(box.w * 0.22), h: r3(Math.max(0.02, rowH * 0.4)) }, valueText, 'kit-mono', { align: 'right', keys: fadeIn(at + 0.3) }),
+      // `values: false` draws the bars alone: a contrast with no figure the speaker did not give.
+      ...(o.values === false ? [] : [txt(t, `${id}-value${i}`, { x: r3(left + box.w * 0.89), y: r3(y0 + rowH * 0.28), w: r3(box.w * 0.22), h: r3(Math.max(0.02, rowH * 0.4)) }, valueText, 'kit-mono', { align: 'right', keys: fadeIn(at + 0.3) })]),
       L({ id: `${id}-track${i}`, kind: 'rrect', x: box.x, y: r3(barY), w: trackW, h: r3(barH), radius: 14, fill: t.line, keys: fadeIn(at) }),
       L({ id: `${id}-bar${i}`, kind: 'rrect', x: r3(left + w / 2), y: r3(barY), w: r3(w), h: r3(barH), radius: 14, fill: t[r.tone ?? 'accent'], reveal: { from: 'left', at: r3(at), d: 0.6, e: 'out' } }),
     ];

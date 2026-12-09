@@ -1,0 +1,121 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { planVisuals, type VWord } from '../src/visuals.ts';
+import { loadStylePack } from '../src/style-pack.ts';
+
+const pack = loadStylePack('story-explainer');
+const T = pack.look.theme;
+
+/** The owner's reel, as said (caption fixes applied), each sentence spread evenly over its span. */
+const SENTENCES: [number, string][] = [
+  [0.1, 'People are editing professional style videos using Claude Code, but I see two major problems in it.'],
+  [6.0, 'The first problem is that it is taking too much token usage in just editing of one video.'],
+  [10.9, 'The second problem is that only Claude have the better intelligence of editing videos than any other agent.'],
+  [16.6, 'I also tried to edit videos using Antigravity or Codex.'],
+  [20.1, 'The outputs were very interesting Antigravity and Codex both have made my video trash just zoom in and zoom out'],
+  [27.9, 'Just to challenge this problem, I developed FRAME, a free open source intelligence for your AI agent to edit your videos professionally.'],
+  [36.6, 'It will decrease your token usage by up to 36% and it has 39 total skills so Codex or Antigravity can also edit videos professionally like Claude do.'],
+  [46.9, 'So it is not necessary to have Claude just to edit videos you can now use Antigravity or Codex with FRAME just follow me and comment FRAME.'],
+  [55.5, "I will share you its link and don't forget to save this video."],
+];
+const DUR = 59;
+function reel(): { words: VWord[]; pages: number[] } {
+  const words: VWord[] = [], pages: number[] = [];
+  SENTENCES.forEach(([t0, s], i) => {
+    const toks = s.split(' '), end = (SENTENCES[i + 1]?.[0] ?? DUR) - 0.1, d = (end - t0) / toks.length;
+    toks.forEach((w, k) => { words.push({ w, s: +(t0 + k * d).toFixed(3), e: +(t0 + (k + 0.85) * d).toFixed(3) }); if (k % 3 === 0) pages.push(words.at(-1)!.s); });
+  });
+  // Pages of three words that start again with each sentence, like the pack's captions.
+  return { words, pages };
+}
+const plan = () => {
+  const { words, pages } = reel();
+  return planVisuals({ words, dur: DUR, theme: T, pageStarts: pages, hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, captionFont: 'semibold' });
+};
+const scenes = (p: ReturnType<typeof plan>) => p.ops.filter((o) => o.op === 'scene') as { id: string; spec: { at: number; duration: number; layers: Record<string, unknown>[] } }[];
+const texts = (s: { spec: { layers: Record<string, unknown>[] } }) => s.spec.layers.filter((l) => l.kind === 'text').map((l) => String(l.text));
+
+test('each beat of the reel gets the kind its words call for', () => {
+  const p = plan();
+  assert.deepEqual(p.beats.map((b) => b.kind), ['hook', 'problem', 'lockin', 'names', 'verdict', 'reveal', 'change', 'count', 'names', 'swap', 'cta']);
+  assert.equal(p.brand, 'FRAME');
+  assert.ok(p.names.includes('Antigravity') && p.names.includes('Codex'));
+  // One sentence with two figures and a list splits into three beats; "Antigravity and Codex" is never cut apart.
+  assert.match(p.beats[6]!.text, /36%$/);
+  assert.match(p.beats[7]!.text, /^and it has 39 total skills$/);
+  assert.match(p.beats[4]!.text, /Antigravity and Codex both/);
+  // The call to action starts its own beat, with the "just" before it, and runs on into "save this video".
+  assert.match(p.beats[10]!.text, /^just follow me .* save this video\.$/);
+  assert.deepEqual(p.beats[1]!.chapter, { n: 1, label: 'TOKEN USAGE' });
+  assert.deepEqual(p.beats[2]!.chapter, { n: 2, label: 'ONLY CLAUDE' });
+});
+
+test('splits for the panels, full face for the hook, the reveal and a list when a split runs long', () => {
+  const p = plan();
+  assert.equal(p.windows.length, 4);
+  const [w1, w2, w3, w4] = p.windows;
+  assert.ok(w1!.at > 5.5 && w1!.at <= 6.0, `first split starts on the first problem, not in the hook (${w1!.at})`);
+  for (const w of p.windows) assert.ok(Math.min(w.until, DUR) - w.at <= pack.layout.maxSplitRun + 0.5, `${w.at}-${w.until} within the run limit`);
+  assert.ok(w2!.at >= 20 && w3!.at >= 36.5 && w4!.at >= 46.8, 'the reveal (27.9-36.6) stays full face');
+  assert.ok(p.beats[3]!.full && p.beats[8]!.full, 'the two name lists give the face back');
+  const layout = p.ops.filter((o) => o.op === 'layout');
+  assert.deepEqual(layout[0], { op: 'layout', kind: 'full', at: 0, until: DUR + 1 });
+  assert.equal(layout.filter((o) => o.kind === 'split').length, 4);
+  // Switches land a frame before a caption page, never inside one.
+  const { pages } = reel();
+  for (const w of p.windows) assert.ok(pages.some((s) => s >= w.at && s - w.at < 0.04), `${w.at} sits just before a page`);
+});
+
+test('panels act the claim out and never invent a figure', () => {
+  const p = plan(), sc = scenes(p);
+  const by = (kind: string) => sc.find((s) => s.id.endsWith(`-${kind}`))!;
+  for (const k of ['problem', 'lockin', 'verdict', 'swap']) for (const t of texts(by(k)).filter((x) => !/^0\d  /.test(x))) assert.doesNotMatch(t, /\d/, `${k}: "${t}" shows no number the speaker did not say`);
+  assert.ok(texts(by('problem')).includes('Too much'));
+  assert.ok(texts(by('lockin')).some((t) => t === 'Claude') && texts(by('lockin')).some((t) => t === 'Antigravity'));
+  assert.ok(!texts(by('lockin')).includes('Claude Code'), 'Claude is not compared with Claude Code');
+  assert.ok(texts(by('change')).includes('−36%') && texts(by('change')).includes('With FRAME'));
+  assert.ok(texts(by('count')).includes('39') && texts(by('count')).includes('total skills'));
+  assert.ok(texts(by('swap')).includes('Claude only') && texts(by('swap')).includes('Antigravity or Codex + FRAME'));
+  assert.ok(texts(by('cta')).includes('FRAME') && texts(by('cta')).includes('Free · Open source'));
+  // The hook's title and the reveal's card are full-face scenes: the title is gone before the first split.
+  const title = sc.find((s) => s.id.endsWith('hook-title'))!;
+  assert.deepEqual(texts(title), ['Two major problems.']);
+  assert.ok(title.spec.at + title.spec.duration <= p.windows[0]!.at + 1e-6);
+  assert.deepEqual(texts(sc.find((s) => s.id.endsWith('reveal'))!).sort(), ['FRAME', 'Free', 'Open source']);
+});
+
+test('every key sits inside its layer, and the window ends with the panel sliding away', () => {
+  for (const s of scenes(plan())) {
+    for (const l of s.spec.layers) {
+      const span = (typeof l.end === 'number' ? Math.min(l.end, s.spec.duration) : s.spec.duration) - (typeof l.start === 'number' ? l.start : 0);
+      for (const k of (l.keys as { t: number }[] | undefined) ?? []) assert.ok(k.t <= span + 1e-6, `${s.id}/${String(l.id)} key ${k.t} > span ${span}`);
+    }
+  }
+  const lastOfW1 = scenes(plan()).find((s) => s.id.endsWith('-lockin'))!;
+  const bd = lastOfW1.spec.layers.find((l) => l.id === 'bd')!;
+  assert.ok((bd.keys as { y?: number }[]).at(-1)!.y! < 0, 'the backdrop slides up with the picture');
+});
+
+test('captions carry meaning: names blue, problems red, gains green, on a box; seam in splits, chin in full face', () => {
+  const p = plan(), cap = p.ops.find((o) => o.op === 'captions') as { emphasisBox: boolean; emphasisWords: string[]; emphasisFont: string; ranges: { from: number; to: number; y: number; accent: string }[] };
+  assert.equal(cap.emphasisBox, true);
+  assert.equal(cap.emphasisFont, 'semibold', 'key words keep the caption face (no thin serif italic)');
+  for (const w of ['Claude', 'Antigravity', 'Codex', 'FRAME', 'trash', '36%', '39', 'decrease', 'two', 'major', 'problems']) assert.ok(cap.emphasisWords.includes(w), w);
+  const at = (t: number) => cap.ranges.find((r) => t >= r.from && t < r.to)!;
+  const { words } = reel();
+  const when = (w: string) => words.find((x) => x.w.replace(/[.,]$/, '') === w)!.s;
+  assert.equal(at(when('trash')).accent, T.danger);
+  assert.equal(at(when('36%')).accent, T.ok);
+  assert.equal(at(when('Code')).accent, T.accent);
+  assert.equal(at(when('trash')).y, 0.475, 'on the seam in a split');
+  assert.equal(at(when('developed')).y, 0.66, 'under the chin in full face');
+  assert.ok(cap.ranges.length <= 32);
+});
+
+test('no words, or words with nothing to show, give a full-face reel', () => {
+  assert.deepEqual(planVisuals({ words: [], dur: 5, theme: T }).ops, []);
+  const words = 'Hello there this is a quiet little update about my week'.split(' ').map((w, k) => ({ w, s: k * 0.4, e: k * 0.4 + 0.3 }));
+  const p = planVisuals({ words, dur: 5, theme: T });
+  assert.equal(p.windows.length, 0);
+  assert.deepEqual(p.ops.filter((o) => o.op === 'layout'), [{ op: 'layout', kind: 'full', at: 0, until: 6 }]);
+});
