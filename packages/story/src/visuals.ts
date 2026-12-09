@@ -358,7 +358,8 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
           const rows: KitBox = { x: 0.66, y: r3(0.2 + 0.0375 * credited.length), w: 0.56, h: r3(0.075 * credited.length) };
           const when = credited.map((n) => rel(hits.find((h) => h.name === n)!.t));
           out.push(...checklist('ct-ok', rows, credited.map((n, j) => ({ label: n, ok: true, at: when[j]! })), T));
-          if (brand) credited.forEach((_, j) => out.push(...uiBadge(`ct-b${j}`, { x: 0.835, y: r3(rows.y - rows.h / 2 + 0.075 * (j + 0.5)), w: 0.2, h: 0.042 }, `+ ${brand}`, 'ok', T, seq([{ t: 0, o: 0 }], pop(when[j]! + 0.25)))));
+          const cw = brand ? badgeW(`+ ${brand}`, 'ok', 0.042, 0.2, 0.26) : 0;
+          if (brand) credited.forEach((_, j) => out.push(...uiBadge(`ct-b${j}`, { x: r3(0.935 - cw / 2), y: r3(rows.y - rows.h / 2 + 0.075 * (j + 0.5)), w: cw, h: 0.042 }, `+ ${brand}`, 'ok', T, seq([{ t: 0, o: 0 }], pop(when[j]! + 0.25)))));
         }
         title = [brand?.toLowerCase(), label].filter(Boolean).join(' · ');
         if (label.split(' ').length <= 2) badge = { text: `${v} ${label.split(' ').at(-1)!.toUpperCase()}`, tone: 'accent' };
@@ -488,7 +489,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     const tB = r3((bK ? bK.t : reveal.t0) - at);
     const adj = ADJ_BADGES.filter(([re]) => re.test(reveal.text.toLowerCase()));
     const adjAt = (re: RegExp) => { for (let k = reveal.k0; k <= reveal.k1; k++) if (re.test(norm(ws[k]!.w) + (ws[k + 1] ? ` ${norm(ws[k + 1]!.w)}` : ''))) return r3(ws[k]!.s - at); return tB + 0.5; };
-    const bw = 0.26;
+    const bw = Math.max(0.26, ...adj.slice(0, 3).map(([, label, tone]) => badgeW(label, tone, 0.042, 0.26, 0.3)));
     const layers: KitLayer[] = [
       { id: 'rv-card', kind: 'rrect', x: 0.5, y: 0.12, w: 0.84, h: 0.17, radius: T.radius ?? 22, fill: T.surface, strokeColor: T.line, strokeWidth: 2, overlap: true, keys: pop(tB) },
       panelText(T, 'rv-name', { x: 0.5, y: 0.093, w: 0.8, h: 0.1 }, brand, 'pn-big', { keys: pop(r3(tB + 0.06)) }),
@@ -512,17 +513,52 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     if (b.kind === 'cta') { const s = findWord(b, /^save$/); if (s >= 0) ops.push({ op: 'sfx', kind: 'click', at: r3(tOf(s)), tag: VISUALS_TAG }); }
   }
   notes.unshift(`visuals: ${beats.length} beats, ${kept.length} split windows (${r3(kept.reduce((s, w) => s + Math.min(w.until, i.dur) - w.at, 0))}s of ${r3(i.dur)}s), names ${names.join(', ') || 'none'}${brand ? `, brand ${brand}` : ''}`);
+  // Text was fitted at the kit's sizes; the scene shows some styles larger (typeScale). Fit each such text again at the
+  // size it is shown, stepping down to the kit's 85%/70% variant where it would clip (wider faces on other machines).
+  for (const o of ops) {
+    if (o.op !== 'scene') continue;
+    const spec = o.spec as { layers: KitLayer[]; styles: unknown };
+    spec.layers = spec.layers.map((l) => {
+      const st = typeof l.style === 'string' ? l.style : undefined, k = st ? scaleOf(st) : 1;
+      if (l.kind !== 'text' || !st || k === 1 || typeof l.text !== 'string' || typeof l.w !== 'number' || typeof l.h !== 'number') return l;
+      try {
+        const r = panelText(T, String(l.id), { x: l.x as number, y: l.y as number, w: l.w / k, h: l.h / k }, l.text, st.replace(/-(85|70)$/, ''), { extra: EXTRA });
+        return r.style === st ? l : { ...l, style: r.style };
+      } catch { return l; }
+    });
+    spec.styles = styles(spec.layers);
+  }
   return { beats, windows: kept, ops, notes, names, ...(brand && { brand }) };
 
   // -------------------------------------------------------------- local panel helpers
+  // Faces differ by machine (a Mac's heavy and mono faces are wider than Windows'): a planner style that does not fit
+  // steps down to 85% and then 70% of its size, like the kit's, before the text is given up.
   function textL(id: string, box: KitBox, t: string, style: string, keys: KitKey[], align: 'left' | 'center' = 'center'): KitLayer {
-    return panelText(T, id, box, t, style, { keys, align, extra: EXTRA });
+    try {
+      return panelText(T, id, box, t, style, { keys, align, extra: EXTRA });
+    } catch (e) {
+      const base = EXTRA.find((s) => s.id === style);
+      if (!base) throw e;
+      for (const p of [85, 70]) {
+        const id2 = `${style}-${p}`;
+        if (!EXTRA.some((s) => s.id === id2)) EXTRA.push({ ...base, id: id2, size: Math.round(((base.size as number) * p) / 100) });
+        try { return panelText(T, id, box, t, id2, { keys, align, extra: EXTRA }); } catch { /* smaller still */ }
+      }
+      throw e;
+    }
+  }
+  /** The narrowest badge width (from `min`, up to `max`) whose text fits in this machine's face. */
+  function badgeW(text: string, tone: KitTone, h: number, min: number, max = 0.4): number {
+    for (let w = min; w <= max + 1e-9; w = r3(w + 0.01)) {
+      try { const k = scaleOf(`kit-${tone}`); panelText(T, 'probe', { x: 0.5, y: 0.5, w: (w * 0.9) / k, h: (h * 0.7) / k }, text, `kit-${tone}`); return r3(w); } catch { /* wider */ }
+    }
+    return max;
   }
   /** An app window as in a screen recording: three dots, a mono title, a status badge on the right. */
   function windowCard(id: string, box: KitBox, title: string, at: number, badge?: { text: string; tone: KitTone }): KitLayer[] {
     const top = box.y - box.h / 2, left = box.x - box.w / 2, right = box.x + box.w / 2, bar = 0.05, cy = r3(top + bar / 2);
     const keys = fadeIn(Math.max(0, at), 0.25);
-    const bw = badge ? r3(Math.min(0.34, 0.06 + 0.024 * badge.text.length)) : 0;
+    const bw = badge ? badgeW(badge.text, badge.tone, 0.04, r3(Math.min(0.34, 0.06 + 0.024 * badge.text.length)), 0.42) : 0;
     const tw = r3(box.w - 0.16 - bw - 0.04);
     const out: KitLayer[] = [
       { id, kind: 'rrect', ...box, radius: 30, fill: '#171E2B', strokeColor: '#2A3344', strokeWidth: 3, overlap: true, keys },
@@ -563,6 +599,11 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
 /** Phone-size type: the kit's small sizes (26-38 px of 1920) are too small on a phone. */
 const TYPE: Record<string, number> = { 'pn-label': 32, 'kit-small': 36, 'kit-mono': 38, 'kit-body': 46, 'kit-accent': 38, 'kit-ok': 38, 'kit-danger': 38, 'kit-title': 60, 'kit-button': 40 };
 const KIT_SIZE: Record<string, number> = { 'pn-label': 26, 'kit-small': 28, 'kit-mono': 30, 'kit-body': 38, 'kit-accent': 30, 'kit-ok': 30, 'kit-danger': 30, 'kit-title': 54, 'kit-button': 36 };
+/** How much larger the scene shows a kit style than the kit measured it (1 for styles it does not scale). */
+function scaleOf(style: string): number {
+  const base = style.replace(/-(85|70)$/, ''), want = TYPE[base], was = KIT_SIZE[base];
+  return want && was ? want / was : 1;
+}
 function typeScale(styles: Record<string, unknown>[]): Record<string, unknown>[] {
   return styles.map((st) => {
     const base = String(st.id).replace(/-(85|70)$/, '');

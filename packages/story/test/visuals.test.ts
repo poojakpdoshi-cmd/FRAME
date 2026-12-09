@@ -176,6 +176,21 @@ test('the face sits in a rounded card while split; the hook names its tool on an
   for (const s of sc) assert.ok(s.spec.layers.length <= 32, `${s.id}: ${s.spec.layers.length} layers`);
 });
 
+test('wider faces (another machine) keep every panel and nothing clips', async () => {
+  const { diagnoseScenes } = await import('../../motion/src/scene.ts');
+  const { emptyTimeline, newClip, visualSceneSchema } = await import('../../core/src/index.ts');
+  const { words, pages } = reel();
+  for (const fonts of [T.fonts, { ...T.fonts, ui: 'Verdana', strong: 'Arial Black', mono: 'Courier New' }]) {
+    const p = planVisuals({ words, dur: DUR, theme: { ...T, fonts }, pageStarts: pages, hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, captionFont: 'semibold' });
+    assert.ok(!p.notes.some((n) => /no panel/.test(n)), `${fonts.mono}: ${p.notes.filter((n) => /no panel/.test(n)).join(' | ')}`);
+    const tl = emptyTimeline('9:16', 30);
+    tl.clips.push(newClip(tl, 'v1', 0, DUR));
+    tl.scenes = scenes(p).map((o) => { const r = visualSceneSchema.parse(o.spec); assert.ok(r.ok, o.id); return { id: o.id, spec: r.value }; });
+    const errors = diagnoseScenes(tl, [], {} as never).issues.filter((x) => x.severity === 'error');
+    assert.deepEqual(errors.map((x) => x.msg), [], fonts.mono);
+  }
+});
+
 test('no words, or words with nothing to show, give a full-face reel', () => {
   assert.deepEqual(planVisuals({ words: [], dur: 5, theme: T }).ops, []);
   const words = 'Hello there this is a quiet little update about my week'.split(' ').map((w, k) => ({ w, s: k * 0.4, e: k * 0.4 + 0.3 }));
