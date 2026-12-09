@@ -159,10 +159,29 @@ export interface ColorGrade {
   inputColorSpace?: 'auto' | 'bt709' | 'bt601' | 'bt2020' | 'hlg' | 'pq';
 }
 
-export type Effect = FxTransform | FxMask | FxBlur | FxGlow | FxShadow | FxBlend | FxChromaKey | FxMotionBlur | FxPerspective;
+/**
+ * A short timed accent on a clip (clip-local seconds), rendered only inside its window:
+ *  - rgb    colour channels split apart (chromatic aberration), easing back;
+ *  - flash  a white flash that fades out;
+ *  - focus  the shot starts out of focus and sharpens (a focus pull);
+ *  - glitch a hard channel split with digital noise.
+ * `amt` scales the strength (1 = the designed look).
+ */
+export const PULSE_KINDS = ['rgb', 'flash', 'focus', 'glitch'] as const;
+export type PulseKind = (typeof PULSE_KINDS)[number];
+export interface FxPulse {
+  type: PulseKind;
+  at: number;
+  d: number;
+  amt: number;
+  /** Owner of a generated effect (e.g. 'direct'), so re-running that op replaces it. */
+  tag?: string;
+}
+
+export type Effect = FxTransform | FxMask | FxBlur | FxGlow | FxShadow | FxBlend | FxChromaKey | FxMotionBlur | FxPerspective | FxPulse;
 
 export const FX_PRESETS = ['zoomin', 'zoomout', 'push', 'pull', 'panleft', 'panright', 'panup', 'pandown'] as const;
-export const FX_KINDS = ['kf', 'mask', 'blur', 'glow', 'shadow', 'blend', 'chromakey', 'mblur', 'persp', 'chain', 'clear', ...FX_PRESETS] as const;
+export const FX_KINDS = ['kf', 'mask', 'blur', 'glow', 'shadow', 'blend', 'chromakey', 'mblur', 'persp', 'chain', 'clear', ...PULSE_KINDS, ...FX_PRESETS] as const;
 
 export const EFFECT_CHAINS: Record<string, () => Effect[]> = {
   'cinematic-vignette': () => [{ type: 'kf', keys: [{ t: 0, s: 1.02 }, { t: 4, s: 1.06, e: 'linear' }] }],
@@ -528,8 +547,18 @@ export function validateEffect(e: Effect): Effect {
         if (!Number.isFinite(e[k]) || e[k] < -0.5 || e[k] > 1.5) throw bad(`persp ${k} out of range [-0.5, 1.5]`);
       }
       return e;
+    case 'rgb':
+    case 'flash':
+    case 'focus':
+    case 'glitch':
+      if (!(e.at >= 0)) throw bad(`${e.type} at must be >= 0`);
+      if (!(e.d >= 0.04 && e.d <= 3)) throw bad(`${e.type} d must be in [0.04, 3]`);
+      if (!(e.amt > 0 && e.amt <= 3)) throw bad(`${e.type} amt must be in (0, 3]`);
+      return e;
   }
 }
+
+export const isPulse = (f: Effect): f is FxPulse => (PULSE_KINDS as readonly string[]).includes(f.type);
 
 export function shiftFx(fx: Effect[] | undefined, dt: number): Effect[] | undefined {
   if (!fx) return undefined;
@@ -541,7 +570,7 @@ export function shiftFx(fx: Effect[] | undefined, dt: number): Effect[] | undefi
     else if (f.type === 'mask') {
       if (f.reveal) f.reveal.at = r(f.reveal.at);
       if (f.keys) for (const k of f.keys) k.t = r(k.t);
-    }
+    } else if (isPulse(f)) f.at = r(f.at);
   }
   return out;
 }
@@ -553,6 +582,7 @@ export function scaleFx(fx: Effect[] | undefined, k: number): Effect[] | undefin
   const r = (x: number) => Math.round(x * k * 1e6) / 1e6;
   for (const f of out) {
     if (f.type === 'kf') for (const key of f.keys) key.t = r(key.t);
+    else if (isPulse(f)) { f.at = r(f.at); f.d = Math.max(0.04, r(f.d)); }
     else if (f.type === 'mask') {
       if (f.reveal) {
         f.reveal.at = r(f.reveal.at);

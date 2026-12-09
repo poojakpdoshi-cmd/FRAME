@@ -98,3 +98,21 @@ test('layout keys are re-derived after a cut, with one tagged kf per overlapping
   const [kf] = holder.fx!.filter((f) => f.type === 'kf' && f.tag === 'layout');
   assert.ok(kf!.type === 'kf' && kf!.keys.some((k) => k.y === 0.25));
 });
+
+test('a slide whose ease crosses a cut keeps its keys in order and its motion continuous across the cut', async () => {
+  const { sampleKeys, ease } = await import('../src/index.ts');
+  // Slide in at 3.9 (ramp to 4.2 crosses the 4 s cut); slide out at 8.1 (ramp from 7.8 crosses the 8 s cut).
+  const { tl } = applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 3.9, until: 8.1 }], ctx);
+  const curve = (t: number) => (t <= 3.9 || t >= 8.1 ? 0 : 0.25 * ease('io', Math.min(1, (t - 3.9) / 0.3, (8.1 - t) / 0.3)));
+  for (const [id, start] of [['c1', 0], ['c2', 4], ['c3', 8]] as const) {
+    const [f] = layoutFx(tl, id);
+    assert.ok(f && f.type === 'kf', `${id} has layout keys`);
+    const ts = f.keys.map((k) => k.t);
+    assert.deepEqual(ts, [...ts].sort((a, b) => a - b), `${id} keys in order: ${ts}`);
+    // Every frame of the clip follows the one slide curve, so nothing jumps at a cut.
+    for (let fr = 0; fr <= 4 * 30; fr++) {
+      const t = fr / 30;
+      assert.ok(Math.abs(sampleKeys(f.keys, 'y', t) - curve(start + t)) < 0.004, `${id} at ${t}: ${sampleKeys(f.keys, 'y', t)} vs ${curve(start + t)}`);
+    }
+  }
+});

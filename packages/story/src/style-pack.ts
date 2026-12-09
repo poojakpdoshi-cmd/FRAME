@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { arr, bool, num, obj, oneOf, str, formatIssues, FrameError, TRANSITIONS, type Infer } from '../../core/src/index.ts';
 import type { KitTheme } from '../../motion/src/kit.ts';
 import { MOMENT_KINDS } from './moments.ts';
-import { DIRECT_EFFECTS, type EffectGrammar } from './direct.ts';
+import { DIRECT_EFFECTS, isDirectEntry, type EffectGrammar } from './direct.ts';
 
 export const STYLE_PACK_SCHEMA = 'frame.style-pack/1';
 
@@ -119,8 +119,7 @@ function readPack(id: string, root: string): StylePack {
   }
   for (const r of p.effects?.rules ?? []) {
     for (const e of r.do) {
-      const ok = (DIRECT_EFFECTS as readonly string[]).includes(e) || (e.startsWith('transition:') && (TRANSITIONS as readonly string[]).includes(e.slice(11)));
-      if (!ok) throw new FrameError('E_INPUT', `style pack '${id}' is invalid: effects rule '${r.on}' has unknown effect '${e}'`, `effects: ${DIRECT_EFFECTS.join(', ')}, transition:<type>`);
+      if (!isDirectEntry(e, TRANSITIONS)) throw new FrameError('E_INPUT', `style pack '${id}' is invalid: effects rule '${r.on}' has unknown effect '${e}'`, `effects: ${DIRECT_EFFECTS.join(', ')}, transition:<type>; stack with '+'`);
     }
     if (r.sfx && !p.sound.sfx.includes(r.sfx)) throw new FrameError('E_INPUT', `style pack '${id}' is invalid: effects rule '${r.on}' uses sfx '${r.sfx}', not in sound.sfx`);
   }

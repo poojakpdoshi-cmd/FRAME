@@ -15,7 +15,7 @@
  */
 import {
   type Clip, type Effect, type FxMask, type Key, type KeyProp, type Ease, type MaskKey,
-  sampleKeys, ease, springHorizon,
+  sampleKeys, ease, springHorizon, isPulse,
 } from '../../core/src/index.ts';
 import { canvasModule } from '../../motion/src/vector.ts';
 import { FrameError } from '../../core/src/errors.ts';
@@ -140,7 +140,8 @@ function combine(parts: (string | undefined)[], op: '*' | '+'): string | undefin
 /** Perspective filter implementing scale `S`, translation (X,Y as frame fractions), rotation R (deg) about the centre. */
 export function transformFilter(fx: Effect[], W: number, H: number, fps: number, bg: string, timeOffset = 0, transparent = false): string | undefined {
   const kfs = transforms(fx);
-  const T = timeOffset ? `(in/${fps}+${n(timeOffset)})` : `(in/${fps})`;
+  // perspective counts frames from 1 (`in` is 1 on the first frame), so frame k shows time (in-1)/fps.
+  const T = timeOffset ? `((in-1)/${fps}+${n(timeOffset)})` : `((in-1)/${fps})`;
   const S = combine(kfs.map((k) => keyExpr(k.keys, 's', T)), '*');
   const X = combine(kfs.map((k) => keyExpr(k.keys, 'x', T)), '+');
   const Y = combine(kfs.map((k) => keyExpr(k.keys, 'y', T)), '+');
@@ -523,6 +524,22 @@ function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string
       out.push(
         `format=yuva420p,split=2[sf${tag}][ss${tag}];[ss${tag}]alphaextract,gblur=sigma=${n(f.blur)}[sa${tag}];color=c=${col}:s=${W}x${H}:r=${fps}:d=${D},format=yuva420p[sc${tag}];[sc${tag}][sa${tag}]alphamerge[sh${tag}];color=c=black@0:s=${W}x${H}:r=${fps}:d=${D},format=yuva420p[sb${tag}];[sb${tag}][sh${tag}]overlay=${Math.round(f.dx)}:${Math.round(f.dy)}:shortest=1,format=yuva420p,colorchannelmixer=aa=${n(f.opacity)}[so${tag}];[so${tag}][sf${tag}]overlay=0:0:shortest=1`,
       );
+    } else if (isPulse(f)) {
+      // Timed accents: each filter runs only inside its window (enable), so the rest of the clip is untouched.
+      const a = Math.max(0, f.at - timeOffset), b = a + f.d, m = a + f.d / 2;
+      const win = (s: number, e: number) => `enable='between(t,${n(s)},${n(e)})'`;
+      if (f.type === 'rgb' || f.type === 'glitch') {
+        // Chroma planes are half width (4:2:0): a shift of px chroma pixels splits the colours by 2*px.
+        const px = Math.max(1, Math.round((f.amt * W * (f.type === 'glitch' ? 0.02 : 0.012)) / 2)), half = Math.max(1, Math.round(px / 2));
+        out.push(`chromashift=cbh=${-px}:crh=${px}:edge=smear:${win(a, m)}`, `chromashift=cbh=${-half}:crh=${half}:edge=smear:${win(m, b)}`);
+        if (f.type === 'glitch') out.push(`noise=alls=${Math.round(Math.min(60, 28 * f.amt))}:allf=t:${win(a, b)}`);
+      } else if (f.type === 'flash') {
+        out.push(`eq=brightness='${n(Math.min(1, 0.55 * f.amt))}*(1-(t-${n(a)})/${n(f.d)})':eval=frame:${win(a, b)}`);
+      } else {
+        // A focus pull: out of focus, sharpening in three steps.
+        const s = 14 * f.amt, k = f.d / 3;
+        out.push(`gblur=sigma=${n(s)}:${win(a, a + k)}`, `gblur=sigma=${n(s / 2.5)}:${win(a + k, a + 2 * k)}`, `gblur=sigma=${n(s / 7)}:${win(a + 2 * k, b)}`);
+      }
     }
   }
   return out;

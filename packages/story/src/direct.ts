@@ -13,14 +13,19 @@
  */
 import type { Moment, MomentKind } from './moments.ts';
 
-/** Effects the director can compile. `transition:<type>` uses any FRAME transition at a cut. */
-export const DIRECT_EFFECTS = ['punch', 'punch-hard', 'push', 'pull', 'whip', 'shake'] as const;
+/** Effects the director can compile. `transition:<type>` uses any FRAME transition at a cut. A grammar entry may
+ * stack effects on one moment with '+', e.g. 'punch-hard+rgb'. */
+export const DIRECT_EFFECTS = ['punch', 'punch-hard', 'push', 'pull', 'whip', 'shake', 'rgb', 'flash', 'focus', 'glitch'] as const;
 export type DirectEffect = (typeof DIRECT_EFFECTS)[number] | `transition:${string}`;
+/** Whether a grammar entry names only effects the director can place (`transitions` lists the valid types). */
+export function isDirectEntry(entry: string, transitions: readonly string[]): boolean {
+  return entry.split('+').every((e) => (DIRECT_EFFECTS as readonly string[]).includes(e) || (e.startsWith('transition:') && transitions.includes(e.slice(11))));
+}
 
 export interface EffectRule {
   on: MomentKind;
   /** Effects for this moment kind, in preference order; the rule does not use the same one twice running. */
-  do: DirectEffect[];
+  do: string[];
   /** Sound under the effect (an sfx kind). */
   sfx?: string;
   /** Only moments at least this strong (0-1). */
@@ -106,14 +111,14 @@ export function planDirection(i: DirectInput): Direction {
   const ruleOf = (m: Moment) => g.rules.findIndex((r) => r.on === m.kind && m.strength >= (r.min ?? 0));
   const cands = i.moments.map((m) => ({ m, r: ruleOf(m) })).filter((x) => x.r >= 0)
     .sort((a, b) => a.r - b.r || b.m.strength - a.m.strength || a.m.t - b.m.t);
-  type Fit = { e: DirectEffect; out: Record<string, unknown>[]; how: string };
+  type Fit = { e: string; out: Record<string, unknown>[]; how: string };
   const chosen: { m: Moment; r: number; fits: Fit[] }[] = [];
   const skipped: string[] = [];
   for (const c of cands) {
     if (chosen.length >= budget) { skipped.push(`${c.m.kind} "${c.m.word}"@${c.m.t} (budget ${g.perMin}/min)`); continue; }
     const near = chosen.find((x) => Math.abs(x.m.t - c.m.t) < g.minGap);
     if (near) { skipped.push(`${c.m.kind} "${c.m.word}"@${c.m.t} (${r2(Math.abs(near.m.t - c.m.t))}s from ${near.m.kind} "${near.m.word}")`); continue; }
-    const tried = g.rules[c.r]!.do.map((e) => ({ e, got: compile(e, c.m) }));
+    const tried = g.rules[c.r]!.do.map((e) => ({ e, got: compileEntry(e, c.m) }));
     const fits = tried.flatMap((x) => (typeof x.got === 'string' ? [] : [{ e: x.e, ...x.got }]));
     if (!fits.length) { skipped.push(`${c.m.kind} "${c.m.word}"@${c.m.t} (${tried.map((x) => `${x.e}: ${x.got as string}`).join('; ')})`); continue; }
     chosen.push({ ...c, fits });
@@ -154,6 +159,18 @@ export function planDirection(i: DirectInput): Direction {
   }
   function blur(clip: string, frames: number): Record<string, unknown> {
     return { op: 'fx', kind: 'mblur', clip, frames, tag: TAG };
+  }
+
+  /** A grammar entry: one effect, or several stacked with '+'; it fits only if every part fits. */
+  function compileEntry(entry: string, m: Moment): { out: Record<string, unknown>[]; how: string } | string {
+    const parts = entry.split('+').map((e) => ({ e, got: compile(e as DirectEffect, m) }));
+    const bad = parts.find((x) => typeof x.got === 'string');
+    if (bad) return parts.length > 1 ? `${bad.e}: ${bad.got as string}` : (bad.got as string);
+    const ok = parts.map((x) => x.got as { out: Record<string, unknown>[]; how: string });
+    return { out: ok.flatMap((x) => x.out), how: ok.map((x) => x.how).join(' + ') };
+  }
+  function pulse(clip: string, kind: string, at: number, d: number): Record<string, unknown> {
+    return { op: 'fx', kind, clip, at: r3(at), d: r2(d), tag: TAG };
   }
 
   function compile(e: DirectEffect, m: Moment): { out: Record<string, unknown>[]; how: string } | string {
@@ -197,6 +214,19 @@ export function planDirection(i: DirectInput): Direction {
       if (s < 1.03) return 'no zoom room for a shake';
       const k: [number, number, number, number][] = [[0, 1, 0, 0], [0.04, s, a, -a * 0.7], [0.08, s, -a * 0.8, a * 0.6], [0.13, s, a * 0.5, a * 0.4], [0.19, s, -a * 0.3, -a * 0.25], [0.26, 1, 0, 0]];
       return { out: [kf(c.id, k.map(([t, sc, x, y]) => [local + t, sc, x, y, 'linear']))], how: 'impact shake 0.26s' };
+    }
+    if (e === 'rgb' || e === 'glitch') {
+      // Accents on the word itself.
+      const d = e === 'rgb' ? 0.3 : 0.2;
+      if (left < d) return 'shot ends too soon';
+      return { out: [pulse(c.id, e, local, d)], how: `${e === 'rgb' ? 'RGB split' : 'glitch'} ${d}s` };
+    }
+    if (e === 'flash' || e === 'focus') {
+      // Into the incoming shot of a cut when there is one (no audio overlap, unlike a transition), else on the word.
+      const cut = cutNear(m.t), tgt = cut ?? c, at = cut ? 0 : local, d = e === 'flash' ? 0.2 : 0.45;
+      if (tgt.dur - at < d) return 'shot ends too soon';
+      const what = e === 'flash' ? 'white flash' : 'focus pull';
+      return { out: [pulse(tgt.id, e, at, d)], how: cut ? `${what} into the cut at ${r2(cut.start)}s (${d}s)` : `${what} on the word (${d}s)` };
     }
     if (e.startsWith('transition:')) {
       const cut = cutNear(m.t);

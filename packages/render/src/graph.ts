@@ -128,7 +128,8 @@ function fitChain(fit: Clip['fit'], W: number, H: number, cx: number, cy: number
  */
 export function zoomExpr(c: Clip, frames: number, fps: number): string | undefined {
   const parts: string[] = [];
-  const ts = `(${n3(c.in)}+in*${n3(c.speed)}/${fps})`;
+  // perspective counts frames from 1 (`in` is 1 on the first frame).
+  const ts = `(${n3(c.in)}+(in-1)*${n3(c.speed)}/${fps})`;
   for (const z of c.zoom) {
     const amt = z.to - 1;
     if (amt <= 0) continue;
@@ -144,7 +145,7 @@ export function zoomExpr(c: Clip, frames: number, fps: number): string | undefin
   let env = '';
   if (parts.length) env = parts.reduce((a, b) => `max(${a},${b})`);
   const base = c.base !== 1 ? n3(c.base) : '';
-  const push = c.push > 0 ? `(1+${n3(c.push)}*in/${Math.max(1, frames)})` : '';
+  const push = c.push > 0 ? `(1+${n3(c.push)}*(in-1)/${Math.max(1, frames)})` : '';
   if (!env && !base && !push) return undefined;
   return [base, push, env ? `(1+${env})` : ''].filter(Boolean).join('*');
 }

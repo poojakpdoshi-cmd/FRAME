@@ -35,9 +35,9 @@ import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
 import {
-  FX_KINDS, FX_PRESETS, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
-  parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx,
-  type Effect, type Key, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade,
+  FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
+  parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx, ease,
+  type Effect, type Key, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade, type PulseKind,
 } from './effects.ts';
 
 export interface OpContext {
@@ -466,30 +466,37 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
 
 /**
  * Rebuild each main clip's `tag:'layout'` keyframes from `tl.layout`. Key `y` is the picture's downward
- * offset in frame fractions (0 outside windows, ramping to `shift` over `ease` seconds). Times are
- * clip-local output seconds, so clip speed is already accounted for by `layout()`.
+ * offset in frame fractions: one curve in timeline time (0 outside windows, eased up to `shift` over `ease`
+ * seconds at a window's start and back down at its end). Each clip gets that curve in its own output seconds: a
+ * ramp inside the clip is one eased segment; a ramp cut by the clip's edge is followed frame by frame, so the
+ * picture never jumps at a cut and keys stay in order. Clip speed is already accounted for by `layout()`.
  */
 function rebuildLayoutFx(tl: Timeline): void {
   const eps = 1 / tl.settings.fps;
+  const wins = (tl.layout ?? []).map((w) => ({ ...w, ramp: Math.max(Math.min(w.ease, (w.until - w.at) / 2), eps) }));
+  const inside = (t: number) => wins.find((w) => t > w.at && t < w.until);
+  const yAt = (t: number) => { const w = inside(t); return w ? w.shift * ease('io', Math.min(1, (t - w.at) / w.ramp, (w.until - t) / w.ramp)) : 0; };
   for (const p of layout(tl)) {
     const c = p.clip;
     const rest = (c.fx ?? []).filter((f) => !(f.type === 'kf' && f.tag === 'layout'));
+    const t0 = p.start, t1 = p.start + p.dur;
     const keys: Key[] = [];
-    for (const w of tl.layout ?? []) {
-      const ws = w.at - p.start;
-      const we = w.until - p.start;
-      if (we <= 0 || ws >= p.dur) continue;
-      const ramp = Math.max(Math.min(w.ease, (we - ws) / 2), eps);
-      if (ws >= 0) {
-        keys.push({ t: r3(ws), y: 0 }, { t: r3(ws + ramp), y: w.shift, e: 'io' });
-      } else {
-        // The window began in an earlier clip; enter part-way up the ramp if it is still rising.
-        keys.push({ t: 0, y: r3(Math.max(0, Math.min(1, -ws / ramp)) * w.shift) });
-        if (ws + ramp > 0) keys.push({ t: r3(ws + ramp), y: w.shift, e: 'io' });
+    const push = (t: number, e?: Ease) => {
+      const k: Key = { t: r3(t - t0), y: r3(yAt(t)), ...(e && { e }) };
+      if (!keys.length || k.t > keys[keys.length - 1]!.t) keys.push(k);
+    };
+    if (inside(t0)) push(t0);
+    for (const w of wins) {
+      if (w.until <= t0 || w.at >= t1) continue;
+      for (const [ra, rb] of [[w.at, w.at + w.ramp], [w.until - w.ramp, w.until]] as const) {
+        if (rb <= t0 || ra >= t1) continue;
+        if (ra >= t0 - 1e-9 && rb <= t1 + 1e-9) { push(ra); push(rb, 'io'); continue; }
+        const s0 = Math.max(ra, t0), s1 = Math.min(rb, t1);
+        for (let t = s0; t < s1 - 1e-9; t += eps) push(t, 'linear');
+        push(s1, 'linear');
       }
-      if (we <= p.dur) keys.push({ t: r3(we - ramp), y: w.shift }, { t: r3(we), y: 0, e: 'io' });
-      else keys.push({ t: r3(p.dur), y: w.shift });
     }
+    if (inside(t1)) push(t1, 'linear');
     if (keys.length) rest.push({ type: 'kf', tag: 'layout', keys });
     if (rest.length) c.fx = rest;
     else delete c.fx;
@@ -765,6 +772,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
             x2: (op.x2 as number) ?? 0, y2: (op.y2 as number) ?? 1,
             x3: (op.x3 as number) ?? 1, y3: (op.y3 as number) ?? 1,
           });
+        } else if ((PULSE_KINDS as readonly string[]).includes(kind)) {
+          // A timed accent: `at` is clip seconds, or a timeline anchor resolved into this clip.
+          let at = typeof op.at === 'number' ? op.at : 0;
+          if (typeof op.at === 'string') { const pClip = placed().find((p) => p.clip.id === c.id); at = pClip ? Math.max(0, pt(op.at).t - pClip.start) : 0; }
+          const dflt = { rgb: 0.3, flash: 0.2, focus: 0.45, glitch: 0.2 }[kind as PulseKind];
+          const clipDur = 'speed' in c ? (c.out - c.in) / c.speed : c.d;
+          if (at >= clipDur) throw new FrameError('E_RANGE', `${kind} at ${r2(at)}s is past the end of ${c.id} (${r2(clipDur)}s)`, 'at is clip seconds; use "12.5s" or "@phrase" for timeline time');
+          eff = validateEffect({ type: kind as PulseKind, at: r2(at), d: (op.d as number | undefined) ?? dflt, amt: (op.amt as number | undefined) ?? 1 });
         } else if (kind === 'chain') {
           const chainName = (op.chain as string) ?? (op.mode as string);
           const builder = chainName ? EFFECT_CHAINS[chainName] : undefined;
@@ -784,7 +799,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           const d = (op.d as number | undefined) ?? Math.max(0.05, clipDur - at);
           eff = { type: 'kf', keys: presetKeys(kind as (typeof FX_PRESETS)[number], at, d, op.amt as number | undefined, op.e !== undefined ? validateEase(op.e) : undefined) };
         }
-        if (op.tag !== undefined && (eff.type === 'kf' || eff.type === 'mblur')) eff.tag = op.tag as string;
+        if (op.tag !== undefined && (eff.type === 'kf' || eff.type === 'mblur' || isPulse(eff))) eff.tag = op.tag as string;
         (c.fx ??= []).push(eff);
       }
       return `fx ${kind} ${targets.length === 1 ? targets[0]!.id : `${targets.length} clips`}`;

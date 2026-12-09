@@ -89,3 +89,16 @@ test('a moment no effect fits does not block its neighbours, and a rule falls ba
   assert.deepEqual(e.placements.map((p) => p.word), ['two']);
   assert.match(e.notes.join(' '), /topic "Next"@6 \(whip: no cut within 0\.35s to whip into\)/);
 });
+
+test('accents: RGB split and glitch on the word, flash and focus pull into the cut, stacked entries fit only whole', () => {
+  const g: EffectGrammar = { ...grammar, rules: [{ on: 'topic', do: ['flash'] }, { on: 'claim', do: ['punch-hard+rgb'] }, { on: 'number', do: ['focus'] }, { on: 'cta', do: ['glitch'] }] };
+  const d = planDirection({ clips, words, grammar: g, moments: [mo('topic', 4.05, 'The'), mo('claim', 6, 'only'), mo('number', 10, 'two'), mo('cta', 12, 'follow')] });
+  const fx = d.ops.filter((o) => o.op === 'fx' && o.kind !== 'kf').map((o) => [o.kind, o.clip, o.at, o.d]);
+  assert.deepEqual(fx, [['flash', 'c2', 0, 0.2], ['rgb', 'c2', 2, 0.3], ['focus', 'c4', 1, 0.45], ['glitch', 'c4', 3, 0.2]]);
+  assert.match(d.placements[0]!.why, /white flash into the cut at 4s \(0\.2s\)/);
+  assert.match(d.placements[1]!.why, /hard punch-in 1\.15x for 0\.45s \+ RGB split 0\.3s/);
+  assert.match(d.placements[2]!.why, /focus pull on the word/);
+  // A stack fits only if every part does: an RGB split cannot start 0.1 s before the shot ends.
+  const end = planDirection({ clips, words, grammar: g, moments: [mo('claim', 3.9, 'only')] });
+  assert.match(end.notes.join(' '), /claim "only"@3\.9 \(punch-hard\+rgb: rgb: shot ends too soon\)/);
+});
