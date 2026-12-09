@@ -569,6 +569,11 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     if (Math.abs(v.dur - expect) > 2 / fps + 0.06 || v.w !== W || v.h !== H || !v.audio) {
       throw new FrameError('E_INTERNAL', `output verification failed: got ${v.dur}s ${v.w}x${v.h} audio=${v.audio}, expected ${r2(expect, 3)}s ${W}x${H}`);
     }
+    // The container takes the longer stream's length: a picture that came out short would pass above and play
+    // ahead of its sound. Check the picture itself.
+    if (v.vdur !== undefined && Math.abs(v.vdur - expect) > 2 / fps + 0.02) {
+      throw new FrameError('E_INTERNAL', `output verification failed: the picture is ${v.vdur}s but the edit is ${r2(expect, 3)}s (it would drift against the sound)`, 'a render unit came out short; re-render, and report the timeline if it repeats');
+    }
     return v;
   };
   if ((await exists(outPath)) && (await fsp.readFile(markerFile, 'utf8').catch(() => '')) === finalKey) {

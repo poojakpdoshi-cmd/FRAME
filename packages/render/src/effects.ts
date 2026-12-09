@@ -514,7 +514,10 @@ function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string
       const gateExpr = f.gate === false ? undefined : motionActiveEnable(fx, timeOffset);
       if (gateExpr === '0') continue;
       const weights = Array.from({ length: f.frames }, (_, i) => n(Math.pow(f.decay ?? 0.6, f.frames - 1 - i))).join(' ');
-      out.push(`tmix=frames=${f.frames}:weights='${weights}'${gateExpr ? `:enable='${gateExpr}'` : ''}`);
+      const mix = `tmix=frames=${f.frames}:weights='${weights}'`;
+      // tmix with a timeline gate drops frames (it restarts its window: the clip comes out frames-1 short and the
+      // picture slips against the sound). Blur a copy all the way and show it only while the frame moves.
+      out.push(gateExpr ? `split=2[ma${tag}][mb${tag}];[mb${tag}]${mix}[mc${tag}];[ma${tag}][mc${tag}]overlay=format=auto:enable='${gateExpr}'` : mix);
     } else if (f.type === 'persp') {
       out.push(
         `perspective=x0='${n(f.x0 * W)}':y0='${n(f.y0 * H)}':x1='${n(f.x1 * W)}':y1='${n(f.y1 * H)}':x2='${n(f.x2 * W)}':y2='${n(f.y2 * H)}':x3='${n(f.x3 * W)}':y3='${n(f.y3 * H)}':interpolation=cubic`,

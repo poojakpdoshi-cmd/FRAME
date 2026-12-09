@@ -68,6 +68,9 @@ export interface ProbeSummary {
   vcodec?: string;
   acodec?: string;
   rotation?: number;
+  /** Length of the video and audio streams themselves (a container's duration is the longer of the two). */
+  vdur?: number;
+  adur?: number;
 }
 
 const IMAGE_CODECS = new Set(['png', 'mjpeg', 'jpeg2000', 'webp', 'bmp', 'tiff', 'gif', 'svg', 'jpegls']);
@@ -106,6 +109,8 @@ export async function probe(file: string): Promise<ProbeSummary> {
     vcodec: v?.codec_name,
     acodec: a?.codec_name,
     rotation: rotation || undefined,
+    ...(v?.duration && Number.isFinite(parseFloat(v.duration)) && { vdur: r2(parseFloat(v.duration), 3) }),
+    ...(a?.duration && Number.isFinite(parseFloat(a.duration)) && { adur: r2(parseFloat(a.duration), 3) }),
   };
 }
 

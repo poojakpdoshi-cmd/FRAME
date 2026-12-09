@@ -27,6 +27,8 @@ export interface TakeEdge {
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
+/** A container can outlast its video stream by a frame or two: nothing is read from the last tenth of a second. */
+const END = 0.1;
 
 /** A shot whose picture runs at its own pace from `in` (no retiming, freeze, held frame or transition in). */
 const plain = (c: Clip) => c.speed === 1 && !c.speedRamp?.length && !c.reverse && !(c.freeze ?? 0) && c.hold === undefined;
@@ -37,7 +39,7 @@ const look = (c: Clip): Partial<Clip> => ({ fit: c.fit, cx: c.cx, cy: c.cy, base
 /** Steady footage after `c.out` that holds no word: how long a J-cut can keep the outgoing shot on screen. */
 function tailHandle(c: Clip, words: Word[] | undefined, edge: TakeEdge | undefined, dur: number): number {
   const next = words?.find((w) => (w.s + w.e) / 2 > c.out);
-  const limit = Math.min(dur, edge && edge.tailMove > 0 ? edge.tail : dur, next ? next.s - 0.05 : Infinity);
+  const limit = Math.min(dur - END, edge && edge.tailMove > 0 ? edge.tail : Infinity, next ? next.s - 0.05 : Infinity);
   return Math.max(0, limit - c.out);
 }
 
@@ -83,7 +85,8 @@ export function settleEdges(
       const r = d - e;
       if (r >= F) {
         // Not enough steady footage after it: its last frame holds (a slow push keeps a longer hold alive).
-        const held = newClip(tl, prev.src, prev.out - F, prev.out, { ...look(prev), freeze: r2(r), mute: true, ...(r >= 0.4 && { push: 0.03 }) });
+        const at = Math.min(prev.out, durOf(prev.src) - END) - F;
+        const held = newClip(tl, prev.src, at, at + F, { ...look(prev), freeze: r2(r), mute: true, ...(r >= 0.4 && { push: 0.03 }) });
         tl.clips.splice(i++, 0, held);
       }
       c.in = end;
@@ -94,7 +97,7 @@ export function settleEdges(
       continue;
     }
     // Nothing to cut from: hold the first steady frame under the early words; the picture moves on from it.
-    const at = Math.min(S, durOf(c.src) - F);
+    const at = Math.min(S, durOf(c.src) - END);
     const why = i === 0 ? 'the opening shot has nothing to cut from' : 'the same take continues';
     if (c.out <= S + F) {
       c.hold = at;

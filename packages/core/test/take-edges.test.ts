@@ -91,3 +91,13 @@ test('clean applies take edges when the picture was measured, and says when it w
   const off = applyOps(base, ['clean edges=false'], { ...ctx, edges: { b: edge(0.7) } });
   assert.doesNotMatch(off.notes.join('\n'), /take edges/);
 });
+
+test('nothing is read from the last tenth of a second of a take (a container can outlast its picture)', () => {
+  // a ends 0.2 s after its out-point; b needs 0.9 s of cover.
+  const tr = { a: [W('end', 3, 3.5)], b: [W('It', 0.1, 0.3), W('grows', 0.4, 1.2)] };
+  const t = tl(['a', 0, 3.6], ['b', 0, 3]);
+  settleEdges(t, tr, { b: edge(0.9) }, (s) => (s === 'a' ? 3.8 : 10));
+  const [a, held] = t.clips;
+  assert.ok(Math.abs(a!.out - 3.7) < 1e-9, `a runs to ${a!.out}, not into the last 0.1 s`);
+  assert.ok(held!.in <= 3.7 - 1 / 30 + 1e-9, `held frame read at ${held!.in}`);
+});

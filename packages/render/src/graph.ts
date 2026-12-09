@@ -197,7 +197,9 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const srcDur = isFreeze ? (2 / fps) : (c.speedRamp?.length ? Math.max(0.1, c.out - c.in) : (p.frames / fps) * c.speed);
     if (m.kind === 'image') inputs.push('-loop', '1', '-framerate', String(fps), '-t', n3(srcDur + 0.5), '-i', m.path);
     else if (m.kind === 'audio') inputs.push('-f', 'lavfi', '-t', n3(srcDur + 0.5), '-i', `color=c=${tl.settings.bg.replace('#', '0x')}:s=${W}x${H}:r=${fps}`);
-    else inputs.push('-ss', n3(isHold ? c.hold! : c.in), '-t', n3(isFreeze || isHold ? Math.max(0.2, 2 / fps) : srcDur + 0.5), '-i', m.path);
+    // A single held frame is read from inside the stream: a container can outlast its video by a frame or two, and a
+    // seek past the last frame start decodes nothing (the unit would come out empty).
+    else inputs.push('-ss', n3(isFreeze || isHold ? Math.max(0, Math.min(isHold ? c.hold! : c.in, (m.dur ?? Infinity) - 0.1)) : c.in), '-t', n3(isFreeze || isHold ? Math.max(0.2, 2 / fps) : srcDur + 0.5), '-i', m.path);
     const chain: string[] = ['setpts=PTS-STARTPTS'];
     if (isFreeze || isHold) {
       chain.push(`trim=end_frame=1`, 'loop=loop=-1:size=1', `setpts=N/(${fps}*TB)`);
