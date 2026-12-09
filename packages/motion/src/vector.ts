@@ -15,7 +15,7 @@ type Path2D = InstanceType<Skia['Path2D']>;
 type Ctx = ReturnType<InstanceType<Skia['Canvas']>['getContext']>;
 type SkiaImage = Awaited<ReturnType<Skia['loadImage']>>;
 
-export const VECTOR_VERSION = 'v5';
+export const VECTOR_VERSION = 'v6';
 
 export interface DrawKey { t: number; from?: number; to?: number; e?: Ease }
 export interface CanvasGradientSpec {
@@ -821,6 +821,8 @@ export function drawVectorFrame(
             // so "two major problems" reads as one box.
             const boxCol = ts.accentBox ? accentMask[lineBase + u.index] : undefined;
             if (boxCol) {
+              // No shadow inside a box: a shadowed box shows a seam where it overlaps its neighbour.
+              c.shadowColor = 'rgba(0,0,0,0)';
               const padX = ts.fontSize * 0.2, padY = ts.fontSize * 0.1, bh2 = ts.fontSize * 1.05 + padY * 2;
               c.fillStyle = boxCol;
               traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.24);

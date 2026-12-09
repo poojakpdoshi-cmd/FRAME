@@ -5,7 +5,7 @@
  */
 import type { Captions, SceneEntry, Timeline, TlWord } from '../../core/src/index.ts';
 import { AssDoc, tagColor, escapeText, ms } from './ass.ts';
-import { canvasModule } from './vector.ts';
+import { canvasModule, ensureCanvasFont } from './vector.ts';
 import { resolveFont } from './fonts.ts';
 import { transliterateWord, hasDevanagari } from '../../speech/src/hinglish.ts';
 
@@ -101,6 +101,10 @@ export function captionLayout(c: Captions, w: number, h: number, opts: CaptionLa
 export function makeWidthMeasurer(font: string, size: number, weight = 700): (text: string) => number {
   try {
     const { createCanvas } = canvasModule();
+    // Register the face before the first lookup: the canvas caches whatever a family resolves to on first use,
+    // so measuring an unregistered "Segoe UI Semibold" pinned a condensed fallback that the captions were then drawn in.
+    const f = resolveFont(font);
+    if (f.file && f.name === font) ensureCanvasFont(f.name, f.file);
     const ctx = createCanvas(1, 1).getContext('2d');
     ctx.font = `${weight} ${size}px "${font}"`;
     return (text: string) => ctx.measureText(text).width;

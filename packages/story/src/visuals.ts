@@ -244,21 +244,28 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
 
   // ---------------------------------------------------------------- scenes
   const ops: Record<string, unknown>[] = [];
-  const P: KitBox = { x: 0.5, y: 0.265, w: 0.88, h: 0.3 }, STRIP: KitBox = { x: 0.5, y: 0.05, w: 0.88, h: 0.04 };
+  const P: KitBox = { x: 0.5, y: 0.275, w: 0.84, h: 0.29 }, STRIP: KitBox = { x: 0.5, y: 0.045, w: 0.9, h: 0.04 };
+  const CARD: KitBox = { x: 0.5, y: 0.262, w: 0.94, h: 0.37 };
   const EXTRA: Record<string, unknown>[] = [
     { id: 'x-serif', font: 'serif-italic', size: 84, color: T.ink },
     { id: 'x-big-danger', font: T.fonts.strong, size: 140, color: T.danger },
     { id: 'x-big-ok', font: T.fonts.strong, size: 150, color: T.ok },
+    { id: 'x-stamp', font: 'heavy', size: 96, color: T.danger, tracking: 0.08 },
+    { id: 'x-title', font: T.fonts.mono, size: 34, color: T.muted },
   ];
   const styles = (layers: KitLayer[]) => typeScale(sceneStyles(T, layers, EXTRA.filter((s) => layers.some((l) => l.style === s.id))));
   const tOf = (k: number) => ws[k]!.s;
   const findWord = (b: Beat, re: RegExp) => { for (let k = b.k0; k <= b.k1; k++) if (re.test(norm(ws[k]!.w))) return k; return -1; };
 
-  const panelFor = (b: Beat, rel: (t: number) => number): KitLayer[] => {
+  // `enter`: the first scene of a window, where the picture is still sliding down for 0.3 s: nothing lands on it before then.
+  const panelFor = (b: Beat, rel: (t: number) => number, enter = false): KitLayer[] => {
+    const floor = enter ? 0.35 : 0;
     const hits = nameHits(ws, b.k0, b.k1, names), nm = distinct(hits), tx = text(b.k0, b.k1).split(' ');
-    const out: KitLayer[] = [];
-    if (b.chapter) out.push(...chapterStrip(`${b.kind}-ch`, STRIP, b.chapter.n || 1, b.chapter.label, T, rel(b.t0)));
-    const at = rel(b.t0) + 0.1;
+    const head: KitLayer[] = [], out: KitLayer[] = [];
+    if (b.chapter) head.push(...chapterStrip(`${b.kind}-ch`, STRIP, b.chapter.n || 1, b.chapter.label, T, Math.max(floor, rel(b.t0))));
+    const at = Math.max(floor, rel(b.t0) + 0.1);
+    // The app window the panel sits in: its title says what is measured, its badge the verdict.
+    let title = tx.filter((w) => !STOP.has(w)).slice(0, 4).join(' '), badge: { text: string; tone: KitTone } | undefined;
     switch (b.kind) {
       case 'problem': {
         const subj = subjectAfter(tx, /^(much|many)$/) ?? b.chapter?.label.toLowerCase() ?? 'the problem';
@@ -272,15 +279,18 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         const sj = tx.indexOf(subj.split(' ').at(-1)!);
         const tail = sj >= 0 && /^(in|for|per|on|when|while)$/.test(tx[sj + 1] ?? '') ? tx.slice(sj + 2).filter((w) => !STOP.has(w)).slice(0, 4).join(' ') : '';
         out.push(...level(`pb`, P, { label: cap(tail || subj), word, at, land: rel(negK >= 0 ? tOf(negK) : b.t0 + 1) }));
+        title = subj;
+        badge = { text: word.toUpperCase(), tone: 'danger' };
         break;
       }
       case 'lockin': {
         const x = nm[0]!, rest = others.filter((o) => o !== x && !x.startsWith(o) && !o.startsWith(x)).slice(0, 3);
         const head = (() => { const j = tx.findIndex((w) => w === 'have' || w === 'has'); const k = tx.indexOf('than'); return j >= 0 ? tx.slice(j + 1, k > j ? k : undefined).filter((w, n) => n || w !== 'the').join(' ') : ''; })();
-        out.push(textL('lk-h', { x: 0.5, y: 0.105, w: 0.88, h: 0.026 }, cap(head || `only ${x}`), 'pn-label', fadeIn(at), 'left'));
+        title = head || `only ${x}`;
+        badge = { text: `ONLY ${x.toUpperCase()}`, tone: 'accent' };
         const otherK = findWord(b, /^(other|others|any|every)$/), tOther = otherK >= 0 ? rel(tOf(otherK)) : at + 1;
         const rows = [{ label: x, value: 92, tone: 'accent' as const, at: rel(hits[0]!.t) }, ...rest.map((r, n) => ({ label: r, value: 18 + 4 * n, tone: 'danger' as const, at: tOther + n * 0.2 }))];
-        const rowH = 0.09, top = 0.125;
+        const rowH = 0.095, top = 0.145;
         rows.forEach((r, n) => out.push(...compareBars(`lk${n}`, { x: 0.5, y: r3(top + rowH * (n + 0.5)), w: 0.88, h: rowH }, [r], { at: r.at, max: 100, values: false }, T)
           .map((l) => (/-(label|track)0$/.test(String(l.id)) ? { ...l, keys: fadeIn(at + 0.1 * n) } : l))));
         break;
@@ -298,25 +308,36 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         const negK = findWord(b, /^(trash|worse|worst|broken|wrong|useless|terrible|bad)$/);
         const tNeg = rel(negK >= 0 ? tOf(negK) : b.t0 + 0.5);
         const lead = negK >= 0 ? ws.slice(Math.max(b.k0, negK - 3), negK + 1).map((w) => bare(w.w)).join(' ') : b.text.split(' ').slice(0, 4).join(' ');
-        out.push(textL('vd-h', { x: 0.5, y: 0.105, w: 0.88, h: 0.026 }, cap(lead), 'pn-label', fadeIn(at), 'left'));
-        out.push(...checklist('vd', { x: 0.5, y: 0.27, w: 0.88, h: Math.min(0.3, 0.07 * all.length + 0.04) }, all.map((n, k) => ({ label: n, ok: false, at: tNeg + k * 0.15 })), T));
+        title = lead.toLowerCase();
+        badge = { text: 'RESULT', tone: 'danger' };
+        // Each name is struck off as it is said; names from the line before are already on the list.
+        const when = (n: string, k: number) => { const h = hits.find((x) => x.name === n); return h ? rel(h.t) : at + 0.2 * k; };
+        out.push(...checklist('vd', { x: 0.5, y: 0.235, w: 0.88, h: Math.min(0.24, 0.075 * all.length + 0.03) }, all.map((n, k) => ({ label: n, ok: false, at: when(n, k) })), T));
+        if (negK >= 0) {
+          const stamp: KitBox = { x: 0.5, y: 0.385, w: 0.5, h: 0.085 };
+          out.push({ id: 'vd-stamp', kind: 'rrect', ...stamp, radius: 18, fill: `${T.danger}1F`, strokeColor: T.danger, strokeWidth: 5, overlap: true, keys: seq([{ t: 0, o: 0 }], pop(tNeg, 0.25)) });
+          out.push(textL('vd-word', { ...stamp, w: stamp.w * 0.86, h: stamp.h * 0.8 }, bare(ws[negK]!.w).toUpperCase(), 'x-stamp', seq([{ t: 0, o: 0 }], pop(tNeg, 0.25))));
+        }
         break;
       }
       case 'change': {
         const pct = /(\d+(?:\.\d+)?)\s*%/.exec(b.text)!, v = Number(pct[1]), down = DOWN_RE.test(tx.join(' '));
         const pctK = findWord(b, /\d/), subj = subjectAfter(tx, /^(your|the|my|our)$/) ?? 'result';
         const who = brand ?? 'it';
-        out.push(textL('ch-h', { x: 0.5, y: 0.105, w: 0.88, h: 0.026 }, cap(subj), 'pn-label', fadeIn(at), 'left'));
-        out.push(...compareBars('ch0', { x: 0.5, y: 0.1675, w: 0.88, h: 0.075 }, [{ label: `Without ${who}`, value: down ? 100 : 100 - v, tone: 'danger' }], { at: at + 0.1, max: 100, values: false }, T));
-        out.push(...compareBars('ch1', { x: 0.5, y: 0.2425, w: 0.88, h: 0.075 }, [{ label: `With ${who}`, value: down ? 100 - v : 100, tone: 'ok' }], { at: at + 0.7, max: 100, values: false }, T));
-        if (/\bup to\b|\bupto\b/.test(b.text.toLowerCase())) out.push(textL('ch-up', { x: 0.5, y: 0.3, w: 0.88, h: 0.026 }, 'Up to', 'pn-label', fadeIn(rel(tOf(pctK)) - 0.25)));
-        out.push(textL('ch-pct', { x: 0.5, y: 0.38, w: 0.7, h: 0.115 }, `${down ? '−' : '+'}${v}%`, 'x-big-ok', pop(rel(tOf(pctK)), 0.3)));
+        title = `${subj} · same edit`;
+        badge = { text: `${/\bup to\b|\bupto\b/.test(b.text.toLowerCase()) ? 'UP TO ' : ''}${down ? '−' : '+'}${v}%`, tone: 'ok' };
+        out.push(...compareBars('ch0', { x: 0.5, y: 0.1825, w: 0.88, h: 0.075 }, [{ label: `Without ${who}`, value: down ? 100 : 100 - v, tone: 'danger' }], { at: at + 0.1, max: 100, values: false }, T));
+        out.push(...compareBars('ch1', { x: 0.5, y: 0.2575, w: 0.88, h: 0.075 }, [{ label: `With ${who}`, value: down ? 100 - v : 100, tone: 'ok' }], { at: at + 0.7, max: 100, values: false }, T));
+        if (/\bup to\b|\bupto\b/.test(b.text.toLowerCase())) out.push(textL('ch-up', { x: 0.5, y: 0.307, w: 0.88, h: 0.026 }, 'Up to', 'pn-label', fadeIn(rel(tOf(pctK)) - 0.25)));
+        out.push(textL('ch-pct', { x: 0.5, y: 0.386, w: 0.7, h: 0.11 }, `${down ? '−' : '+'}${v}%`, 'x-big-ok', pop(rel(tOf(pctK)), 0.3)));
         break;
       }
       case 'count': {
         const k = findWord(b, /^\d+$/), v = Number(norm(ws[k]!.w));
         const label = ws.slice(k + 1, Math.min(b.k1, k + 2) + 1).map((w) => bare(w.w)).filter((w) => !STOP.has(w.toLowerCase())).join(' ') || 'total';
         out.push(...countUp('ct', P, { value: v, label, at: Math.max(at, rel(tOf(k)) - 0.5), dur: 0.5 }, T));
+        title = [brand?.toLowerCase(), label].filter(Boolean).join(' · ');
+        if (label.split(' ').length <= 2) badge = { text: `${v} ${label.split(' ').at(-1)!.toUpperCase()}`, tone: 'accent' };
         break;
       }
       case 'swap': {
@@ -326,6 +347,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         const afterText = `${after.join(' or ') || 'Anything'}${brand && nm.includes(brand) ? ` + ${brand}` : ''}`;
         out.push(...beforeAfter('sw', P, `${x} only`, afterText, { at, strikeAt: rel(tOf(notK >= 0 ? notK : b.k0)) + 0.3, afterAt: rel(tOf(useK)) }, T)
           .map((l) => (l.id === 'sw-before' ? { ...l, keys: [{ t: at, o: 0 }, { t: r3(at + 0.22), o: 1, e: 'out' }] } : l)));
+        badge = { text: 'NOW', tone: 'ok' };
         break;
       }
       case 'cta': {
@@ -343,7 +365,8 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       }
       default: break;
     }
-    return out;
+    // The call to action is its own card; everything else sits in an app window.
+    return b.kind === 'cta' ? [...head, ...out] : [...head, ...windowCard('win', CARD, title, Math.max(floor, at - 0.1), badge), ...out];
   };
 
   // A dark card that slides down with the picture, grid lines after it lands; it slides up with it at the window's end.
@@ -352,14 +375,15 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
 
   let n = 0;
   for (const w of kept) {
-    const starts = w.beats.map((k, j) => (j === 0 ? w.at : snap(beats[k]!.t0)));
+    // Inside a window the captions stay put, so a panel changes on its beat's first word, not on a caption page that may start earlier.
+    const starts = w.beats.map((k, j) => (j === 0 ? w.at : r3(Math.max(0, Math.floor((beats[k]!.t0 - 0.005) * fps) / fps))));
     w.beats.forEach((k, j) => {
       const b = beats[k]!, s0 = starts[j]!, s1 = j + 1 < starts.length ? starts[j + 1]! : Math.min(w.until, i.dur);
       const d = r3(s1 - s0);
       if (d < 0.3) return;
       const rel = (t: number) => r3(t - s0);
       let panel: KitLayer[] = [];
-      try { panel = panelFor(b, rel); } catch (e) { notes.push(`  ${r3(s0)}s ${b.kind}: no panel (${(e as Error).message.slice(0, 120)})`); }
+      try { panel = panelFor(b, rel, j === 0); } catch (e) { notes.push(`  ${r3(s0)}s ${b.kind}: no panel (${(e as Error).message.slice(0, 120)})`); }
       let layers = [...backdrop(j === 0), ...panel];
       const last = j === w.beats.length - 1 && w.until <= i.dur;
       if (last) layers = exit(layers, d, shift, F);
@@ -430,6 +454,23 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   // -------------------------------------------------------------- local panel helpers
   function textL(id: string, box: KitBox, t: string, style: string, keys: KitKey[], align: 'left' | 'center' = 'center'): KitLayer {
     return panelText(T, id, box, t, style, { keys, align, extra: EXTRA });
+  }
+  /** An app window as in a screen recording: three dots, a mono title, a status badge on the right. */
+  function windowCard(id: string, box: KitBox, title: string, at: number, badge?: { text: string; tone: KitTone }): KitLayer[] {
+    const top = box.y - box.h / 2, left = box.x - box.w / 2, right = box.x + box.w / 2, bar = 0.05, cy = r3(top + bar / 2);
+    const keys = fadeIn(Math.max(0, at), 0.25);
+    const bw = badge ? r3(Math.min(0.34, 0.06 + 0.024 * badge.text.length)) : 0;
+    const tw = r3(box.w - 0.16 - bw - 0.04);
+    const out: KitLayer[] = [
+      { id, kind: 'rrect', ...box, radius: 30, fill: '#171E2B', strokeColor: '#2A3344', strokeWidth: 3, overlap: true, keys },
+      { id: `${id}-sep`, kind: 'rect', x: box.x, y: r3(top + bar), w: r3(box.w - 0.004), h: 0.0012, fill: '#2A3344', overlap: true, keys },
+      ...[0, 1, 2].map((k): KitLayer => ({ id: `${id}-dot${k}`, kind: 'ellipse', x: r3(left + 0.04 + k * 0.026), y: cy, w: 0.016, h: 0.009, fill: [T.danger, '#F5B73A', T.ok][k]!, overlap: true, keys })),
+    ];
+    if (title) {
+      try { out.push(textL(`${id}-t`, { x: r3(left + 0.13 + tw / 2), y: cy, w: tw, h: r3(bar * 0.62) }, title.toLowerCase(), 'x-title', keys, 'left')); } catch { /* a title too long for the bar is left out */ }
+    }
+    if (badge) out.push(...uiBadge(`${id}-b`, { x: r3(right - 0.03 - bw / 2), y: cy, w: bw, h: 0.04 }, badge.text, badge.tone, T, seq([{ t: 0, o: 0 }], pop(Math.max(0, at) + 0.25))));
+    return out;
   }
   /** A level filling into red with the speaker's word for it ("Too much"), no figure. */
   function level(id: string, box: KitBox, o: { label: string; word: string; at: number; land: number }): KitLayer[] {
@@ -531,9 +572,12 @@ function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[
     const tn = pw.map((w) => tone(w.w) ?? (norm(w.w) in NUM_WORDS && emph.has(bare(w.w)) ? 'danger' : undefined)).find(Boolean) as KitTone | undefined;
     const split = inSplit(p + 0.02);
     const y = split ? 0.475 : 0.66, accent = T[tn ?? 'accent'], stroke = split ? 0 : 0.06;
+    // A page takes the first range holding its start, and the rendered start can sit a millisecond either side of
+    // the planned one: ranges end 20 ms before the next page, where the next range already begins, so they never touch.
+    const end = r3(to - 0.02);
     const last = ranges.at(-1);
-    if (last && last.y === y && last.stroke === stroke && (last.accent === accent || !tn)) last.to = r3(to);
-    else ranges.push({ from: r3(Math.max(0, p - 0.02)), to: r3(to), y, accent, stroke });
+    if (last && last.y === y && last.stroke === stroke && (last.accent === accent || !tn)) last.to = end;
+    else ranges.push({ from: r3(Math.max(0, p - 0.02)), to: end, y, accent, stroke });
   });
   return {
     op: 'captions', highlight: 'none', emphasis: true, emphasisBox: true, emphasisWords: [...emph],

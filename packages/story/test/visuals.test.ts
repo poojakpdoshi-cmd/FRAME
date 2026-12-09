@@ -84,6 +84,32 @@ test('panels act the claim out and never invent a figure', () => {
   assert.deepEqual(texts(sc.find((s) => s.id.endsWith('reveal'))!).sort(), ['FRAME', 'Free', 'Open source']);
 });
 
+test('panels sit in an app window with a verdict badge; the verdict strikes each name off as it is said', () => {
+  const p = plan(), sc = scenes(p), by = (kind: string) => sc.find((s) => s.id.endsWith(`-${kind}`))!;
+  for (const k of ['problem', 'lockin', 'verdict', 'change', 'count', 'swap']) assert.ok(by(k).spec.layers.some((l) => l.id === 'win'), `${k} has its window`);
+  assert.ok(!by('cta').spec.layers.some((l) => l.id === 'win'), 'the call to action is its own card');
+  assert.ok(texts(by('problem')).includes('TOO MUCH'));
+  assert.ok(texts(by('change')).includes('UP TO −36%'));
+  assert.ok(texts(by('count')).includes('39 SKILLS'));
+  const vd = by('verdict');
+  assert.ok(texts(vd).includes('RESULT') && texts(vd).includes('TRASH'));
+  const { words } = reel();
+  const said = (w: string) => words.find((x) => x.s > vd.spec.at && x.w.replace(/[.,]$/, '') === w)!.s;
+  const shown = (id: string) => vd.spec.at + (vd.spec.layers.find((l) => l.id === id)!.keys as { t: number; o?: number }[]).find((k) => (k.o ?? 0) > 0)!.t;
+  assert.ok(Math.abs(shown('vd-mark0') - said('Antigravity')) < 0.4, 'Antigravity is struck off when it is said');
+  assert.ok(Math.abs(shown('vd-mark1') - said('Codex')) < 0.4, 'Codex is struck off when it is said');
+  assert.ok(Math.abs(shown('vd-stamp') - said('trash')) < 0.4, 'the stamp lands on "trash"');
+  // Inside a window a panel changes on its beat's first word, so the change panel is still up when "36%" is said.
+  const count = by('count'), change = by('change'), countBeat = p.beats.find((x) => x.kind === 'count')!;
+  assert.ok(countBeat.t0 - count.spec.at >= 0 && countBeat.t0 - count.spec.at < 0.04, `count starts on "and" (${count.spec.at} vs ${countBeat.t0})`);
+  assert.ok(change.spec.at + change.spec.duration > said('36%'), 'the change panel is on screen when its number is said');
+  // A window's first panel waits for the picture to finish sliding down (0.3 s) before anything lands on it.
+  for (const k of ['problem', 'verdict', 'change', 'swap']) {
+    const win = by(k).spec.layers.find((l) => l.id === 'win')!;
+    assert.ok((win.keys as { t: number }[])[0]!.t >= 0.3, `${k}: the window waits for the slide`);
+  }
+});
+
 test('every key sits inside its layer, and the window ends with the panel sliding away', () => {
   for (const s of scenes(plan())) {
     for (const l of s.spec.layers) {
@@ -110,6 +136,11 @@ test('captions carry meaning: names blue, problems red, gains green, on a box; s
   assert.equal(at(when('trash')).y, 0.475, 'on the seam in a split');
   assert.equal(at(when('developed')).y, 0.66, 'under the chin in full face');
   assert.ok(cap.ranges.length <= 32);
+  // Each page keeps its own range even when the renderer's start is a millisecond off the planned one.
+  const { pages } = reel();
+  const idx = (t: number) => cap.ranges.findIndex((r) => t >= r.from && t < r.to);
+  for (const pg of pages) assert.ok(idx(pg - 0.001) === idx(pg) && idx(pg + 0.001) === idx(pg) && idx(pg) >= 0, `page at ${pg}`);
+  for (const r of cap.ranges.slice(1)) assert.ok(r.from >= cap.ranges[cap.ranges.indexOf(r) - 1]!.to, 'ranges never overlap');
 });
 
 test('no words, or words with nothing to show, give a full-face reel', () => {
