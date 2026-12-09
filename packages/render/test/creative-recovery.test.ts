@@ -9,6 +9,7 @@ import { layerVisibleAt } from '../src/footage-qa.ts';
 import { planSpeech, speechChunkArgs, SR } from '../src/audio.ts';
 import { ffmpeg, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { pcm, fineOffset, SYNC_RATE } from '../../media/src/sync.ts';
+import { runBinary } from '../../media/src/exec.ts';
 import { reviewSampleTimes } from '../src/review-sampling.ts';
 
 test('late reveals, fade-outs and layer intervals are inspected only while visible', () => {
@@ -54,8 +55,14 @@ test('timestamped audio gaps survive seek, rendering and QA decoding', { timeout
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'frame-gap-recovery-'));
   try {
     const ff = (await ffmpegInfo()).ffmpeg;
-    const src = path.join(dir, 'gap.mkv'), out = path.join(dir, 'stem.wav');
-    await ffmpeg({ args: ['-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*(180+35*sin(3*t))*t)':s=48000:d=4", '-af', "aselect='not(between(t,0.05,0.35))'", '-c:a', 'pcm_s16le', src] });
+    const whole = path.join(dir, 'whole.mkv'), src = path.join(dir, 'gap.mkv'), out = path.join(dir, 'stem.wav');
+    // The gap is made in the packets, by stream copy: re-encoding after dropping frames (aselect) is timestamped by
+    // sample count on some FFmpeg versions (8.0), which closes the gap and leaves nothing to test.
+    await ffmpeg({ args: ['-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*(180+35*sin(3*t))*t)':s=48000:d=4:n=1024", '-c:a', 'pcm_s16le', whole] });
+    await ffmpeg({ args: ['-i', whole, '-c', 'copy', '-bsf:a', "noise=drop='between(pts*tb,0.05,0.35)'", src] });
+    const probe = await runBinary((await ffmpegInfo()).ffprobe, ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', src]);
+    const pts = probe.toString().trim().split(/\s+/).map(Number);
+    assert.ok(pts.some((t, i) => i > 0 && t - pts[i - 1]! > 0.25), `the fixture has a 0.3 s timestamp gap (${pts.slice(0, 6).join(' ')} ...)`);
     const full = await pcm(ff, src, 4);
     const seek = await pcm(ff, src, 3, .12);
     assert.ok(Math.abs(fineOffset(seek, full.subarray(Math.round(.12 * SYNC_RATE)), .4).offset) < .002);
