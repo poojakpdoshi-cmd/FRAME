@@ -1,7 +1,7 @@
 // Synthetic path-reveal scene (examples/path-reveal/scene.json) over a generated backdrop cut into two clips,
 // so the animation crosses a cached video-unit boundary at t = 2 s. No recorded media.
 // Usage: node bench/visual-scene-v2.ts setup|cold|cached|verify <scratch-dir> [preview|full]
-// setup accepts TMEP_BENCH_SPEC=<scene.json> to measure another spec (verify expects the example).
+// setup accepts FRAME_BENCH_SPEC=<scene.json> to measure another spec (verify expects the example).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -26,7 +26,7 @@ if (mode === 'setup') {
   ff(['-y', '-f', 'lavfi', '-i', 'color=c=black:s=1080x1920:r=30:d=4',
     '-vf', "format=rgb24,geq=r='10+8*Y/H':g='14+8*Y/H':b='30+26*Y/H'", '-c:v', 'libx264', '-crf', '12', '-threads', '2', file]);
   await api.importMedia(ctx, { paths: [file] });
-  const spec = JSON.parse(readFileSync(process.env.TMEP_BENCH_SPEC ?? new URL('../examples/path-reveal/scene.json', import.meta.url), 'utf8'));
+  const spec = JSON.parse(readFileSync(process.env.FRAME_BENCH_SPEC ?? new URL('../examples/path-reveal/scene.json', import.meta.url), 'utf8'));
   const result = await api.edit(ctx, { ops: [
     { op: 'add', src: 'v1', out: 2 }, { op: 'add', src: 'v1', in: 2 }, { op: 'loudness', lufs: 0 }, { op: 'captions', style: 'none' },
     { op: 'scene', spec },

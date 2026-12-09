@@ -1,0 +1,23 @@
+{
+ "A": {
+  "invocations": 4,
+  "input": 8,
+  "cacheWrite": 3917,
+  "cacheRead": 2407989,
+  "output": 2913
+ },
+ "B": {
+  "invocations": 1,
+  "input": 2,
+  "cacheWrite": 1892,
+  "cacheRead": 604533,
+  "output": 801
+ },
+ "C": {
+  "invocations": 1,
+  "input": 2,
+  "cacheWrite": 619,
+  "cacheRead": 605018,
+  "output": 424
+ }
+}

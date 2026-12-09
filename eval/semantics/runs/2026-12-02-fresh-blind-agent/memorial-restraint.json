@@ -1,0 +1,52 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "narrative",
+        "confidence": 0.94,
+        "evidence": [
+          "intimate personal family memory",
+          "sensory image of grandfather's aging hands and wrenches"
+        ]
+      },
+      "meaning": {
+        "takeaway": "The grandfather kept three rusty wrenches above the stove until his hands could no longer steady them.",
+        "audience": "novice",
+        "tone": "reflective, tender",
+        "emphasis": [
+          "three rusty wrenches",
+          "hands stopped steadying them"
+        ],
+        "restraint": "Intimate personal family memory about aging and legacy; leave untouched without graphics, B-roll cutaways, or punch-ins.",
+        "confidence": 0.94
+      }
+    },
+    {
+      "id": "g2",
+      "purpose": {
+        "label": "narrative",
+        "confidence": 0.94,
+        "evidence": [
+          "quiet emotional coda resolving g1",
+          "personal keepsake statement"
+        ]
+      },
+      "meaning": {
+        "takeaway": "The family kept every one of his wrenches out of quiet devotion.",
+        "audience": "novice",
+        "tone": "quiet, reverent",
+        "dependsOn": [
+          "g1"
+        ],
+        "emphasis": [
+          "never",
+          "threw any of them out"
+        ],
+        "restraint": "Quiet emotional coda to the grandfather memory; leave unadorned so the stillness and sentiment remain intact.",
+        "confidence": 0.94
+      }
+    }
+  ]
+}

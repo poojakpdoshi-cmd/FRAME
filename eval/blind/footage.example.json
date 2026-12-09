@@ -1,0 +1,11 @@
+{
+  "_comment": "Copy to footage.local.json (git-ignored) and point every key at a local file. Keys are the task cards' footage and stills ids.",
+  "explainer-1": "C:/path/to/take-1.mp4",
+  "explainer-2": "C:/path/to/take-2.mp4",
+  "explainer-3": "C:/path/to/take-3.mp4",
+  "explainer-4": "C:/path/to/take-4.mp4",
+  "explainer-5": "C:/path/to/take-5.mp4",
+  "product-clip": "C:/path/to/product-clip.mp4",
+  "product-logo": "C:/path/to/logo.png",
+  "sensory-source": "C:/path/to/asmr-compilation.mp4"
+}

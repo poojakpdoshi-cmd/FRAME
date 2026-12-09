@@ -2,15 +2,15 @@
  * Cross-process cancellation (Stabilization A4, audit P2-6).
  *
  * The owner of a render job and the process that cancels it are separate Node processes, as with
- * an MCP server and `tmep status <job> --cancel`. Interleavings are made deterministic with
+ * an MCP server and `frame status <job> --cancel`. Interleavings are made deterministic with
  * `tests/fault-rename.ts`: the owner's cancel poll is made blind for its first rounds
- * (`TMEP_FAULT_BLIND`), or the canceller's write is held at a gate (`TMEP_FAULT_HOLD`), so the race
+ * (`FRAME_FAULT_BLIND`), or the canceller's write is held at a gate (`FRAME_FAULT_HOLD`), so the race
  * window is always hit. Checks: a cancel request is never lost,
  * the owner's FFmpeg processes stop, and the final job state is accurate and the same from
  * every process.
  *
- * Failures while the cancel marker itself is being written are injected with `TMEP_FAULT_CANCEL`.
- * Every injection is checked against the child's fault log (`TMEP_FAULT_LOG`): a test whose
+ * Failures while the cancel marker itself is being written are injected with `FRAME_FAULT_CANCEL`.
+ * Every injection is checked against the child's fault log (`FRAME_FAULT_LOG`): a test whose
  * injection never fired would pass without testing anything.
  */
 import { test, before, type TestContext } from 'node:test';
@@ -26,8 +26,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CHILD = path.join(here, 'reliability-child.ts');
 const FAULT = path.join(here, 'fault-rename.ts');
 const READER = path.join(here, 'json-reader-child.ts');
-const CLI = path.join(here, '..', 'bin', 'tmep.js');
-const FIX = path.join(os.tmpdir(), 'tmep-reliability-fixture');
+const CLI = path.join(here, '..', 'bin', 'frame.js');
+const FIX = path.join(os.tmpdir(), 'frame-reliability-fixture');
 let skip: string | undefined;
 
 before(async () => {
@@ -80,11 +80,11 @@ const jobFiles = (project: string) => {
 
 /** Fault log of one child process: which injected faults really fired ("<kind> <code> <file>"). */
 function faultLog(): { env: Record<string, string>; hits: () => string[] } {
-  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'tmep-faults-')), 'faults.log');
-  return { env: { TMEP_FAULT_LOG: file }, hits: () => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []) };
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'frame-faults-')), 'faults.log');
+  return { env: { FRAME_FAULT_LOG: file }, hits: () => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []) };
 }
 
-/** `tmep status <job> -p <project> --cancel` as a real CLI process: exit code and the JSON it printed. */
+/** `frame status <job> -p <project> --cancel` as a real CLI process: exit code and the JSON it printed. */
 function cliCancel(project: string, job: string, env: Record<string, string> = {}): Promise<{ code: number | null; out: Record<string, unknown>; raw: string }> {
   return new Promise((resolve) => {
     const proc = spawn(process.execPath, ['--import', pathToFileURL(FAULT).href, CLI, 'status', job, '-p', project, '--cancel'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
@@ -130,7 +130,7 @@ test('a cancel from another process is not lost to the owner’s progress writes
   // 150 segments: long enough on every runner that the job is still running when the blind
   // window ends (a 36-segment render finished in 5.1 s on a Windows runner, before the poll could
   // see again, which tested runner speed rather than the race)
-  const owner = start(CHILD, ['render-long', FIX, '150'], { TMEP_FAULT_BLIND: '1:3500:EBUSY' });
+  const owner = start(CHILD, ['render-long', FIX, '150'], { FRAME_FAULT_BLIND: '1:3500:EBUSY' });
   const { project, job } = (await Promise.race([owner.started, owner.done.then((r) => assert.fail(`owner exited early: ${r.stderr.slice(-800)}`))])) as { project: string; job: string };
   await sleep(1500); // inside the blind window (first poll ~1 s after start), progress being persisted
   const c = await run(CHILD, ['cancel', FIX, project, job]);
@@ -154,14 +154,14 @@ test('a late cancel write cannot overwrite the job’s final state', { timeout: 
   // lands late, on every machine (a fixed delay tested the runner's speed against the render's).
   const owner = start(CHILD, ['render-long', FIX, '36', '10000']);
   const { project, job } = (await Promise.race([owner.started, owner.done.then((r) => assert.fail(`owner exited early: ${r.stderr.slice(-800)}`))])) as { project: string; job: string };
-  const gate = path.join(mkdtempSync(path.join(os.tmpdir(), 'tmep-gate-')), 'open');
+  const gate = path.join(mkdtempSync(path.join(os.tmpdir(), 'frame-gate-')), 'open');
   // whatever happens below, the canceller is released and the owner stopped when the test ends
   t.after(() => {
     writeFileSync(gate, '');
     owner.proc.kill();
   });
   const log = faultLog();
-  const cancelling = run(CHILD, ['cancel', FIX, project, job], { TMEP_FAULT_HOLD: `cancel-write:${gate}`, ...log.env });
+  const cancelling = run(CHILD, ['cancel', FIX, project, job], { FRAME_FAULT_HOLD: `cancel-write:${gate}`, ...log.env });
   // the canceller is parked at its write: it found the job running and is about to ask
   let early: Run | undefined;
   void cancelling.then((r) => (early = r));
@@ -206,15 +206,15 @@ test('cancel during concurrent status reads, progress writes and sharing violati
   // record every 10 ms (real sharing violations on Windows); then a cancel arrives.
   // The canceller's own write (the cancel marker) hits three injected EBUSY as well.
   const ownerLog = faultLog();
-  const owner = start(CHILD, ['render-long', FIX, '150'], { TMEP_FAULT_RENAME: 'running:8:EPERM', ...ownerLog.env });
+  const owner = start(CHILD, ['render-long', FIX, '150'], { FRAME_FAULT_RENAME: 'running:8:EPERM', ...ownerLog.env });
   const { project, job } = (await owner.started) as { project: string; job: string };
   const rec = path.join(project, '.tmep', 'jobs', `${job}.json`);
   const until = Date.now() + 6000;
   const readers = Array.from({ length: 3 }, () => run(READER, [rec, String(until), '10']));
   await sleep(1200);
-  // (TMEP_FAULT_RENAME on the canceller never fired: a canceller renames no job record)
+  // (FRAME_FAULT_RENAME on the canceller never fired: a canceller renames no job record)
   const cancelLog = faultLog();
-  const c = await run(CHILD, ['cancel', FIX, project, job], { TMEP_FAULT_CANCEL: 'publish:3:EBUSY', ...cancelLog.env });
+  const c = await run(CHILD, ['cancel', FIX, project, job], { FRAME_FAULT_CANCEL: 'publish:3:EBUSY', ...cancelLog.env });
   assert.equal(c.code, 0, c.stderr.slice(-800));
   assert.deepEqual(cancelLog.hits(), Array(3).fill(`cancel-publish EBUSY ${job}.cancel`), 'the canceller retried through three injected failures');
   const o = await owner.done;
@@ -242,7 +242,7 @@ test('transient failures writing the cancel marker are retried: the request is d
   // the marker exists, and the owner must then stop.
   const { owner, project, job } = await startOwner(t, 150);
   const log = faultLog();
-  const c = await cliCancel(project, job, { TMEP_FAULT_CANCEL: 'publish:5:EPERM', ...log.env });
+  const c = await cliCancel(project, job, { FRAME_FAULT_CANCEL: 'publish:5:EPERM', ...log.env });
   assert.deepEqual(log.hits(), Array(5).fill(`cancel-publish EPERM ${job}.cancel`), `injection did not exercise the marker write: ${c.raw}`);
   assert.equal(c.code, 0, c.raw);
   assert.equal(c.out.job, job, c.raw);
@@ -274,7 +274,7 @@ for (const failure of [
     // segment on the command line, and 400 segments exceed the Windows limit (spawn ENAMETOOLONG).
     const { owner, project, job } = await startOwner(t, 200);
     const log = faultLog();
-    const c = await cliCancel(project, job, { TMEP_FAULT_CANCEL: failure.inject, ...log.env });
+    const c = await cliCancel(project, job, { FRAME_FAULT_CANCEL: failure.inject, ...log.env });
     const hits = log.hits();
     assert.ok(hits.length >= 1 && hits.every((h) => h.startsWith(`${failure.kind} ${job}.cancel`)), `injection did not exercise the marker write: ${JSON.stringify(hits)} ${c.raw}`);
     if (failure.retried) assert.ok(hits.length > 1, `a transient error is retried before giving up (${hits.length} attempt(s))`);

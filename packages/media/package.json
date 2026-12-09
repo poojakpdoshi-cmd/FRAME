@@ -1,5 +1,5 @@
 {
-  "name": "@tmep/media",
+  "name": "@frame/media",
   "version": "0.1.0",
   "description": "Safe subprocess + FFmpeg/ffprobe probing and analysis",
   "license": "MIT",

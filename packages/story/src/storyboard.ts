@@ -1,4 +1,4 @@
-import { arr, num, obj, oneOf, str, union, TmepError, visualSceneSchema, visualSceneContent } from '../../core/src/index.ts';
+import { arr, num, obj, oneOf, str, union, FrameError, visualSceneSchema, visualSceneContent } from '../../core/src/index.ts';
 
 const label = str({ min: 1, max: 48, pattern: /^(?=.*\S)[^\x00-\x1f\x7f]+$/ });
 const timing = {
@@ -32,9 +32,15 @@ function wrap(value: string, width: number): string {
   }, []).join('\n');
 }
 
-export function compileStoryboard(input: unknown) {
+export function compileStoryboard(input: unknown, design?: { text?: string; accent?: string; accent2?: string; panel?: string; headFamily?: string; bodyFamily?: string }) {
   const parsed = storyboardSchema.parse(input);
-  if (!parsed.ok) throw new TmepError('E_INPUT', parsed.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; '));
+  if (!parsed.ok) throw new FrameError('E_INPUT', parsed.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; '));
+  const textCol = (design?.text ?? '#F2F6FF').slice(0, 7);
+  const accentCol = (design?.accent ?? '#70DAC4').slice(0, 7);
+  const cardA = (design?.panel ?? '#214B4B').slice(0, 7);
+  const cardB = (design?.accent2 ?? '#293C69').slice(0, 7);
+  const headFont = design?.headFamily ?? 'bold';
+  const bodyFont = design?.bodyFamily ?? 'bold';
   let frames = 0;
   const scenes = parsed.value.scenes.map((scene, i) => {
     const at = frames / STORYBOARD_FPS;
@@ -45,9 +51,9 @@ export function compileStoryboard(input: unknown) {
     const text = (id: string, value: string, y: number, start = 0, style = 'type', h = .095) =>
       ({ id, kind: 'text', text: value, style, y, w: .85, h, start, keys: enter() });
     if (scene.template === 'process' && scene.cues) {
-      if (scene.cues.length !== scene.steps.length) throw new TmepError('E_INPUT', `scene ${i + 1}: cues needs one frame offset per step`);
+      if (scene.cues.length !== scene.steps.length) throw new FrameError('E_INPUT', `scene ${i + 1}: cues needs one frame offset per step`);
       if (scene.cues.some((cue, n) => cue >= scene.frames || (n && cue <= scene.cues![n - 1]!))) {
-        throw new TmepError('E_INPUT', `scene ${i + 1}: cues must increase and stay inside the scene`);
+        throw new FrameError('E_INPUT', `scene ${i + 1}: cues must increase and stay inside the scene`);
       }
     }
     // Steps enter on their cue (or evenly across the scene), not all within the first second.
@@ -66,8 +72,8 @@ export function compileStoryboard(input: unknown) {
     });
     const visual = scene.template === 'custom' ? scene.visual : scene.template === 'comparison' ? {
       styles: [
-        { id: 'type', size: 52, font: 'bold', color: '#F2F6FF' },
-        { id: 'upper', color: '#214B4B' }, { id: 'lower', color: '#293C69' },
+        { id: 'type', size: 52, font: bodyFont, color: textCol },
+        { id: 'upper', color: cardA }, { id: 'lower', color: cardB },
       ],
       layers: [scene.first, scene.second].flatMap((value, n) => {
         const y = .38 + n * .22;
@@ -81,8 +87,8 @@ export function compileStoryboard(input: unknown) {
     } : {
       // Phone-legible sizes; labels wrap inside boxes sized for the planner's label limits.
       styles: [
-        { id: 'head', size: 60, font: 'bold', color: '#F2F6FF' },
-        { id: 'type', size: 48, font: 'bold', color: '#F2F6FF' }, { id: 'accent', color: '#70DAC4' },
+        { id: 'head', size: 60, font: headFont, color: textCol },
+        { id: 'type', size: 48, font: bodyFont, color: textCol }, { id: 'accent', color: accentCol },
       ],
       layers: scene.template === 'process' ? [
         text('title', wrap(scene.title, 22), .20, 0, 'head', .13),
@@ -99,7 +105,7 @@ export function compileStoryboard(input: unknown) {
       ],
     };
     if (scene.template === 'custom' && scene.transition === 'fade' && scene.visual.camera) {
-      throw new TmepError('E_INPUT', `scene ${i + 1}: fade requires a scene without camera keys`);
+      throw new FrameError('E_INPUT', `scene ${i + 1}: fade requires a scene without camera keys`);
     }
     const spec = visualSceneSchema.parse({
       ...visual, v: 1, ratio: '9:16', at, duration,
@@ -110,7 +116,7 @@ export function compileStoryboard(input: unknown) {
       }],
       ...(scene.transition === 'fade' && { styles: [...(visual.styles ?? []), { id: 'storyboardBlack', color: '#000000' }] }),
     });
-    if (!spec.ok) throw new TmepError('E_INPUT', `scene ${i + 1}: ${spec.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; ')}`);
+    if (!spec.ok) throw new FrameError('E_INPUT', `scene ${i + 1}: ${spec.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; ')}`);
     return { frames: scene.frames, spec: spec.value };
   });
   return { script: parsed.value.script, narration: parsed.value.narration, frames, scenes };

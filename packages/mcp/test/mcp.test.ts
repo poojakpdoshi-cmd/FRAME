@@ -14,12 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { toolList } from '../src/tools.ts';
 
-const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'bin', 'tmep-mcp.js');
+const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'bin', 'frame-mcp.js');
 const MODERN_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' } };
 
 async function withServer(fn: (call: (method: string, params?: unknown, id?: number) => Promise<Record<string, any>>, notify: (m: unknown) => void) => Promise<void>) {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tmep-mcp-'));
-  const child = spawn(process.execPath, [BIN], { cwd: dir, env: { ...process.env, TMEP_PROJECT: dir }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-mcp-'));
+  const child = spawn(process.execPath, [BIN], { cwd: dir, env: { ...process.env, FRAME_PROJECT: dir }, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map<number | string, (m: Record<string, any>) => void>();
   createInterface({ input: child.stdout }).on('line', (l) => {
     const m = JSON.parse(l);
@@ -50,7 +50,7 @@ test('tool names satisfy the strictest client rules (Claude/Antigravity/OpenAI r
     const name = String(t.name);
     assert.match(name, /^[a-zA-Z0-9_-]{1,64}$/);
     assert.ok(`mcp__tmep__${name}`.length <= 64, 'Claude Code prefixed name');
-    assert.ok(`tmep${name}`.length <= 60, 'Cursor server+tool');
+    assert.ok(`frame${name}`.length <= 60, 'Cursor server+tool');
     assert.equal((t.inputSchema as Record<string, unknown>).type, 'object');
   }
   assert.ok(toolList().length <= 10, 'small tool surface');
@@ -61,7 +61,7 @@ test('legacy era: initialize -> tools/list -> tools/call (+ input errors are too
     const init = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
     assert.equal(init.result.protocolVersion, '2025-06-18');
     assert.ok(init.result.capabilities.tools);
-    assert.equal(init.result.serverInfo.name, 'tmep');
+    assert.equal(init.result.serverInfo.name, 'frame');
     notify({ jsonrpc: '2.0', method: 'notifications/initialized' });
     const unknownVersion = await call('initialize', { protocolVersion: '1999-01-01', capabilities: {} });
     assert.equal(unknownVersion.result.protocolVersion, '2025-11-25');
@@ -93,7 +93,7 @@ test('modern era (2026-07-28): server/discover, per-request _meta, version error
     const d = await call('server/discover', { _meta: MODERN_META });
     assert.equal(d.result.resultType, 'complete');
     assert.ok(d.result.supportedVersions.includes('2026-07-28'));
-    assert.equal(d.result._meta['io.modelcontextprotocol/serverInfo'].name, 'tmep');
+    assert.equal(d.result._meta['io.modelcontextprotocol/serverInfo'].name, 'frame');
     assert.ok(d.result.ttlMs > 0 && d.result.cacheScope);
     const l = await call('tools/list', { _meta: MODERN_META });
     assert.equal(l.result.resultType, 'complete');

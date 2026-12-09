@@ -23,7 +23,7 @@ before(async () => {
     skip = 'ffmpeg not installed';
   }
   if (skip) return;
-  SRC = path.join(mkdtempSync(path.join(os.tmpdir(), 'tmep-cutsrc-')), 'coded.mp4');
+  SRC = path.join(mkdtempSync(path.join(os.tmpdir(), 'frame-cutsrc-')), 'coded.mp4');
   const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', "color=c=black:s=160x160:r=30:d=4,format=yuv420p,geq=lum='20+6*mod(N,32)':cb='48+40*floor(N/32)':cr=128",
     '-f', 'lavfi', '-i', 'sine=f=440:d=4:sample_rate=48000', '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', SRC]);
   assert.equal(r.status, 0, r.stderr.toString());
@@ -32,7 +32,7 @@ before(async () => {
 test('cut on the second copy of reused footage: decoded frames show the first copy intact', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
   const project = async (ops: unknown[]) => {
-    const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'tmep-cut-')), detail: 'standard' };
+    const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'frame-cut-')), detail: 'standard' };
     await api.importMedia(ctx, { paths: [SRC] });
     const ed = await api.edit(ctx, { ops: [{ op: 'format', ratio: '1:1' }, ...ops] });
     const r = (await api.render(ctx, { preview: true, wait: 300 })) as Record<string, unknown>;

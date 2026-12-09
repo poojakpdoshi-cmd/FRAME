@@ -7,7 +7,7 @@
  */
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { type Project, type Detail, TmepError, asTmepError, writeJson, readJsonOr, exists, shortId, r2 } from '../../core/src/index.ts';
+import { type Project, type Detail, FrameError, asFrameError, writeJson, readJsonOr, exists, shortId, r2 } from '../../core/src/index.ts';
 import { processIsGone, recoverRenderFiles } from './recovery.ts';
 
 export type JobState = 'running' | 'done' | 'error' | 'cancelled';
@@ -93,13 +93,13 @@ export async function readJob(project: Project, id: string): Promise<Job> {
     return pending;
   }
   const j = await readJsonOr<Job | null>(project.jobPath(id), null);
-  if (!j) throw new TmepError('E_NOT_FOUND', `job ${id} not found`);
+  if (!j) throw new FrameError('E_NOT_FOUND', `job ${id} not found`);
   if (j.state === 'running') {
     const why = await interrupted(project, j);
     if (why) {
       j.state = 'error';
       j.ended = new Date().toISOString();
-      j.error = new TmepError('E_INTERRUPTED', `job was interrupted: ${why}`, 're-run the render; completed units are reused from the cache').toJSON(true);
+      j.error = new FrameError('E_INTERRUPTED', `job was interrupted: ${why}`, 're-run the render; completed units are reused from the cache').toJSON(true);
       // Best effort, but the evidence must survive a failed write: the stale heartbeat (or dead
       // pid) is what lets the NEXT reader re-derive E_INTERRUPTED, so it is removed only once
       // the terminal record is on disk. Otherwise a live-but-stalled owner with no heartbeat
@@ -154,7 +154,7 @@ export async function startJob(project: Project, kind: string, rev: number, opts
   };
   // cross-process cancellation: poll for the cancel marker; a failed check is simply repeated
   // next round (the marker stays until the job ends) and can never become an unhandled rejection.
-  // Records written by older TMEP versions carry the request as `cancel: true` in the job file.
+  // Records written by older FRAME versions carry the request as `cancel: true` in the job file.
   const poll = setInterval(() => {
     exists(cancelPath(project, job.id)).then((yes) => {
       if (yes) ctrl.abort();
@@ -178,7 +178,7 @@ export async function startJob(project: Project, kind: string, rev: number, opts
       job.progress = 1;
       job.phase = 'done';
     } catch (e) {
-      const err = asTmepError(e);
+      const err = asFrameError(e);
       job.state = err.code === 'E_CANCELLED' ? 'cancelled' : 'error';
       job.error = err.toJSON(true);
     } finally {
@@ -191,10 +191,10 @@ export async function startJob(project: Project, kind: string, rev: number, opts
         await writeJson(project.jobPath(job.id), { ...job }, true, { attempts: TERMINAL_WRITE_ATTEMPTS });
         await fsp.rm(heartbeatPath(project, job.id), { force: true }).catch(() => {});
       } catch (e) {
-        const why = asTmepError(e);
-        job.persistError = new TmepError('E_IO', `job state could not be saved: ${why.message}`, 'the result is correct in this process; other processes will report the job as interrupted').toJSON(true);
+        const why = asFrameError(e);
+        job.persistError = new FrameError('E_IO', `job state could not be saved: ${why.message}`, 'the result is correct in this process; other processes will report the job as interrupted').toJSON(true);
         unsaved.set(job.id, job);
-        process.emitWarning(`tmep job ${job.id}: ${job.persistError.msg}`, { code: 'TMEP_JOB_PERSIST' });
+        process.emitWarning(`frame job ${job.id}: ${job.persistError.msg}`, { code: 'FRAME_JOB_PERSIST' });
         // The heartbeat file is kept (no longer refreshed): once this process exits or the
         // heartbeat ages out, other processes report E_INTERRUPTED instead of "running" forever.
       }
@@ -238,7 +238,7 @@ export async function cancelJob(project: Project, id: string): Promise<Job> {
     try {
       await writeJson(cancelPath(project, id), { at: new Date().toISOString(), pid: process.pid, host: os.hostname() }, false);
     } catch (e) {
-      throw new TmepError('E_IO', `cancel request for job ${id} was not delivered: ${e instanceof Error ? e.message : String(e)}`, 'the job was not cancelled by this request; repeat it');
+      throw new FrameError('E_IO', `cancel request for job ${id} was not delivered: ${e instanceof Error ? e.message : String(e)}`, 'the job was not cancelled by this request; repeat it');
     }
     j.cancel = true; // reported to the caller; the job record itself is not modified
   }

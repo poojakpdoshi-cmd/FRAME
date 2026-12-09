@@ -1,0 +1,44 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "list",
+        "confidence": 0.92,
+        "evidence": [
+          "explicit sequential enumeration ('First', 'next', 'finally')",
+          "three distinct ordered production steps"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Follow three steps in order: verify frame hashes, stage clean stems, and master to -14 LUFS.",
+        "concepts": [
+          {
+            "text": "frame hash verification",
+            "importance": 0.72
+          },
+          {
+            "text": "clean audio stems",
+            "importance": 0.7
+          },
+          {
+            "text": "-14 LUFS loudness mastering",
+            "importance": 0.8
+          }
+        ],
+        "audience": "familiar",
+        "tone": "procedural, crisp",
+        "emphasis": [
+          "First",
+          "frame hashes",
+          "next",
+          "clean stems",
+          "finally",
+          "minus fourteen LUFS"
+        ],
+        "confidence": 0.9
+      }
+    }
+  ]
+}

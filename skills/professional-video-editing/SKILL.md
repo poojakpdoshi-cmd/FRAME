@@ -1,0 +1,25 @@
+---
+name: professional-video-editing
+description: Execute frame-exact cuts, J/L-cuts, speed ramps, freeze frames, stabilization, and shot-scale variety in FRAME.
+---
+
+# Professional Video Editing
+
+## When & Why
+Use for rough-cut assembly, tightening pauses/fillers, split audio/video transitions, speed control, stabilization, and preventing jump-cut monotony.
+
+## Supported Operations (`video_edit` & `frame.direction/2`)
+- **Transcript & Time Cutting**: `cut`, `delete` (`text`, `fillers`), `tighten` (`max`, `pad`), `keep` (`ranges`), `add`, `trim`, `move`, `remove`.
+- **Audio-Visual Splits & Timing**: `jcut {clip, d}` (audio leads picture), `lcut {clip, d}` (audio trails over next shot), `freeze {at, d}` (hold frame cleanly), `speed {clip, x}`, `ramp {clip, keys}` (bezier/keyframed speed ramps), `reverse {clip}`.
+- **Camera, Punch & Framing**: `frame {clip, fit, cx, cy, base, push, focus}` (`cover|contain|blur`), `reframe {clip, cx, cy, keys, follow}`, `punch {at, to, d}` (held crop/scale shift — ideal for breaking same-framing jump cuts), `zoom {at, d, to, mode:"punch"|"smooth"}`, `matchcut {fromClip, toClip, scale, d}`, `stabilize {clip, smoothing, shakiness, accuracy}`.
+- **Transitions**: `transition` (`fade`, `dissolve`, `wipeleft`, `wiperight`, `slideleft`, `smoothleft`, `circleopen`, `wipe-circle`, `wipe-diagonal`, `zoomin`, `radial`, `luma`, plus `TRANSITION_PRESETS`).
+- **Safe Versioning**: `undo`, `redo`, `checkout`, `expectedRev`, `dryRun`.
+
+## Craft Standards & Prohibitions
+- **Jump cuts are a choice, not a defect**: same-framing jump cuts read as pace in creator and explainer edits, and one shared composition keeps type placement stable. Alternate scale (`base: 1.0` -> `1.15`, eye-line `cy` adjusted) only where a cut visibly lurches, and only if the source resolution can take the crop. See `directing-an-edit`.
+- **Headroom is space, not waste**: empty wall above the head is where type lives without covering the speaker. Reframe it away (eye-line `y ~ 0.30-0.38`) only when nothing will use it.
+- **No mid-word cuts**: trim only at pause/sentence boundaries (`>= 0.35s` handle for `transition`); transitions inside dense speech fail cleanly.
+- **Concurrency safety**: pass `expectedRev` when iterating sequentially.
+
+## Required Validation
+Run `video_inspect {what:"timeline"}` + `video_inspect {what:"review"}` to verify cut edges (`+-0.3s`), shot-scale alternation (`repetitive-framing` clear), and transition smoothness.

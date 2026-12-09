@@ -1,0 +1,43 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "comparison",
+    "confidence": 0.75,
+    "evidence": [
+     "first half of an old vs new contrast"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The previous version was slow to load",
+    "emphasis": [
+     "old",
+     "ages"
+    ],
+    "confidence": 0.7
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "comparison",
+    "confidence": 0.8,
+    "evidence": [
+     "second half of the contrast"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The new version loads instantly",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "instant"
+    ],
+    "confidence": 0.75
+   }
+  }
+ ]
+}

@@ -1,0 +1,41 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "statement",
+    "confidence": 0.65,
+    "evidence": [
+     "wrap-up of the preceding content"
+    ]
+   },
+   "meaning": {
+    "takeaway": "The tip is complete and simple",
+    "tone": "casual",
+    "emphasis": [
+     "whole trick"
+    ],
+    "confidence": 0.6
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "cta",
+    "confidence": 0.8,
+    "evidence": [
+     "soft call to like/follow/share"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Engage if the video helped",
+    "tone": "casual, understated",
+    "emphasis": [
+     "helped"
+    ],
+    "confidence": 0.75
+   }
+  }
+ ]
+}

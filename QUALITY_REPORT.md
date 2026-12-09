@@ -2,7 +2,7 @@
 
 ## Implemented and verified
 
-- Recovered and modified the original TMEP repository from commit `b8bd179`; retained its engine, tests and assets. No push or publication.
+- Recovered and modified the original FRAME repository from commit `b8bd179`; retained its engine, tests and assets. No push or publication.
 - Added a dedicated deterministic Canvas/FFmpeg explainer and JSON configuration. No cartoon presenter and no synthesized voice.
 - Final `../trial-final/trial-visual-only.mp4`: H.264, 1080×1920, 60/1 fps, 1,200 frames, exactly 20.000 seconds, 1,179,588 bytes. No audio stream, intentionally. Full video decode completed without errors.
 - New strict route rejects approximate, nonfinite, reversed, overlapping/simultaneous-start timing as appropriate; preserves imported `approx:true`; full audio is rounded up to a frame boundary. Phrase grouping uses real font widths and has at most two lines.

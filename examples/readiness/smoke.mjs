@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const cli = fileURLToPath(new URL('../../bin/tmep.js', import.meta.url));
+const cli = fileURLToPath(new URL('../../bin/frame.js', import.meta.url));
 const lesson = fileURLToPath(new URL('./lesson.txt', import.meta.url));
-const root = mkdtempSync(path.join(tmpdir(), 'tmep smoke '));
+const root = mkdtempSync(path.join(tmpdir(), 'frame smoke '));
 
 function run(bin, args, expected = 0) {
   const result = spawnSync(bin, args, { encoding: 'utf8', timeout: 120_000, windowsHide: true });
@@ -16,7 +16,7 @@ function run(bin, args, expected = 0) {
   return result.stdout;
 }
 
-function tmep(project, args, expected) {
+function frame(project, args, expected) {
   return JSON.parse(run(process.execPath, [cli, '-p', project, ...args], expected));
 }
 
@@ -31,7 +31,7 @@ function verify(project, file, width, height, frames) {
 }
 
 function render(project, name, preview = false) {
-  const result = tmep(project, ['render', ...(preview ? ['--preview'] : []), '--out', name]);
+  const result = frame(project, ['render', ...(preview ? ['--preview'] : []), '--out', name]);
   assert.equal(result.state, 'done', JSON.stringify(result));
   return result;
 }
@@ -39,20 +39,20 @@ function render(project, name, preview = false) {
 try {
   const storyboard = path.join(root, 'story project');
   mkdirSync(storyboard);
-  const plan = tmep(storyboard, ['script', lesson]);
+  const plan = frame(storyboard, ['script', lesson]);
   assert.equal(plan.script, readFileSync(lesson, 'utf8'));
   assert.deepEqual(plan.scenes.map(({ template }) => template), ['process', 'explanation']);
   const frames = plan.scenes.reduce((sum, scene) => sum + scene.frames, 0);
   const planFile = path.join(storyboard, 'storyboard.json');
   writeFileSync(planFile, JSON.stringify(plan, null, 2));
-  const revision = tmep(storyboard, ['storyboard', planFile, '--compile-only']);
+  const revision = frame(storyboard, ['storyboard', planFile, '--compile-only']);
   assert.equal(revision.frames, frames);
-  assert.equal(tmep(storyboard, ['inspect', 'scenes']).ok, true);
+  assert.equal(frame(storyboard, ['inspect', 'scenes']).ok, true);
 
   const invalidFile = path.join(storyboard, 'invalid.json');
   writeFileSync(invalidFile, JSON.stringify({ ...plan, scenes: [] }));
-  assert.equal(tmep(storyboard, ['storyboard', invalidFile, '--compile-only'], 1).err.code, 'E_INPUT');
-  assert.equal(tmep(storyboard, ['inspect', 'project']).rev, revision.rev);
+  assert.equal(frame(storyboard, ['storyboard', invalidFile, '--compile-only'], 1).err.code, 'E_INPUT');
+  assert.equal(frame(storyboard, ['inspect', 'project']).rev, revision.rev);
   const preview = render(storyboard, 'preview.mp4', true);
   verify(storyboard, 'preview.mp4', 540, 960, frames);
   const cached = render(storyboard, 'cached.mp4', true);
@@ -70,14 +70,14 @@ try {
       '-f', 'lavfi', '-i', `sine=frequency=${frequency}:duration=1`, '-c:v', 'libx264', '-c:a', 'aac',
       '-shortest', path.join(raw, `${name}.mp4`)]);
   }
-  assert.deepEqual(tmep(raw, ['import', 'red.mp4', 'blue.mp4']).assets.map(({ id }) => id), ['v1', 'v2']);
-  const original = tmep(raw, ['edit', 'add v1', 'add v2']);
-  const before = tmep(raw, ['inspect', 'timeline', '--rev', String(original.rev)]);
-  const edited = tmep(raw, ['edit', 'cut 0.5 1']);
+  assert.deepEqual(frame(raw, ['import', 'red.mp4', 'blue.mp4']).assets.map(({ id }) => id), ['v1', 'v2']);
+  const original = frame(raw, ['edit', 'add v1', 'add v2']);
+  const before = frame(raw, ['inspect', 'timeline', '--rev', String(original.rev)]);
+  const edited = frame(raw, ['edit', 'cut 0.5 1']);
   assert.equal(edited.dur, 1.5);
-  assert.deepEqual(tmep(raw, ['inspect', 'timeline', '--rev', String(original.rev)]), before);
-  assert.equal(tmep(raw, ['undo']).rev, original.rev);
-  assert.equal(tmep(raw, ['redo']).rev, edited.rev);
+  assert.deepEqual(frame(raw, ['inspect', 'timeline', '--rev', String(original.rev)]), before);
+  assert.equal(frame(raw, ['undo']).rev, original.rev);
+  assert.equal(frame(raw, ['redo']).rev, edited.rev);
   render(raw, 'edited.mp4', true);
   verify(raw, 'edited.mp4', 540, 960, 45);
   console.log('Raw clips workflow passed: two inputs, undo/redo, 45 output frames.');

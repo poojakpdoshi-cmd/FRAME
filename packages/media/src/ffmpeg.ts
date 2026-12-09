@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
-import { TmepError, r2 } from '../../core/src/index.ts';
+import { FrameError, r2 } from '../../core/src/index.ts';
 import { run, type RunOptions } from './exec.ts';
 
 export interface FfmpegInfo {
@@ -24,15 +24,15 @@ export function ffmpegInfo(): Promise<FfmpegInfo> {
 }
 
 async function detect(): Promise<FfmpegInfo> {
-  const ffmpeg = process.env.TMEP_FFMPEG || 'ffmpeg';
-  const ffprobe = process.env.TMEP_FFPROBE || (process.env.TMEP_FFMPEG ? path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace(/ffmpeg/i, 'ffprobe')) : 'ffprobe');
+  const ffmpeg = (process.env.FRAME_FFMPEG) || 'ffmpeg';
+  const ffprobe = (process.env.FRAME_FFPROBE) || ((process.env.FRAME_FFMPEG) ? path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace(/ffmpeg/i, 'ffprobe')) : 'ffprobe');
   let ver;
   try {
     ver = await run(ffmpeg, ['-hide_banner', '-version'], { timeoutMs: 20000 });
     await run(ffprobe, ['-version'], { timeoutMs: 20000 });
   } catch {
     cached = undefined;
-    throw new TmepError('E_FFMPEG_MISSING', 'ffmpeg/ffprobe not found on PATH', 'install FFmpeg (Windows: `winget install Gyan.FFmpeg`) or set TMEP_FFMPEG / TMEP_FFPROBE');
+    throw new FrameError('E_FFMPEG_MISSING', 'ffmpeg/ffprobe not found on PATH', 'install FFmpeg (Windows: `winget install Gyan.FFmpeg`) or set FRAME_FFMPEG / FRAME_FFPROBE');
   }
   const m = /ffmpeg version (\S+)/.exec(ver.stdout);
   const version = m?.[1] ?? 'unknown';
@@ -54,7 +54,7 @@ async function detect(): Promise<FfmpegInfo> {
 export function requireFilters(info: FfmpegInfo, names: string[]): void {
   const missing = names.filter((n) => !info.filters.has(n));
   if (missing.length) {
-    throw new TmepError('E_FFMPEG_MISSING', `ffmpeg build lacks filters: ${missing.join(',')}`, 'use a full build (e.g. gyan.dev "full" or BtbN GPL builds) with libass/libfreetype');
+    throw new FrameError('E_FFMPEG_MISSING', `ffmpeg build lacks filters: ${missing.join(',')}`, 'use a full build (e.g. gyan.dev "full" or BtbN GPL builds) with libass/libfreetype');
   }
 }
 
@@ -75,7 +75,7 @@ const IMAGE_CODECS = new Set(['png', 'mjpeg', 'jpeg2000', 'webp', 'bmp', 'tiff',
 export async function probe(file: string): Promise<ProbeSummary> {
   const info = await ffmpegInfo();
   const res = await run(info.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { timeoutMs: 60000 });
-  if (res.code !== 0) throw new TmepError('E_MEDIA', `ffprobe could not read ${path.basename(file)}`, undefined, res.stderr.slice(-2000));
+  if (res.code !== 0) throw new FrameError('E_MEDIA', `ffprobe could not read ${path.basename(file)}`, undefined, res.stderr.slice(-2000));
   const j = JSON.parse(res.stdout) as {
     format?: { duration?: string; format_name?: string };
     streams?: { codec_type: string; codec_name: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; duration?: string; side_data_list?: { rotation?: number }[]; tags?: { rotate?: string }; disposition?: { attached_pic?: number } }[];
@@ -83,7 +83,7 @@ export async function probe(file: string): Promise<ProbeSummary> {
   const streams = j.streams ?? [];
   const v = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
   const a = streams.find((s) => s.codec_type === 'audio');
-  if (!v && !a) throw new TmepError('E_MEDIA', `${path.basename(file)} has no audio or video streams`);
+  if (!v && !a) throw new FrameError('E_MEDIA', `${path.basename(file)} has no audio or video streams`);
   const dur = parseFloat(j.format?.duration ?? v?.duration ?? a?.duration ?? '0') || 0;
   const rate = (s?: string) => {
     if (!s) return undefined;
@@ -139,7 +139,7 @@ export async function ffmpeg(job: FfmpegRun): Promise<{ ms: number; log: string 
   if (res.code !== 0) {
     const lines = res.stderr.split(/\r?\n/).filter((l) => l.trim() && !/^\s*(frame|size)=/.test(l));
     const key = [...lines].reverse().find((l) => /error|invalid|no such|failed|unable|not found|cannot|unknown/i.test(l)) ?? lines[lines.length - 1] ?? 'unknown error';
-    throw new TmepError('E_FFMPEG_FAILED', key.trim().slice(0, 300), undefined, { tail: lines.slice(-25).join('\n'), args: job.args });
+    throw new FrameError('E_FFMPEG_FAILED', key.trim().slice(0, 300), undefined, { tail: lines.slice(-25).join('\n'), args: job.args });
   }
   return { ms: res.ms, log: res.stderr };
 }
@@ -155,7 +155,7 @@ export async function detectSilence(file: string, opts: { noiseDb?: number; minD
   const d = opts.minDur ?? 0.35;
   const info = await ffmpegInfo();
   const res = await run(info.ffmpeg, ['-hide_banner', '-nostdin', '-i', file, '-map', '0:a:0', '-af', `silencedetect=noise=${noise}dB:d=${d}`, '-f', 'null', '-'], { maxBuffer: 8 * 1024 * 1024 });
-  if (res.code !== 0) throw new TmepError('E_FFMPEG_FAILED', 'silencedetect failed', undefined, res.stderr.slice(-1500));
+  if (res.code !== 0) throw new FrameError('E_FFMPEG_FAILED', 'silencedetect failed', undefined, res.stderr.slice(-1500));
   const out: Silence[] = [];
   let start: number | undefined;
   for (const line of res.stderr.split(/\r?\n/)) {

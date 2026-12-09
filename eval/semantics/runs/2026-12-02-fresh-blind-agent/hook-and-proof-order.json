@@ -1,0 +1,99 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "hook",
+        "confidence": 0.74,
+        "evidence": [
+          "imperative cold-open directive ('Before tuning a single knob')",
+          "sets immediate practical priority before adjustments"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Always measure the raw room noise floor before touching any controls.",
+        "concepts": [
+          {
+            "text": "raw room noise floor",
+            "importance": 0.75
+          }
+        ],
+        "audience": "familiar",
+        "tone": "direct, practical",
+        "emphasis": [
+          "Before tuning",
+          "raw room floor"
+        ],
+        "confidence": 0.82
+      }
+    },
+    {
+      "id": "g2",
+      "purpose": {
+        "label": "hook",
+        "confidence": 0.78,
+        "evidence": [
+          "posing a technical tension question rather than explaining",
+          "creates curiosity gap answered by g3"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Key performance question: can the adaptive filter converge quickly without dulling transients?",
+        "concepts": [
+          {
+            "text": "adaptive filter convergence",
+            "importance": 0.8
+          },
+          {
+            "text": "transient smearing",
+            "importance": 0.8
+          }
+        ],
+        "audience": "familiar",
+        "tone": "inquisitive, technical",
+        "emphasis": [
+          "How fast",
+          "adaptive filter",
+          "smearing transients"
+        ],
+        "confidence": 0.84
+      }
+    },
+    {
+      "id": "g3",
+      "purpose": {
+        "label": "proof",
+        "confidence": 0.9,
+        "evidence": [
+          "presents measured 0.96 crest metric as evidence",
+          "answers g2's transient-preservation question with causal mechanism"
+        ]
+      },
+      "meaning": {
+        "takeaway": "Updating the envelope only during silent gaps keeps transients crisp at a 0.96 crest.",
+        "concepts": [
+          {
+            "text": "silent-gap envelope update",
+            "importance": 0.85
+          },
+          {
+            "text": "crest factor",
+            "importance": 0.75
+          }
+        ],
+        "audience": "familiar",
+        "tone": "authoritative, technical",
+        "dependsOn": [
+          "g2"
+        ],
+        "emphasis": [
+          "silent gaps",
+          "crisp",
+          "zero point nine six crest"
+        ],
+        "confidence": 0.88
+      }
+    }
+  ]
+}

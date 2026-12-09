@@ -28,7 +28,7 @@ interface Word { w: string; s: number; e: number }
 // Script grouped by sentence; [display, spoken]
 const SCRIPT: [string, string?][][] = [
   [['Start'], ['with'], ['a'], ['voiceover.']],
-  [['TMEP', 'tee em ee pee'], ['listens,'], ['finds'], ['every'], ['word,'], ['and'], ['times'], ['each'], ['caption.']],
+  [['FRAME', 'tee em ee pee'], ['listens,'], ['finds'], ['every'], ['word,'], ['and'], ['times'], ['each'], ['caption.']],
   [['Then'], ['it'], ['composes'], ['the'], ['visuals'], ['and'], ['cuts'], ['on'], ['the'], ['beat.']],
   [['One'], ['voice.'], ['One'], ['finished'], ['reel.']],
 ];
@@ -106,7 +106,7 @@ const frames = Math.round(dur * FPS), t0 = Date.now();
 try {
   for (let f = 0; f < frames; f++) {
     if (encoderError) throw encoderError;
-    await chrome.eval(`window.TMEP.seek(${(f / FPS).toFixed(5)})`);
+    await chrome.eval(`window.FRAME.seek(${(f / FPS).toFixed(5)})`);
     const buf = await chrome.screenshot(W, H, 1, 'jpeg');
     if (!enc.stdin.write(buf)) {
       await Promise.race([

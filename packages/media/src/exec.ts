@@ -3,7 +3,7 @@
  * buffers, timeouts and AbortSignal-based cancellation that kills the child.
  */
 import { spawn } from 'node:child_process';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 
 export interface RunOptions {
   cwd?: string;
@@ -59,11 +59,11 @@ export function commandLineLength(cmd: string, args: string[]): number {
 
 /**
  * Longest command line a child may be started with: Windows' own limit on Windows, none
- * elsewhere. TMEP_CMDLINE_LIMIT overrides it, which lets Linux/macOS tests enforce the
+ * elsewhere. FRAME_CMDLINE_LIMIT overrides it, which lets Linux/macOS tests enforce the
  * Windows limit.
  */
 function commandLineLimit(): number {
-  const env = Number(process.env.TMEP_CMDLINE_LIMIT);
+  const env = Number((process.env.FRAME_CMDLINE_LIMIT));
   return env > 0 ? env : 0;
 }
 
@@ -71,11 +71,11 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
   const max = opts.maxBuffer ?? 4 * 1024 * 1024;
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
-    if (opts.signal?.aborted) return reject(new TmepError('E_CANCELLED', 'cancelled before start'));
+    if (opts.signal?.aborted) return reject(new FrameError('E_CANCELLED', 'cancelled before start'));
     const limit = commandLineLimit();
     const length = limit ? commandLineLength(cmd, args) : 0;
     if (length > limit) {
-      return reject(new TmepError('E_INTERNAL', `command line too long: ${length} characters for ${cmd} (limit ${limit})`, undefined, { args: args.length, inputs: args.filter((a) => a === '-i').length }));
+      return reject(new FrameError('E_INTERNAL', `command line too long: ${length} characters for ${cmd} (limit ${limit})`, undefined, { args: args.length, inputs: args.filter((a) => a === '-i').length }));
     }
     let child;
     try {
@@ -129,8 +129,8 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     child.on('close', (code) => {
       if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener('abort', onAbort);
-      if (killedBy === 'abort') return reject(new TmepError('E_CANCELLED', `${cmd} cancelled`));
-      if (killedBy === 'timeout') return reject(new TmepError('E_INTERNAL', `${cmd} timed out after ${opts.timeoutMs}ms`));
+      if (killedBy === 'abort') return reject(new FrameError('E_CANCELLED', `${cmd} cancelled`));
+      if (killedBy === 'timeout') return reject(new FrameError('E_INTERNAL', `${cmd} timed out after ${opts.timeoutMs}ms`));
       resolve({ code: code ?? -1, stdout: out, stderr: err, ms: Date.now() - t0 });
     });
     if (opts.input !== undefined) child.stdin.end(opts.input);
@@ -150,7 +150,7 @@ export function runBinary(cmd: string, args: string[], opts: { cwd?: string; max
       size += d.length;
       if (size > max) {
         child.kill('SIGKILL');
-        return reject(new TmepError('E_INTERNAL', 'binary output too large'));
+        return reject(new FrameError('E_INTERNAL', 'binary output too large'));
       }
       chunks.push(d);
     });
@@ -160,7 +160,7 @@ export function runBinary(cmd: string, args: string[], opts: { cwd?: string; max
     opts.signal?.addEventListener('abort', () => child.kill('SIGKILL'), { once: true });
     child.on('error', reject);
     child.on('close', (code) => {
-      if (code !== 0) return reject(new TmepError('E_FFMPEG_FAILED', `${cmd} exited ${code}`, undefined, err));
+      if (code !== 0) return reject(new FrameError('E_FFMPEG_FAILED', `${cmd} exited ${code}`, undefined, err));
       resolve(Buffer.concat(chunks));
     });
   });

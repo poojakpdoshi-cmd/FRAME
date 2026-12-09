@@ -1,0 +1,42 @@
+{
+  "schema": "frame.understanding/1",
+  "segments": [
+    {
+      "id": "g1",
+      "purpose": {
+        "label": "concept",
+        "confidence": 0.9,
+        "evidence": [
+          "describes a closed-loop recursive control cycle",
+          "strong visual candidate for a system diagram"
+        ]
+      },
+      "meaning": {
+        "takeaway": "A recursive feedback loop maintains level by measuring output loudness against dialogue headroom and adjusting gain.",
+        "concepts": [
+          {
+            "text": "recursive gain feedback loop",
+            "importance": 0.9
+          },
+          {
+            "text": "dialogue headroom",
+            "importance": 0.8
+          },
+          {
+            "text": "output loudness",
+            "importance": 0.72
+          }
+        ],
+        "audience": "familiar",
+        "tone": "technical, precise",
+        "emphasis": [
+          "feedback loop",
+          "output loudness",
+          "dialogue headroom",
+          "recursively"
+        ],
+        "confidence": 0.88
+      }
+    }
+  ]
+}

@@ -13,7 +13,16 @@
  * The fragment is inserted into a clip's linear filter chain; it may contain labelled sub-graphs
  * but always ends with an unlabelled output so the chain can continue with ",filter...".
  */
-import { type Clip, type Effect, type FxMask, type Key, type KeyProp, type Ease, sampleKeys } from '../../core/src/index.ts';
+import {
+  type Clip, type Effect, type FxMask, type Key, type KeyProp, type Ease, type MaskKey,
+  sampleKeys, ease, springHorizon,
+} from '../../core/src/index.ts';
+import { canvasModule } from '../../motion/src/vector.ts';
+import { FrameError } from '../../core/src/errors.ts';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+
+type SkiaContext = ReturnType<ReturnType<ReturnType<typeof canvasModule>['createCanvas']>['getContext']>;
 
 const n = (x: number) => {
   const r = Math.round(x * 1e5) / 1e5;
@@ -22,6 +31,53 @@ const n = (x: number) => {
 
 /** FFmpeg expression for an easing curve applied to progress expression `p` (already clipped to [0,1]). */
 export function easeExpr(e: Ease, p: string): string {
+  if (typeof e === 'object') {
+    if ('bezier' in e) {
+      // Sample 12 segments along the solved bezier curve for compact, exact FFmpeg evaluation.
+      const N = 12;
+      const vals = Array.from({ length: N + 1 }, (_, i) => ease(e, i / N));
+      let fw = n(vals[N]!);
+      for (let i = N - 1; i >= 0; i--) {
+        const x0 = i / N;
+        const slope = (vals[i + 1]! - vals[i]!) * N;
+        const seg = `(${n(vals[i]!)}+${n(slope)}*(${p}-${n(x0)}))`;
+        fw = `if(lte(${p},${n((i + 1) / N)}),${seg},${fw})`;
+      }
+      return `if(lte(${p},0),0,if(gte(${p},1),1,${fw}))`;
+    }
+    const k = e.spring.stiffness ?? 220;
+    const c = e.spring.damping ?? 18;
+    const m = e.spring.mass ?? 1;
+    const w0 = Math.sqrt(k / m);
+    const zeta = c / (2 * Math.sqrt(k * m));
+    const T = springHorizon(k, c, m);
+    const endVal = (() => {
+      if (zeta < 0.999) {
+        const s = Math.sqrt(1 - zeta * zeta);
+        return Math.exp(-zeta * w0 * T) * (Math.cos(w0 * s * T) + (zeta / s) * Math.sin(w0 * s * T));
+      }
+      if (zeta <= 1.001) return Math.exp(-w0 * T) * (1 + w0 * T);
+      const s = Math.sqrt(zeta * zeta - 1);
+      return Math.exp(-zeta * w0 * T) * (Math.cosh(w0 * s * T) + (zeta / s) * Math.sinh(w0 * s * T));
+    })();
+    const denom = Math.abs(1 - endVal) > 1e-4 ? 1 - endVal : 1;
+    const tExpr = `(${p}*${n(T)})`;
+    let dispExpr: string;
+    if (zeta < 0.999) {
+      const s = Math.sqrt(1 - zeta * zeta);
+      const wd = w0 * s;
+      dispExpr = `exp(-${n(zeta * w0)}*${tExpr})*(cos(${n(wd)}*${tExpr})+${n(zeta / s)}*sin(${n(wd)}*${tExpr}))`;
+    } else if (zeta <= 1.001) {
+      dispExpr = `exp(-${n(w0)}*${tExpr})*(1+${n(w0)}*${tExpr})`;
+    } else {
+      const s = Math.sqrt(zeta * zeta - 1);
+      const g = w0 * s;
+      const coshE = `((exp(${n(g)}*${tExpr})+exp(-${n(g)}*${tExpr}))/2)`;
+      const sinhE = `((exp(${n(g)}*${tExpr})-exp(-${n(g)}*${tExpr}))/2)`;
+      dispExpr = `exp(-${n(zeta * w0)}*${tExpr})*(${coshE}+${n(zeta / s)}*${sinhE})`;
+    }
+    return `if(lte(${p},0),0,if(gte(${p},1),1,(1-${dispExpr})/${n(denom)}))`;
+  }
   switch (e) {
     case 'linear':
       return p;
@@ -33,8 +89,26 @@ export function easeExpr(e: Ease, p: string): string {
       return `if(lt(${p},0.5),4*pow(${p},3),1-pow(2-2*${p},3)/2)`;
     case 'back':
       return `(1+2.70158*pow(${p}-1,3)+1.70158*pow(${p}-1,2))`;
+    case 'spring':
+      return `if(lte(${p},0),0,if(gte(${p},1),1,1-exp(-6*${p})*cos(${p}*2.5*PI)))`;
     case 'hold':
       return `gte(${p},1)`;
+    case 'expo':
+      return `if(gte(${p},1),1,1-pow(2,-10*${p}))`;
+    case 'expoio':
+      return `if(lte(${p},0),0,if(gte(${p},1),1,if(lt(${p},0.5),pow(2,20*${p}-10)/2,(2-pow(2,-20*${p}+10))/2)))`;
+    case 'circ':
+      return `sqrt(1-pow(${p}-1,2))`;
+    case 'smooth':
+      return `(pow(${p},3)*(${p}*(6*${p}-15)+10))`;
+    case 'elastic':
+      return `if(lte(${p},0),0,if(gte(${p},1),1,pow(2,-10*${p})*sin((${p}*10-0.75)*2*PI/3)+1))`;
+    case 'bounce': {
+      const b = (k: number, c: number) => `(7.5625*pow(${p}-${k},2)+${c})`;
+      return `if(lt(${p},${1 / 2.75}),7.5625*pow(${p},2),if(lt(${p},${2 / 2.75}),${b(1.5 / 2.75, 0.75)},if(lt(${p},${2.5 / 2.75}),${b(2.25 / 2.75, 0.9375)},${b(2.625 / 2.75, 0.984375)})))`;
+    }
+    case 'snap':
+      return `if(gte(${p},1),1,1-(1+8*${p})*exp(-8*${p})*(1-${p})-${p}*exp(-8))`;
   }
 }
 
@@ -109,12 +183,219 @@ export function opacitySchedule(fx: Effect[], frames: number, fps: number): { t:
   return out;
 }
 
+function maskKeyExpr(keys: MaskKey[], prop: 'x' | 'y' | 'w' | 'h' | 'feather', T: string, fallback: number): string {
+  const ks = keys.filter((k) => k[prop] !== undefined);
+  if (!ks.length) return n(fallback);
+  let expr = n(ks[ks.length - 1]![prop]!);
+  for (let i = ks.length - 1; i >= 1; i--) {
+    const a = ks[i - 1]!;
+    const b = ks[i]!;
+    const va = a[prop]!;
+    const vb = b[prop]!;
+    const seg = va === vb ? n(va) : `(${n(va)}+${n(vb - va)}*${easeExpr(b.e ?? 'io', `clip((${T}-(${n(a.t)}))/${n(b.t - a.t)},0,1)`)})`;
+    expr = `if(lt(${T},${n(b.t)}),${seg},${expr})`;
+  }
+  return expr;
+}
+
+function sampleMaskKey(keys: MaskKey[], prop: 'x' | 'y' | 'w' | 'h' | 'feather' | 'r', t: number, fallback: number): number {
+  const ks = keys.filter((k) => k[prop] !== undefined);
+  if (!ks.length) return fallback;
+  if (t <= ks[0]!.t) return ks[0]![prop]!;
+  for (let i = 1; i < ks.length; i++) {
+    const a = ks[i - 1]!;
+    const b = ks[i]!;
+    if (t < b.t) {
+      const p = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      return a[prop]! + (b[prop]! - a[prop]!) * ease(b.e ?? 'io', p);
+    }
+  }
+  return ks[ks.length - 1]![prop]!;
+}
+
+/** True when a mask changes over time (reveal or more than one key) and so needs one raster per frame. */
+export function maskAnimated(m: FxMask): boolean {
+  return !!m.reveal || (m.keys?.length ?? 0) > 1;
+}
+
+interface MaskState { x: number; y: number; w: number; h: number; f: number; r: number; p: number }
+
+function maskState(m: FxMask, t: number): MaskState {
+  const k = m.keys?.length ? m.keys : undefined;
+  const p = m.reveal ? ease(m.reveal.e, Math.min(1, Math.max(0, (t - m.reveal.at) / Math.max(1e-6, m.reveal.d)))) : 1;
+  return {
+    x: k ? sampleMaskKey(k, 'x', t, m.x) : m.x,
+    y: k ? sampleMaskKey(k, 'y', t, m.y) : m.y,
+    w: k ? sampleMaskKey(k, 'w', t, m.w) : m.w,
+    h: k ? sampleMaskKey(k, 'h', t, m.h) : m.h,
+    f: k ? sampleMaskKey(k, 'feather', t, m.feather) : m.feather,
+    r: k ? sampleMaskKey(k, 'r', t, 0) : 0,
+    p,
+  };
+}
+
+/** Shape bounding box in mask pixels (untransformed), used for directional reveals. */
+function shapeBox(m: FxMask, MW: number, MH: number): [number, number, number, number] {
+  const pts: [number, number][] = m.shape === 'bezier' && m.bezierStart && m.beziers?.length
+    ? [m.bezierStart, ...m.beziers.flatMap((s) => [s.cp1, s.cp2, s.to])]
+    : m.pts?.length ? m.pts : [[m.x - m.w / 2, m.y - m.h / 2], [m.x + m.w / 2, m.y + m.h / 2]];
+  const xs = pts.map((q) => q[0] * MW), ys = pts.map((q) => q[1] * MH);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/**
+ * Draw one frame of a mask (white = visible) with the same semantics as the `geq` path:
+ * keyed move/scale/rotation about the shape centre, feather, a reveal limited to the shape's
+ * bounding box (wipe from a side, or growth from the centre), then inversion.
+ */
+function drawComplexMask(ctx: SkiaContext, m: FxMask, MW: number, MH: number, s: MaskState): void {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.filter = 'none';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, MW, MH);
+  const featherPx = Math.max(0, s.f * Math.min(MW, MH));
+  if (s.p > 0) {
+    const [bx0, by0, bx1, by1] = shapeBox(m, MW, MH);
+    const ox = m.x * MW, oy = m.y * MH;
+    // keyed transform: move the shape centre to (x,y), scale by w/h relative to the base size, rotate (degrees)
+    ctx.translate(s.x * MW, s.y * MH);
+    if (s.r) ctx.rotate((s.r * Math.PI) / 180);
+    ctx.scale(s.w / Math.max(1e-4, m.w), s.h / Math.max(1e-4, m.h));
+    ctx.translate(-ox, -oy);
+    if (m.reveal && s.p < 1) {
+      const from = m.reveal.from;
+      if (from === 'center') {
+        const g = Math.max(s.p, 0.001);
+        const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+        ctx.translate(cx, cy);
+        ctx.scale(g, g);
+        ctx.translate(-cx, -cy);
+      } else {
+        const bw = bx1 - bx0, bh = by1 - by0;
+        const pad = featherPx + 2;
+        const [rx, ry, rw, rh] = {
+          left: [bx0 - pad, by0 - pad, bw * s.p + pad, bh + 2 * pad],
+          right: [bx1 - bw * s.p, by0 - pad, bw * s.p + pad, bh + 2 * pad],
+          top: [bx0 - pad, by0 - pad, bw + 2 * pad, bh * s.p + pad],
+          bottom: [bx0 - pad, by1 - bh * s.p, bw + 2 * pad, bh * s.p + pad],
+        }[from] as [number, number, number, number];
+        ctx.beginPath();
+        ctx.rect(rx, ry, rw, rh);
+        ctx.clip();
+      }
+    }
+    if (featherPx > 0.5) ctx.filter = `blur(${featherPx.toFixed(2)}px)`;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    if (m.shape === 'bezier' && m.bezierStart && m.beziers?.length) {
+      ctx.moveTo(m.bezierStart[0] * MW, m.bezierStart[1] * MH);
+      for (const seg of m.beziers) ctx.bezierCurveTo(seg.cp1[0] * MW, seg.cp1[1] * MH, seg.cp2[0] * MW, seg.cp2[1] * MH, seg.to[0] * MW, seg.to[1] * MH);
+      ctx.closePath();
+    } else if (m.pts?.length) {
+      ctx.moveTo(m.pts[0]![0] * MW, m.pts[0]![1] * MH);
+      for (let i = 1; i < m.pts.length; i++) ctx.lineTo(m.pts[i]![0] * MW, m.pts[i]![1] * MH);
+      ctx.closePath();
+    } else if (m.shape === 'ellipse') {
+      ctx.ellipse(ox, oy, (m.w * MW) / 2, (m.h * MH) / 2, 0, 0, Math.PI * 2);
+    } else {
+      ctx.rect(ox - (m.w * MW) / 2, oy - (m.h * MH) / 2, m.w * MW, m.h * MH);
+    }
+    ctx.fill('evenodd');
+  }
+  ctx.restore();
+  if (m.invert) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'difference';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, MW, MH);
+    ctx.restore();
+  }
+}
+
+/** Rasterize one frame (item-local time `t`) of a concave or bezier mask into a PNG at MW x MH. */
+export function rasterizeComplexMaskPng(m: FxMask, MW: number, MH: number, t = 0): Buffer {
+  const { createCanvas } = canvasModule();
+  const canvas = createCanvas(MW, MH);
+  drawComplexMask(canvas.getContext('2d'), m, MW, MH, maskState(m, t));
+  return canvas.encodeSync('png');
+}
+
+/** File name of frame `f` in a mask sequence directory (matches the `%05d.png` input pattern). */
+export const maskFrameFile = (f: number) => `${String(f).padStart(5, '0')}.png`;
+
+/**
+ * Rasterize `frames` frames (item-local time f/fps) of an animated mask into `dir`, reusing one
+ * canvas so memory stays bounded by a single frame. Consecutive identical states are encoded once.
+ */
+export async function rasterizeComplexMaskSequence(
+  m: FxMask, MW: number, MH: number, fps: number, frames: number, dir: string, signal?: AbortSignal,
+): Promise<{ frames: number; encoded: number }> {
+  const { createCanvas } = canvasModule();
+  const canvas = createCanvas(MW, MH);
+  const ctx = canvas.getContext('2d');
+  await fsp.mkdir(dir, { recursive: true });
+  let last = '', png: Buffer | undefined, encoded = 0;
+  for (let f = 0; f < frames; f++) {
+    if (signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled');
+    const s = maskState(m, f / fps);
+    const key = [s.x, s.y, s.w, s.h, s.f, s.r, s.p].map((v) => v.toFixed(5)).join(',');
+    if (key !== last || !png) {
+      drawComplexMask(ctx, m, MW, MH, s);
+      png = canvas.encodeSync('png');
+      encoded++;
+      last = key;
+    }
+    await fsp.writeFile(path.join(dir, maskFrameFile(f)), png);
+  }
+  return { frames, encoded };
+}
+
+const escFilterPath = (p: string) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+
+/**
+ * Gray alpha source (MW x MH, `D` seconds) for a pre-rasterized mask: a single PNG looped, or a
+ * frame sequence directory entered at item-local frame `offsetFrames` (for overlays that span
+ * several render units). Holds the last frame if the sequence is shorter than `D`.
+ */
+export function maskFileSource(file: string, fps: number, D: string, offsetFrames = 0): string {
+  if (file.endsWith('.png')) {
+    return `movie='${escFilterPath(file)}',loop=loop=-1:size=1,setpts=N/(${fps}*TB),trim=duration=${D},format=gray`;
+  }
+  const pattern = escFilterPath(`${file.replace(/%/g, '%%')}/%05d.png`);
+  return `movie='${pattern}':f=image2,setpts=N/(${fps}*TB),trim=start_frame=${Math.max(0, Math.round(offsetFrames))},` +
+    `setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${D},trim=duration=${D},format=gray`;
+}
+
+/**
+ * Combine alpha sources into one gray stream by multiplication. Each source is an unlabelled
+ * chain; the result is an unlabelled chain that can continue with ",filter".
+ */
+function multiplyAlpha(sources: string[], id: string): string {
+  if (sources.length === 1) return sources[0]!;
+  const labels = sources.map((_, i) => `[ma${id}x${i}]`);
+  let out = sources.map((s, i) => `${s}${labels[i]}`).join(';') + ';';
+  let acc = labels[0]!;
+  for (let i = 1; i < labels.length; i++) {
+    const next = i === labels.length - 1 ? '' : `[ma${id}y${i}]`;
+    out += `${acc}${labels[i]}blend=all_mode=multiply${next}${next ? ';' : ''}`;
+    acc = next;
+  }
+  return out;
+}
+
 /** Signed distance (px, positive inside) of a mask shape at mask resolution MW x MH, as a geq expression of X,Y. */
 export function maskExpr(m: FxMask, MW: number, MH: number, timeOffset = 0): string {
   const Tp = timeOffset ? `(T+${n(timeOffset)})` : 'T';
   let prog: string | undefined;
   if (m.reveal) prog = easeExpr(m.reveal.e, `clip((${Tp}-(${n(m.reveal.at)}))/${n(m.reveal.d)},0,1)`);
   const grow = m.reveal && m.reveal.from === 'center' ? `max(${prog},0.001)` : undefined;
+  const mxExpr = m.keys?.length ? `(${maskKeyExpr(m.keys, 'x', Tp, m.x)}*${MW})` : n(m.x * MW);
+  const myExpr = m.keys?.length ? `(${maskKeyExpr(m.keys, 'y', Tp, m.y)}*${MH})` : n(m.y * MH);
+  const mwExpr = m.keys?.length ? `(${maskKeyExpr(m.keys, 'w', Tp, m.w)}*${MW})` : n(m.w * MW);
+  const mhExpr = m.keys?.length ? `(${maskKeyExpr(m.keys, 'h', Tp, m.h)}*${MH})` : n(m.h * MH);
   // shape centre and bbox in mask pixels
   let cxp: number, cyp: number, bx0: number, bx1: number, by0: number, by1: number;
   if (m.shape === 'poly') {
@@ -134,17 +415,17 @@ export function maskExpr(m: FxMask, MW: number, MH: number, timeOffset = 0): str
     by1 = cyp + (m.h * MH) / 2;
   }
   // sample point, pulled toward the centre when the shape grows from 0
-  const qx = grow ? `(${n(cxp)}+(X-${n(cxp)})/${grow})` : 'X';
-  const qy = grow ? `(${n(cyp)}+(Y-${n(cyp)})/${grow})` : 'Y';
+  const qx = grow ? `(${mxExpr}+(X-${mxExpr})/${grow})` : 'X';
+  const qy = grow ? `(${myExpr}+(Y-${myExpr})/${grow})` : 'Y';
   let d0: string;
   if (m.shape === 'rect') {
-    d0 = `min(${n((m.w * MW) / 2)}-abs(${qx}-${n(cxp)}),${n((m.h * MH) / 2)}-abs(${qy}-${n(cyp)}))`;
+    d0 = `min(${mwExpr}/2-abs(${qx}-${mxExpr}),${mhExpr}/2-abs(${qy}-${myExpr}))`;
   } else if (m.shape === 'ellipse') {
-    const rx = (m.w * MW) / 2;
-    const ry = (m.h * MH) / 2;
-    d0 = `(1-sqrt(pow((${qx}-${n(cxp)})/${n(rx)},2)+pow((${qy}-${n(cyp)})/${n(ry)},2)))*${n(Math.min(rx, ry))}`;
+    const rx = `(${mwExpr}/2)`;
+    const ry = `(${mhExpr}/2)`;
+    d0 = `(1-sqrt(pow((${qx}-${mxExpr})/${rx},2)+pow((${qy}-${myExpr})/${ry},2)))*min(${rx},${ry})`;
   } else {
-    const pts = m.pts!.map(([x, y]) => [x * MW, y * MH] as [number, number]);
+    const pts = (m.pts ?? [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8]]).map(([x, y]) => [x * MW, y * MH] as [number, number]);
     let area = 0;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i]!;
@@ -175,11 +456,83 @@ export function maskExpr(m: FxMask, MW: number, MH: number, timeOffset = 0): str
   return m.invert ? `(1-${a})` : a;
 }
 
+/** Compute active motion-interval enable expression from `kf` transforms so static holds avoid blur. */
+export function motionActiveEnable(fx: Effect[], timeOffset = 0): string | undefined {
+  const kfs = transforms(fx);
+  if (!kfs.length) return undefined;
+  const intervals: [number, number][] = [];
+  for (const kf of kfs) {
+    for (let i = 1; i < kf.keys.length; i++) {
+      const a = kf.keys[i - 1]!, b = kf.keys[i]!;
+      if (b.e === 'hold') continue;
+      const moved = (['s', 'x', 'y', 'r'] as const).some((prop) => {
+        const va = sampleKeys(kf.keys, prop, a.t);
+        const vb = sampleKeys(kf.keys, prop, b.t);
+        return Math.abs(vb - va) > (prop === 'r' ? 0.25 : 0.004);
+      });
+      if (moved) {
+        const s = Math.max(0, a.t - timeOffset);
+        const e = Math.max(0, b.t - timeOffset);
+        if (e > s + 1e-4) intervals.push([s, e]);
+      }
+    }
+  }
+  if (!intervals.length) return '0';
+  intervals.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [[...intervals[0]!] as [number, number]];
+  for (const [s, e] of intervals.slice(1)) {
+    const last = merged[merged.length - 1]!;
+    if (s <= last[1] + 0.05) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged.map(([s, e]) => `between(t,${n(s)},${n(e)})`).join('+');
+}
+
+/** Compile Stage 3.2 linear/compositing filters (blur, glow, shadow, chromakey, mblur, persp). */
+function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string, id: string, isOverlay: boolean, timeOffset = 0): string[] {
+  const out: string[] = [];
+  let k = 0;
+  for (const f of fx) {
+    const tag = `${id}p${k++}`;
+    if (f.type === 'blur') {
+      if (f.mode === 'gaussian') {
+        out.push(`gblur=sigma=${n(f.sigma)}`);
+      } else {
+        // True directional (motion) blur along `angle` on all planes. The previous boxblur form
+        // was a 2-D box blur on luma only, and its "vertical" branch blurred only chroma.
+        const angle = (((f.angle ?? 0) % 360) + 360) % 360;
+        out.push(`dblur=angle=${n(angle)}:radius=${n(Math.max(1, f.sigma * 2))}`);
+      }
+    } else if (f.type === 'glow') {
+      out.push(
+        `split=2[ga${tag}][gb${tag}];[gb${tag}]gblur=sigma=${n(f.radius)}${f.brightness ? `,eq=brightness=${n(f.brightness)}` : ''}[gc${tag}];[ga${tag}][gc${tag}]blend=all_mode=screen:all_opacity=${n(f.intensity)}`,
+      );
+    } else if (f.type === 'chromakey') {
+      out.push(`format=yuva420p,chromakey=color=${f.color.replace('#', '0x')}:similarity=${n(f.similarity)}:blend=${n(f.blend)}${f.despill ? ',despill=green' : ''}`);
+    } else if (f.type === 'mblur') {
+      const gateExpr = f.gate === false ? undefined : motionActiveEnable(fx, timeOffset);
+      if (gateExpr === '0') continue;
+      const weights = Array.from({ length: f.frames }, (_, i) => n(Math.pow(f.decay ?? 0.6, f.frames - 1 - i))).join(' ');
+      out.push(`tmix=frames=${f.frames}:weights='${weights}'${gateExpr ? `:enable='${gateExpr}'` : ''}`);
+    } else if (f.type === 'persp') {
+      out.push(
+        `perspective=x0='${n(f.x0 * W)}':y0='${n(f.y0 * H)}':x1='${n(f.x1 * W)}':y1='${n(f.y1 * H)}':x2='${n(f.x2 * W)}':y2='${n(f.y2 * H)}':x3='${n(f.x3 * W)}':y3='${n(f.y3 * H)}':interpolation=cubic`,
+      );
+    } else if (f.type === 'shadow' && isOverlay) {
+      const col = (f.color ?? '#000000').replace('#', '0x');
+      out.push(
+        `format=yuva420p,split=2[sf${tag}][ss${tag}];[ss${tag}]alphaextract,gblur=sigma=${n(f.blur)}[sa${tag}];color=c=${col}:s=${W}x${H}:r=${fps}:d=${D},format=yuva420p[sc${tag}];[sc${tag}][sa${tag}]alphamerge[sh${tag}];color=c=black@0:s=${W}x${H}:r=${fps}:d=${D},format=yuva420p[sb${tag}];[sb${tag}][sh${tag}]overlay=${Math.round(f.dx)}:${Math.round(f.dy)}:shortest=1,format=yuva420p,colorchannelmixer=aa=${n(f.opacity)}[so${tag}];[so${tag}][sf${tag}]overlay=0:0:shortest=1`,
+      );
+    }
+  }
+  return out;
+}
+
 /**
  * Filter fragment for all effects on a clip, or undefined when it has none.
  * `id` must be unique within the unit graph; `frames` is the clip's frame count.
  */
-export function compileFx(c: Clip, W: number, H: number, fps: number, bg: string, frames: number, id: string): string | undefined {
+export function compileFx(c: Clip, W: number, H: number, fps: number, bg: string, frames: number, id: string, maskFiles?: Map<FxMask, string>): string | undefined {
   const fx = c.fx;
   if (!fx?.length) return undefined;
   const col = bg.replace('#', '0x');
@@ -187,6 +540,7 @@ export function compileFx(c: Clip, W: number, H: number, fps: number, bg: string
   const parts: string[] = [];
   const tf = transformFilter(fx, W, H, fps, bg);
   if (tf) parts.push(tf);
+  parts.push(...compileProFx(fx, W, H, fps, D, id, false));
   let frag = parts.join(',');
   const sched = opacitySchedule(fx, frames, fps);
   if (sched) {
@@ -200,11 +554,18 @@ export function compileFx(c: Clip, W: number, H: number, fps: number, bg: string
   if (ms.length) {
     const MW = Math.max(2, Math.round(W / 2));
     const MH = Math.max(2, Math.round(H / 2));
-    const alpha = ms.map((m) => maskExpr(m, MW, MH)).reduce((a, b) => `${a}*${b}`);
-    const animated = ms.some((m) => m.reveal);
-    const src = animated
-      ? `color=c=black:s=${MW}x${MH}:r=${fps}:d=${D},format=gray,geq=lum='255*${alpha}'`
-      : `color=c=black:s=${MW}x${MH}:r=${fps}:d=${n(1 / fps)},format=gray,geq=lum='255*${alpha}',loop=loop=-1:size=1,setpts=N/(${fps}*TB),trim=duration=${D}`;
+    // Pre-rasterized (concave/bezier) masks come from files; the rest are evaluated with geq.
+    // Every mask multiplies, so a file mask never silently drops the others.
+    const sources = ms.filter((m) => maskFiles?.has(m)).map((m) => maskFileSource(maskFiles!.get(m)!, fps, D));
+    const exprMasks = ms.filter((m) => !maskFiles?.has(m));
+    if (exprMasks.length) {
+      const alpha = exprMasks.map((m) => maskExpr(m, MW, MH)).reduce((a, b) => `${a}*${b}`);
+      const animated = exprMasks.some((m) => m.reveal || (m.keys && m.keys.length > 1));
+      sources.push(animated
+        ? `color=c=black:s=${MW}x${MH}:r=${fps}:d=${D},format=gray,geq=lum='255*${alpha}'`
+        : `color=c=black:s=${MW}x${MH}:r=${fps}:d=${n(1 / fps)},format=gray,geq=lum='255*${alpha}',loop=loop=-1:size=1,setpts=N/(${fps}*TB),trim=duration=${D}`);
+    }
+    const src = multiplyAlpha(sources, id);
     const head = frag ? `${frag},` : '';
     frag = `${head}format=yuva420p[fxc${id}];${src},scale=${W}:${H}:flags=bicubic,format=gray[fxm${id}];[fxc${id}][fxm${id}]alphamerge[fxk${id}];color=c=${col}:s=${W}x${H}:r=${fps}:d=${D}[fxb${id}];[fxb${id}][fxk${id}]overlay=shortest=1:format=auto`;
   }
@@ -219,31 +580,39 @@ export function compileFx(c: Clip, W: number, H: number, fps: number, bg: string
  */
 export function compileOverlayFx(
   fx: Effect[] | undefined, W: number, H: number, fps: number,
-  frames: number, id: string, timeOffset = 0,
+  frames: number, id: string, timeOffset = 0, maskFiles?: Map<FxMask, string>,
 ): string | undefined {
   if (!fx?.length) return undefined;
+  const D = n((frames + fps) / fps);
   const tf = transformFilter(fx, W, H, fps, 'black', timeOffset, true);
+  const pro = compileProFx(fx, W, H, fps, D, id, true, timeOffset);
+  const head = [tf, ...pro].filter(Boolean).join(',');
   const opacity = combine(
     transforms(fx).map((k) => keyExpr(k.keys, 'o', timeOffset ? `(T+${n(timeOffset)})` : 'T')),
     '*',
   );
   const ms = masks(fx);
-  if (!opacity && !ms.length) return tf;
+  if (!opacity && !ms.length) return head || undefined;
 
   // Opacity without a mask is uniform. Evaluate its time expression on a tiny
   // plane, then use the same upscaling and source-alpha multiplication as masks.
   const MW = ms.length ? Math.max(2, Math.round(W / 2)) : 2;
   const MH = ms.length ? Math.max(2, Math.round(H / 2)) : 2;
-  const D = n((frames + fps) / fps);
-  const alpha = [...ms.map((m) => maskExpr(m, MW, MH, timeOffset)), ...(opacity ? [opacity] : [])]
-    .map((x) => `(${x})`).join('*');
-  const dynamic = ms.some((m) => !!m.reveal) ||
-    transforms(fx).some((k) => k.keys.filter((x) => x.o !== undefined).length > 1);
-  const src = dynamic
-    ? `color=c=black:s=${MW}x${MH}:r=${fps}:d=${D},format=gray,geq=lum='255*clip(${alpha},0,1)'`
-    : `color=c=black:s=${MW}x${MH}:r=${fps}:d=${n(1 / fps)},format=gray,geq=lum='255*clip(${alpha},0,1)',loop=loop=-1:size=1,setpts=N/(${fps}*TB),trim=duration=${D}`;
+  const offsetFrames = Math.round(timeOffset * fps);
+  const sources = ms.filter((m) => maskFiles?.has(m)).map((m) => maskFileSource(maskFiles!.get(m)!, fps, D, offsetFrames));
+  const exprMasks = ms.filter((m) => !maskFiles?.has(m));
+  if (exprMasks.length || opacity || !sources.length) {
+    const alpha = [...exprMasks.map((m) => maskExpr(m, MW, MH, timeOffset)), ...(opacity ? [opacity] : [])]
+      .map((x) => `(${x})`).join('*') || '1';
+    const dynamic = exprMasks.some((m) => !!m.reveal || (m.keys && m.keys.length > 1)) ||
+      transforms(fx).some((k) => k.keys.filter((x) => x.o !== undefined).length > 1);
+    sources.push(dynamic
+      ? `color=c=black:s=${MW}x${MH}:r=${fps}:d=${D},format=gray,geq=lum='255*clip(${alpha},0,1)'`
+      : `color=c=black:s=${MW}x${MH}:r=${fps}:d=${n(1 / fps)},format=gray,geq=lum='255*clip(${alpha},0,1)',loop=loop=-1:size=1,setpts=N/(${fps}*TB),trim=duration=${D}`);
+  }
+  const src = multiplyAlpha(sources, id);
   // Never overwrite the input alpha: compose it with the computed effect alpha.
-  return `${tf ? tf + ',' : ''}format=yuva420p,split=2[fxcol${id}][fxold${id}];` +
+  return `${head ? head + ',' : ''}format=yuva420p,split=2[fxcol${id}][fxold${id}];` +
     `[fxold${id}]alphaextract[fxorig${id}];` +
     `${src},scale=${W}:${H}:flags=bicubic,format=gray[fxnew${id}];` +
     `[fxorig${id}][fxnew${id}]blend=all_mode=multiply[fxmul${id}];` +

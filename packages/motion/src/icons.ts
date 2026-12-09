@@ -1,5 +1,5 @@
 /**
- * Original vector icon set (authored for TMEP, MIT licensed with the project).
+ * Original vector icon set (authored for FRAME, MIT licensed with the project).
  * Icons are ASS drawing commands in a 100x100 box centred on (0,0), built from
  * primitives. libass fills with the non-zero rule: overlaps fill, reversed contours
  * (hole=true) cut holes.
@@ -163,3 +163,37 @@ export function iconFor(word: string): string | undefined {
 }
 
 export const ICON_NAMES = Object.keys(ICONS);
+
+/** Convert ASS drawing commands (`m`, `l`, `b` in [-50, 50] box) into SVG path `d` in [0, 100] box. */
+export function assToSvgPath(ass: string): string {
+  const tokens = ass.trim().split(/\s+/);
+  const out: string[] = [];
+  let cmd = '';
+  for (let i = 0; i < tokens.length; ) {
+    const t = tokens[i]!;
+    if (t === 'm' || t === 'l' || t === 'b') {
+      cmd = t;
+      i++;
+      continue;
+    }
+    if (cmd === 'm' || cmd === 'l') {
+      const x = Number(tokens[i]), y = Number(tokens[i + 1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) out.push(`${cmd === 'm' ? (out.length ? 'Z M' : 'M') : 'L'}${f(x + 50)} ${f(y + 50)}`);
+      i += 2;
+      if (cmd === 'm') cmd = 'l';
+    } else if (cmd === 'b') {
+      const x1 = Number(tokens[i]), y1 = Number(tokens[i + 1]), x2 = Number(tokens[i + 2]), y2 = Number(tokens[i + 3]), x3 = Number(tokens[i + 4]), y3 = Number(tokens[i + 5]);
+      if ([x1, y1, x2, y2, x3, y3].every(Number.isFinite)) out.push(`C${f(x1 + 50)} ${f(y1 + 50)} ${f(x2 + 50)} ${f(y2 + 50)} ${f(x3 + 50)} ${f(y3 + 50)}`);
+      i += 6;
+    } else {
+      i++;
+    }
+  }
+  if (out.length) out.push('Z');
+  return out.join(' ');
+}
+
+export function iconSvgPath(name: string): string | undefined {
+  const ass = ICONS[name];
+  return ass ? assToSvgPath(ass) : undefined;
+}

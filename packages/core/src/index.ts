@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 export * from './schema.ts';
 export * from './errors.ts';
 export * from './util.ts';
@@ -6,6 +7,7 @@ export * from './project.ts';
 export * from './ops.ts';
 export * from './effects.ts';
 export * from './scene.ts';
+export * from './security.ts';
 
 export type Detail = 'minimal' | 'standard' | 'debug';
 
@@ -23,5 +25,6 @@ export function shape(detail: Detail, core: Record<string, unknown>, std?: Recor
   return out;
 }
 
-export const VERSION = '0.1.0';
+/** Release version, read from the root package.json (falls back when run from an unusual layout). */
+export const VERSION: string = (() => { try { return (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string }).version; } catch { return '0.0.0-unknown'; } })();
 export const PROTOCOL = 'tmep/1';

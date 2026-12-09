@@ -31,7 +31,7 @@ test('storyboard compiles ordered frame timing and validates the strict plan', (
 });
 
 test('CLI renders animated storyboard with optional narration and reuses its caches', { timeout: 120_000 }, async (t) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'tmep-storyboard-'));
+  const project = await mkdtemp(path.join(os.tmpdir(), 'frame-storyboard-'));
   t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
   const ctx = { project, detail: 'standard' } as const;
   const file = path.join(project, 'plan.json');
@@ -45,7 +45,7 @@ test('CLI renders animated storyboard with optional narration and reuses its cac
   run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.8:sample_rate=48000', audio]);
   await api.importMedia(ctx, { paths: [audio] });
   await writeFile(file, JSON.stringify({ ...board, narration: 'a1' }));
-  const first = JSON.parse(String(run(process.execPath, ['bin/tmep.js', 'storyboard', file, '-p', project, '--out', 'first.mp4'])));
+  const first = JSON.parse(String(run(process.execPath, ['bin/frame.js', 'storyboard', file, '-p', project, '--out', 'first.mp4'])));
   assert.equal(first.state, 'done');
   const p = await api.openProject(project);
   const tl = await p.timeline(first.rev);

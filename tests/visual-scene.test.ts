@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import * as api from '../packages/engine/src/api.ts';
 
 test('scene edits render over synthetic media and reuse the video cache', { timeout: 120_000 }, async (t) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'tmep-scene-'));
+  const project = await mkdtemp(path.join(os.tmpdir(), 'frame-scene-'));
   t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
   const ctx = { project, detail: 'standard' } as const;
   function ff(args: string[]) {
@@ -74,7 +74,7 @@ test('scene edits render over synthetic media and reuse the video cache', { time
 });
 
 test('path layers render frame-exact across video units and reuse their cached raster', { timeout: 120_000 }, async (t) => {
-  const project = await mkdtemp(path.join(os.tmpdir(), 'tmep-path-'));
+  const project = await mkdtemp(path.join(os.tmpdir(), 'frame-path-'));
   t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
   const ctx = { project, detail: 'debug' } as const;
   function ff(args: string[]) {

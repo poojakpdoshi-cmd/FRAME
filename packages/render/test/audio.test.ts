@@ -42,11 +42,11 @@ function worst(n: number, opts: { x?: number; sfx?: number; music?: boolean } = 
   const list = clips(n, opts.x ? { x: opts.x } : {});
   const chunks = planSpeech(list);
   const total = chunks.reduce((a, c) => a + c.samples, 0);
-  const sfx = Array.from({ length: opts.sfx ?? 0 }, (_, i) => ({ file: 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\sfx\\whoosh-v1.wav', t: i * 0.31, vol: -3, len: SR / 2 }));
+  const sfx = Array.from({ length: opts.sfx ?? 0 }, (_, i) => ({ file: 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\sfx\\whoosh-v1.wav', t: i * 0.31, vol: -3, len: SR / 2 }));
   const windows = planSfx(sfx, total);
   const cmds = [
-    ...chunks.map((c) => speechChunkArgs(c, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
-    ...windows.map((w) => sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
+    ...chunks.map((c) => speechChunkArgs(c, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
+    ...windows.map((w) => sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args),
     finalMixArgs(tl, { speechList: 'speech.txt', ...(windows.length ? { sfxList: 'sfx.txt' } : {}), ...(opts.music ? { music: { path: LONG, kind: 'audio' as const, hash: 'h', audio: true, dur: 120 } } : {}), totalSamples: total, out: 'C:\\Users\\poojakdoshi\\Videos\\Reels\\renders\\reel.m4a.1234.abcdef.tmp.m4a' }).args,
   ];
   return {
@@ -102,7 +102,7 @@ interface Fx {
   len: number;
 }
 
-const FX_FILES = ['pop', 'click', 'ding', 'whoosh', 'riser', 'swoosh'].map((k) => `C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\sfx\\${k}-v1.wav`);
+const FX_FILES = ['pop', 'click', 'ding', 'whoosh', 'riser', 'swoosh'].map((k) => `C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\sfx\\${k}-v1.wav`);
 /** Lengths of the built-in effects in samples (0.22 s ... 1.0 s). */
 const FX_LEN = [10_560, 3_360, 43_200, 26_400, 48_000, 14_400];
 const fx = (i: number, t: number): Fx => ({ file: FX_FILES[i % 6]!, t, vol: -30 - (i % 5), len: FX_LEN[i % 6]! });
@@ -139,7 +139,7 @@ function checkBus(sfx: Fx[], total: number, limits: AudioLimits = AUDIO_LIMITS):
       const n = Math.min(end, s.end) - Math.max(w.at, s.start);
       if (n > 0) covered.set(id(s.file, s.start, s.vol), (covered.get(id(s.file, s.start, s.vol)) ?? 0) + n);
     }
-    const args = sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\tmep\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args;
+    const args = sfxWindowArgs(w, 'C:\\Users\\poojakdoshi\\AppData\\Local\\Temp\\frame\\cache\\audio\\stems\\0123456789abcdef0123.wav.1234.abcdef.tmp.wav').args;
     assert.equal(args.filter((a) => a === '-i').length, new Set(w.uses.map((u) => u.file)).size, 'one input per distinct effect file');
     streams = Math.max(streams, w.uses.length);
     inputs = Math.max(inputs, args.filter((a) => a === '-i').length);
@@ -252,4 +252,20 @@ test('a timeline without sound effects has no effect bus at all', () => {
   assert.deepEqual(planSfx([], SR * 10), []);
   const args = finalMixArgs(timeline(), { speechList: 'speech.txt', totalSamples: SR * 10, out: 'out.m4a' }).args;
   assert.equal(args.filter((a) => a === '-i').length, 1, 'speech only');
+});
+
+test('mastering reaches the loudness target even when the peaks leave too little headroom', () => {
+  // Measured on a real shop clip: -18.45 LUFS with clatter peaks at +0.15 dBTP. Reaching -14 needs +4.45 dB, which the
+  // -1.5 dBTP ceiling cannot take, so loudnorm's linear mode fell back and the Reel came out at -15.8 LUFS.
+  const tl = { ...timeline(), loudness: -14 } as Timeline;
+  const measured = (i: string, tp: string) => ({ input_i: i, input_tp: tp, input_lra: '3.6', input_thresh: '-28.5', target_offset: '0.1' });
+  const graph = (m: ReturnType<typeof measured>) => finalMixArgs(tl, { speechList: 'speech.txt', totalSamples: SR * 10, out: 'out.m4a', loudnormMeasured: m }).args.join(' ');
+  const tight = graph(measured('-18.45', '0.15'));
+  assert.match(tight, /volume=4\.45dB/, 'the exact gain the target needs');
+  assert.match(tight, /alimiter=limit=0\.\d+/, 'through a peak limiter');
+  assert.doesNotMatch(tight, /loudnorm=/, 'not the loudnorm that would fall back and undershoot');
+  // Enough headroom: the measured, linear loudnorm as before.
+  const roomy = graph(measured('-18', '-8'));
+  assert.match(roomy, /loudnorm=I=-14:.*linear=true/);
+  assert.doesNotMatch(roomy, /alimiter/);
 });

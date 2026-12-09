@@ -1,0 +1,84 @@
+{
+ "ms": 58296,
+ "placed": {
+  "broll": [],
+  "scenes": [
+   [
+    "image:i1"
+   ]
+  ]
+ },
+ "library": [
+  "L1"
+ ],
+ "ask": [
+  {
+   "kind": "creative",
+   "q": "hook: no strong opening line found (best 0.3); consider a title card or a reordered opening"
+  },
+  {
+   "kind": "input",
+   "q": "asset needed 9–12.25 s (recommended): a genuine screenshot or screen recording of FRAME showing click, button, dashboard — capture it, then fulfill (section …"
+  },
+  {
+   "kind": "creative",
+   "q": "graphic wording beyond spoken figures/lists (titles, names) needs the user"
+  },
+  {
+   "kind": "input",
+   "q": "music: none chosen (selection is a creative decision)"
+  }
+ ],
+ "requirements": [
+  {
+   "id": "r-o1",
+   "at": [
+    0.4,
+    4.31
+   ],
+   "priority": "essential",
+   "status": "acquired",
+   "describe": "a genuine screenshot or screen recording of FRAME showing screen",
+   "genuine": true,
+   "asset": "L1",
+   "providers": [
+    "library",
+    "browser-capture",
+    "agent",
+    "user"
+   ],
+   "attempts": [
+    {
+     "at": "2026-11-29T13:53:32.140Z",
+     "via": "browser-capture",
+     "result": "acquired L1"
+    }
+   ]
+  },
+  {
+   "id": "r-o2",
+   "at": [
+    9,
+    12.25
+   ],
+   "priority": "recommended",
+   "status": "open",
+   "describe": "a genuine screenshot or screen recording of FRAME showing click, button, dashboard",
+   "genuine": true,
+   "providers": [
+    "library",
+    "browser-capture",
+    "agent",
+    "user"
+   ],
+   "instructions": "Capture a genuine screenshot or screen recording of FRAME showing click, button, dashboard (the real interface, 9–12.25 s of the source). Then video_plan {mode:\"produce\", action:\"fulfill\", id:\"reel\", requirement:\"r-o2\", path:\"<capture.png|.mp4>\"} — or let FRAME capture http://127.0.0.1:35951/ itself (authorized). Never a mockup, stock or generated image.",
+   "attempts": [
+    {
+     "at": "2026-11-29T13:53:32.559Z",
+     "via": "browser-capture",
+     "result": "the captured page does not show button, dashboard"
+    }
+   ]
+  }
+ ]
+}

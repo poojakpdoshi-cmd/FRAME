@@ -36,7 +36,7 @@ canvas{position:absolute;left:0;top:0}
 </div>
 <div class="abs cap" id="cap" style="top:1500px"></div>
 <div class="abs" id="outro" style="inset:0;display:grid;place-items:center;text-align:center">
-  <div><div id="wmk" style="font-weight:800;font-size:64px;letter-spacing:.32em;margin-right:-.32em">TMEP</div>
+  <div><div id="wmk" style="font-weight:800;font-size:64px;letter-spacing:.32em;margin-right:-.32em">FRAME</div>
   <div class="mono" id="wsub" style="margin-top:22px;font-size:26px;color:var(--mut)">voiceover → reel</div></div>
 </div>
 <script>
@@ -103,7 +103,7 @@ function seek(t){
  const sc=T.findIndex(x=>t>=x.s&&t<x.e), out=t>=OUT;
  // section index (editorial label)
  const labels=['01 — Voice','02 — Listen & align','03 — Compose & cut','04 — Reel'];
- const li=Math.max(0,sc);$('idx').innerHTML=`<b>TMEP</b>  ${labels[li]}`;$('idx').style.opacity=String(Math.min(P(t,0.2,.4),1-P(t,OUT-.4,.3)));
+ const li=Math.max(0,sc);$('idx').innerHTML=`<b>FRAME</b>  ${labels[li]}`;$('idx').style.opacity=String(Math.min(P(t,0.2,.4),1-P(t,OUT-.4,.3)));
  // ---- camera: slow intentional push per scene, eased hand-offs
  const push=1+0.025*clamp((t-T[Math.max(0,sc)].s)/(T[Math.max(0,sc)].e-T[Math.max(0,sc)].s));
  $('cam').style.transform=`scale(${push})`;
@@ -155,6 +155,6 @@ function seek(t){
  const o=P(t,OUT,.5,E.std);$('outro').style.opacity=String(o);$('wmk').style.letterSpacing=mix(.6,.32,P(t,OUT,.9))+'em';
  document.body.style.background='';$('cam').style.opacity=String(1-P(t,OUT-0.05,.4,E.in));
  return true}
-window.TMEP={seek,ready:true};
+window.FRAME={seek,ready:true};
 })();
 </script></body></html>

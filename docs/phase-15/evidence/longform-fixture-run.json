@@ -1,0 +1,541 @@
+{
+ "sources": {
+  "ok": 1,
+  "id": "lf",
+  "sources": [
+   {
+    "id": "v1",
+    "kind": "video",
+    "dur": 9,
+    "orientation": "landscape",
+    "speech": true,
+    "quality": [
+     "static"
+    ]
+   },
+   {
+    "id": "v2",
+    "kind": "video",
+    "dur": 36,
+    "orientation": "landscape",
+    "speech": true,
+    "quality": [
+     "static"
+    ]
+   },
+   {
+    "id": "v3",
+    "kind": "video",
+    "dur": 10,
+    "orientation": "landscape",
+    "speech": false,
+    "quality": []
+   },
+   {
+    "id": "v4",
+    "kind": "video",
+    "dur": 12,
+    "orientation": "landscape",
+    "speech": true,
+    "quality": []
+   },
+   {
+    "id": "v5",
+    "kind": "video",
+    "dur": 33,
+    "orientation": "landscape",
+    "speech": false,
+    "quality": [
+     "overexposed"
+    ],
+    "angleOf": "v2"
+   }
+  ],
+  "sync": [
+   {
+    "a": "v1",
+    "b": "v2",
+    "confidence": 0.096,
+    "abstain": "ambiguous: a competing alignment is almost as strong (0.543 vs 0.601)"
+   },
+   {
+    "a": "v1",
+    "b": "v3",
+    "confidence": 0.134,
+    "abstain": "no clear common sound (peak 0.142)"
+   },
+   {
+    "a": "v1",
+    "b": "v4",
+    "confidence": 0.517,
+    "abstain": "the rhythms align but the waveforms do not (r 0.026): different sounds"
+   },
+   {
+    "a": "v1",
+    "b": "v5",
+    "confidence": 0.372,
+    "abstain": "the rhythms align but the waveforms do not (r 0.016): different sounds"
+   },
+   {
+    "a": "v2",
+    "b": "v3",
+    "confidence": 0.241,
+    "abstain": "no clear common sound (peak 0.184)"
+   },
+   {
+    "a": "v2",
+    "b": "v4",
+    "confidence": 0.299,
+    "abstain": "ambiguous: a competing alignment is almost as strong (0.393 vs 0.561)"
+   },
+   {
+    "a": "v2",
+    "b": "v5",
+    "offset": 2.3,
+    "confidence": 0.695
+   },
+   {
+    "a": "v3",
+    "b": "v4",
+    "confidence": 0.258,
+    "abstain": "no clear common sound (peak 0.19)"
+   },
+   {
+    "a": "v3",
+    "b": "v5",
+    "confidence": 0.158,
+    "abstain": "no clear common sound (peak 0.184)"
+   },
+   {
+    "a": "v4",
+    "b": "v5",
+    "confidence": 0.223,
+    "abstain": "ambiguous: a competing alignment is almost as strong (0.392 vs 0.504)"
+   }
+  ]
+ },
+ "chapters": {
+  "ok": 1,
+  "id": "lf",
+  "chapters": [
+   {
+    "id": "c5",
+    "order": 0,
+    "why": "opens with an introduction; recorded order kept within v4",
+    "certain": true,
+    "source": "v4",
+    "seconds": 5.51,
+    "keywords": [
+     "welcome",
+     "walkthrough",
+     "today"
+    ],
+    "role": "intro",
+    "speech": true,
+    "wps": 3.09,
+    "strategy": {
+     "pause": 0.45,
+     "preserve": false,
+     "captions": true,
+     "why": "dense speech (3.09 words/s): tighten pauses to 0.45 s"
+    }
+   },
+   {
+    "id": "c2",
+    "order": 1,
+    "why": "no cue: given order kept; recorded order kept within v2",
+    "certain": false,
+    "source": "v2",
+    "seconds": 3.25,
+    "keywords": [
+     "every",
+     "recording",
+     "make"
+    ],
+    "role": "body",
+    "speech": true,
+    "wps": 3.08,
+    "strategy": {
+     "pause": 0.45,
+     "preserve": false,
+     "captions": true,
+     "why": "dense speech (3.08 words/s): tighten pauses to 0.45 s"
+    }
+   },
+   {
+    "id": "c3",
+    "order": 2,
+    "why": "no cue: given order kept; recorded order kept within v2",
+    "certain": false,
+    "source": "v2",
+    "seconds": 16.25,
+    "keywords": [
+     "each",
+     "own",
+     "point"
+    ],
+    "role": "body",
+    "speech": true,
+    "wps": 3.08,
+    "strategy": {
+     "pause": 0.45,
+     "preserve": false,
+     "captions": true,
+     "why": "dense speech (3.08 words/s): tighten pauses to 0.45 s"
+    }
+   },
+   {
+    "id": "c1",
+    "order": 4,
+    "why": "closes with an outro; recorded order kept within v1",
+    "certain": true,
+    "source": "v1",
+    "seconds": 4.19,
+    "keywords": [
+     "all",
+     "today",
+     "thanks"
+    ],
+    "role": "outro",
+    "speech": true,
+    "wps": 3.1,
+    "strategy": {
+     "pause": 0.45,
+     "preserve": false,
+     "captions": true,
+     "why": "dense speech (3.1 words/s): tighten pauses to 0.45 s"
+    }
+   }
+  ],
+  "uncertainty": [
+   "v2: no intro/outro, ordinal cue or recording time — its position follows the given order",
+   "v3: no intro/outro, ordinal cue or recording time — its position follows the given order",
+   "1 source(s) given twice or byte-identical to another (merged at import): considered once"
+  ]
+ },
+ "selection": {
+  "ok": 1,
+  "id": "lf",
+  "units": 12,
+  "takes": [
+   {
+    "group": 1,
+    "kept": "v2:4",
+    "reason": "\"The editor finds the best version of each line automatically\" said 2×; kept the cleanest take (picture static)",
+    "rejected": [
+     {
+      "unit": "v2:3",
+      "src": "v2",
+      "at": [
+       5,
+       8.91
+      ],
+      "why": "2 filler(s), trails off, picture static"
+     }
+    ]
+   }
+  ],
+  "cutaways": 2
+ },
+ "temporal": {
+  "ok": 1,
+  "id": "lf",
+  "boundaries": 9,
+  "records": [
+   {
+    "t": 2.17,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     2.99,
+     4.34
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 6,
+    "role": "section-change",
+    "sameShot": false,
+    "lumaDelta": 34.24,
+    "motion": [
+     4.6,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 9.47,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 12.97,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 16.47,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 19.97,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 23.43,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 26.93,
+    "role": "section-change",
+    "sameShot": false,
+    "lumaDelta": 51.15,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 28.77,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   }
+  ],
+  "transitions": [
+   {
+    "t": 2.17,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 6,
+    "kind": "dissolve",
+    "confidence": 0.55,
+    "reason": "a new section after a finished sentence, visually different (brightness Δ34.24), little motion: a short dissolve marks the change",
+    "alternatives": [
+     "cut",
+     "j-cut"
+    ]
+   },
+   {
+    "t": 9.47,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 12.97,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 16.47,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 19.97,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 23.43,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 26.93,
+    "kind": "dissolve",
+    "confidence": 0.55,
+    "reason": "a new section after a finished sentence, visually different (brightness Δ51.15), little motion: a short dissolve marks the change",
+    "alternatives": [
+     "cut",
+     "j-cut"
+    ]
+   },
+   {
+    "t": 28.77,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   }
+  ],
+  "cues": [],
+  "cueSkips": []
+ },
+ "stages": {
+  "ingest": {
+   "ms": 1
+  },
+  "intelligence": {
+   "ms": 0
+  },
+  "brief": {
+   "ms": 5
+  },
+  "strategy": {
+   "ms": 271
+  },
+  "roughcut": {
+   "ms": 9
+  },
+  "assets": {
+   "ms": 0
+  },
+  "motion": {
+   "ms": 1
+  },
+  "fine": {
+   "ms": 6
+  },
+  "finish": {
+   "ms": 1
+  },
+  "preview": {
+   "ms": 3173,
+   "out": {
+    "units": 8,
+    "unitsCached": 6
+   }
+  },
+  "inspect": {
+   "ms": 6285
+  },
+  "correct": {
+   "ms": 6408
+  },
+  "final": {
+   "ms": 5405,
+   "out": {
+    "units": 8,
+    "unitsCached": 6
+   }
+  }
+ },
+ "history": [
+  {
+   "at": "2026-11-29T15:12:13.706Z",
+   "event": "start"
+  },
+  {
+   "at": "2026-11-29T15:13:50.325Z",
+   "event": "revise {\"constraints\":{\"chapters\":{\"drop\":[\"c4\"]}}}"
+  }
+ ],
+ "inspector": [
+  "colour-clipping: full-range luma extremes detected (YMIN=0, YMAX=255)",
+  "av-sync-measured: audio sync measured on the output: c15: 0 ms (r 0.968); c16: 0 ms (r 1); c17: 0 ms (r 0.971)"
+ ]
+}

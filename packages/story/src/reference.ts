@@ -1,13 +1,13 @@
 import type { Word } from '../../core/src/index.ts';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 
 /** Reference pace is a target, never permission to cut a word or discard narration. */
 export function referenceRanges(words: Word[], duration: number, shot: number, fps: number): [number, number][] {
   if (!Number.isFinite(shot) || shot <= 0 || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(fps) || fps <= 0) {
-    throw new TmepError('E_INPUT', 'invalid reference pacing or source duration');
+    throw new FrameError('E_INPUT', 'invalid reference pacing or source duration');
   }
   if (!words.length || words.some((w, i) => !Number.isFinite(w.s) || !Number.isFinite(w.e) || w.s < 0 || w.e <= w.s || w.e > duration || (i > 0 && w.s < words[i - 1]!.e))) {
-    throw new TmepError('E_INPUT', 'reference planning requires valid non-overlapping measured word times');
+    throw new FrameError('E_INPUT', 'reference planning requires valid non-overlapping measured word times');
   }
   const target = Math.max(0.75, Math.min(30, shot));
   const candidates: number[] = [];

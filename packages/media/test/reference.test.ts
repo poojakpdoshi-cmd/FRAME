@@ -34,7 +34,7 @@ test('reference analysis validates options before launching FFmpeg', async () =>
 });
 
 test('reference analyzer finds hard cut in generated two-color video', { timeout: 90000 }, async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'tmep-ref-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'frame-ref-'));
   try {
     const out = path.join(dir, 'two-colors.mp4');
     try {

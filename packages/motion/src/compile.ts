@@ -3,7 +3,7 @@
  */
 import { type Timeline, type TlWord, type Placed, type Effect, layout, resolveRef, duration } from '../../core/src/index.ts';
 import { AssDoc } from './ass.ts';
-import { compileCaptions } from './captions.ts';
+import { compileCaptions, sceneCaptionAvoidZones } from './captions.ts';
 import { renderPreset } from './presets.ts';
 import { resolveFont, type ResolvedFont } from './fonts.ts';
 import { hasDevanagari } from '../../speech/src/hinglish.ts';
@@ -30,7 +30,11 @@ export interface CompiledAss {
   layers: GraphicLayer[];
 }
 
-export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = layout(tl)): CompiledAss {
+export interface CompileAssOptions {
+  reservePresenter?: { x: number; y: number; w: number; h: number };
+}
+
+export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = layout(tl), opts: CompileAssOptions = {}): CompiledAss {
   const { w, h } = tl.settings;
   const dur = duration(tl);
   const native = tl.captions.script !== 'latin' && words.some((x) => hasDevanagari(x.w));
@@ -45,7 +49,10 @@ export function compileAss(tl: Timeline, words: TlWord[], placed: Placed[] = lay
     return doc;
   };
   const doc = newDoc();
-  const captions = compileCaptions(doc, words, tl.captions, heavy.name, dur);
+  const reservePresenter = opts.reservePresenter ?? (tl.meta?.presenter as CompileAssOptions['reservePresenter']);
+  const avoidZones = sceneCaptionAvoidZones(tl);
+  // The canvas caption engine renders captions as scene text (render.ts); the ASS document then carries none.
+  const captions = tl.captions.engine === 'canvas' ? 0 : compileCaptions(doc, words, tl.captions, heavy.name, dur, { ...(reservePresenter && { reservePresenter }), ...(avoidZones.length && { avoidZones }) });
   const layers: GraphicLayer[] = [];
   let gfx = 0;
   const skipped: string[] = [];

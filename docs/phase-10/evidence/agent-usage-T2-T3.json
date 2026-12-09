@@ -1,0 +1,37 @@
+{
+ "T2A": {
+  "invocations": 4,
+  "input": 8,
+  "cacheWrite": 2984,
+  "cacheRead": 2828456,
+  "output": 1761
+ },
+ "T2O": {
+  "invocations": 3,
+  "input": 6,
+  "cacheWrite": 4046,
+  "cacheRead": 2130189,
+  "output": 1347
+ },
+ "T2C": {
+  "invocations": 1,
+  "input": 1,
+  "cacheWrite": 794,
+  "cacheRead": 712817,
+  "output": 452
+ },
+ "T3A": {
+  "invocations": 1,
+  "input": 2,
+  "cacheWrite": 1576,
+  "cacheRead": 713572,
+  "output": 1104
+ },
+ "T3C": {
+  "invocations": 2,
+  "input": 4,
+  "cacheWrite": 1458,
+  "cacheRead": 1430308,
+  "output": 1009
+ }
+}

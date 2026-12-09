@@ -1,0 +1,516 @@
+{
+  "frozen": "authored before candidate evaluation; development uses only independent class descriptions, never these labels",
+  "scope": "English author-labelled requirement decisions; no human creator-outcome evidence",
+  "items": [
+    {
+      "id": "interface-01",
+      "text": "In KiCad select the copper layer from this dropdown.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-02",
+      "text": "Drag the Blender bevel modifier above the subdivision modifier.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-03",
+      "text": "This is where Obsidian keeps backlinks; expand that panel.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-04",
+      "text": "Look at the QGIS layer list and tick the elevation map.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-05",
+      "text": "Here the oscilloscope software lets you move the trigger slider.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-06",
+      "text": "Use the Ableton piano roll to shorten these notes.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-07",
+      "text": "Watch the DaVinci colour wheels as I lower the gain.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-08",
+      "text": "Press the scope icon in our unfamiliar telemetry console.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-09",
+      "text": "Open the firmware utility and choose the serial port from its list.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-10",
+      "text": "The Zotero citation dialog has a search box here.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-11",
+      "text": "See this node in the shader editor; connect its output socket.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-12",
+      "text": "Tap the permission switch in the Android settings screen.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-13",
+      "text": "Here is the crop handle in the microscope acquisition software.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-14",
+      "text": "Choose a repository in the Git client and open the diff view.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-15",
+      "text": "The slicer preview shows which supports intersect the model.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-16",
+      "text": "Now expand the screen reader accessibility tree in developer tools.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-17",
+      "text": "Turn the metronome on using this control in the recording app.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-18",
+      "text": "Find the tax code field in the invoice form right here.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-19",
+      "text": "The emulator debugger displays registers in this right hand panel.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-20",
+      "text": "Look at the timeline ruler and drag the playhead to the marker.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-21",
+      "text": "Press the upload control in this browser window.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-22",
+      "text": "Use the red stop control in the experiment software, shown here.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-23",
+      "text": "This menu contains the import command in FreeCAD.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-24",
+      "text": "Navigate to this tab to view the weather station's telemetry.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-25",
+      "text": "Here is the switch that disables notifications in the mobile app.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-26",
+      "text": "Watch the waveform change when I enable the software compressor.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-27",
+      "text": "The terminal prints the command's error; read the highlighted line.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-28",
+      "text": "Choose the UV island here in the 3D editor.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-29",
+      "text": "Move this spreadsheet column into the filter area of the pivot table.",
+      "gold": "interface"
+    },
+    {
+      "id": "interface-30",
+      "text": "This is the permissions dialog that appears after you tap share.",
+      "gold": "interface"
+    },
+    {
+      "id": "figure-01",
+      "text": "The catalyst increased yield from 12 percent to 67 percent.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-02",
+      "text": "Battery endurance rose from 3 hours to 11 hours.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-03",
+      "text": "The wetland lost 800 hectares and recovered only 140 hectares.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-04",
+      "text": "Median latency fell from 220 milliseconds to 48 milliseconds.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-05",
+      "text": "We compared a 15 watt lamp with a 60 watt lamp.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-06",
+      "text": "The new membrane filters 900 litres per hour instead of 200 litres.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-07",
+      "text": "The treatment group improved by 24 percent, the control by 3 percent.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-08",
+      "text": "The original weighs 180 grams; the replacement weighs 70 grams.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-09",
+      "text": "Our sample size grew from 45 participants to 900 participants.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-10",
+      "text": "Monthly energy use dropped from 700 kilowatt hours to 310 kilowatt hours.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-11",
+      "text": "The telescope collected 4 times as many photons.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-12",
+      "text": "Our crop yield fell 35 percent during the drought.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-13",
+      "text": "The rejection rate went from 18 percent to 2 percent.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-14",
+      "text": "The city spends 400 million on roads and 80 million on buses.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-15",
+      "text": "The codec reduced a 500 megabyte recording to 90 megabytes.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-16",
+      "text": "Attendance doubled from 600 to 1200 visitors.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-17",
+      "text": "The old pump used 30 litres per cycle and the new one uses 8 litres.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-18",
+      "text": "Ice cover has declined by 28 percent since the survey began.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-19",
+      "text": "The bridge spans 700 metres, twice the length of the previous one.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-20",
+      "text": "Training now costs 90 dollars per session instead of 250 dollars.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-21",
+      "text": "The bird population fell from 4000 to 1800 in ten years.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-22",
+      "text": "The lab processes 360 samples per hour rather than 40.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-23",
+      "text": "The repair saved 1200 dollars compared with buying a replacement.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-24",
+      "text": "Speed increased from 20 kilometres per hour to 65 kilometres per hour.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-25",
+      "text": "The intervention reduced errors by 42 percent.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-26",
+      "text": "This phase lasts 8 seconds while the previous one lasted 25 seconds.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-27",
+      "text": "Only 7 percent of the measured particles crossed the barrier.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-28",
+      "text": "Output rose 300 percent after the second production line opened.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-29",
+      "text": "Heat loss fell from 120 watts to 35 watts.",
+      "gold": "figure"
+    },
+    {
+      "id": "figure-30",
+      "text": "The queue shrank from 800 requests to 50 requests.",
+      "gold": "figure"
+    },
+    {
+      "id": "none-01",
+      "text": "The window in the chapel casts a blue shadow on the floor.",
+      "gold": "none"
+    },
+    {
+      "id": "none-02",
+      "text": "We clicked immediately and became lifelong friends.",
+      "gold": "none"
+    },
+    {
+      "id": "none-03",
+      "text": "The patient's dashboard metaphor helped explain her anxiety.",
+      "gold": "none"
+    },
+    {
+      "id": "none-04",
+      "text": "I left 3 pebbles on my grandfather's grave.",
+      "gold": "none"
+    },
+    {
+      "id": "none-05",
+      "text": "At 6 I used to wait for my mother by the gate.",
+      "gold": "none"
+    },
+    {
+      "id": "none-06",
+      "text": "There were 2 cups on the empty kitchen table.",
+      "gold": "none"
+    },
+    {
+      "id": "none-07",
+      "text": "Her phone screen cracked during the hike.",
+      "gold": "none"
+    },
+    {
+      "id": "none-08",
+      "text": "I could not press the button on my coat with numb fingers.",
+      "gold": "none"
+    },
+    {
+      "id": "none-09",
+      "text": "The menu at the village cafe was handwritten.",
+      "gold": "none"
+    },
+    {
+      "id": "none-10",
+      "text": "That panel of oak came from a fallen tree.",
+      "gold": "none"
+    },
+    {
+      "id": "none-11",
+      "text": "The copper layer in the rock glowed in the sunlight.",
+      "gold": "none"
+    },
+    {
+      "id": "none-12",
+      "text": "Watch the fox disappear behind the hedge.",
+      "gold": "none"
+    },
+    {
+      "id": "none-13",
+      "text": "Open the wooden box slowly so the moth can escape.",
+      "gold": "none"
+    },
+    {
+      "id": "none-14",
+      "text": "The artist dragged charcoal across the canvas.",
+      "gold": "none"
+    },
+    {
+      "id": "none-15",
+      "text": "We used a template to cut the leather soles.",
+      "gold": "none"
+    },
+    {
+      "id": "none-16",
+      "text": "Select a ripe pear by its scent and softness.",
+      "gold": "none"
+    },
+    {
+      "id": "none-17",
+      "text": "The prototype boat drifted silently out of view.",
+      "gold": "none"
+    },
+    {
+      "id": "none-18",
+      "text": "The screen door was swinging in the storm.",
+      "gold": "none"
+    },
+    {
+      "id": "none-19",
+      "text": "I think doubt is a useful part of learning.",
+      "gold": "none"
+    },
+    {
+      "id": "none-20",
+      "text": "The setting sun changed the colour of the snow.",
+      "gold": "none"
+    },
+    {
+      "id": "none-21",
+      "text": "My brother lives at number 42 on this street.",
+      "gold": "none"
+    },
+    {
+      "id": "none-22",
+      "text": "The app kept crashing yesterday, so I went for a walk.",
+      "gold": "none"
+    },
+    {
+      "id": "none-23",
+      "text": "He described the software without giving any instructions.",
+      "gold": "none"
+    },
+    {
+      "id": "none-24",
+      "text": "I spent 10 minutes gathering the courage to call her.",
+      "gold": "none"
+    },
+    {
+      "id": "none-25",
+      "text": "Please listen to the river for a moment.",
+      "gold": "none"
+    },
+    {
+      "id": "none-26",
+      "text": "The laboratory was quiet after everyone left.",
+      "gold": "none"
+    },
+    {
+      "id": "none-27",
+      "text": "She remembers the smell of the workshop.",
+      "gold": "none"
+    },
+    {
+      "id": "none-28",
+      "text": "We sat together until the last train came.",
+      "gold": "none"
+    },
+    {
+      "id": "none-29",
+      "text": "There is no lesson here, just a memory.",
+      "gold": "none"
+    },
+    {
+      "id": "none-30",
+      "text": "Thanks for sharing this part of the journey with me.",
+      "gold": "none"
+    },
+    {
+      "id": "abstain-01",
+      "text": "Click that one and see what happens.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-02",
+      "text": "It moved from here to there after the change.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-03",
+      "text": "We used the other thing for the final part.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-04",
+      "text": "The result was twice as good, I guess, depending on what you mean.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-05",
+      "text": "This panel might be wood or part of the software; I cannot tell.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-06",
+      "text": "The screen is over there, outside the picture.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-07",
+      "text": "A small number changed but the audio does not say which number.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-08",
+      "text": "Here is the thing we discussed earlier.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-09",
+      "text": "Try the same step with the other one.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-10",
+      "text": "The menu could be on the phone or on the cafe wall.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-11",
+      "text": "It is only 2, or perhaps 20; the recording is unclear.",
+      "gold": "abstain"
+    },
+    {
+      "id": "abstain-12",
+      "text": "Look at this; without the picture I cannot explain it.",
+      "gold": "abstain"
+    }
+  ]
+}

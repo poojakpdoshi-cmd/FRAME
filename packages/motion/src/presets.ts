@@ -7,7 +7,7 @@
 import { AssDoc, tagColor, tagAlpha, escapeText, ms } from './ass.ts';
 import { ICONS, iconFor } from './icons.ts';
 import { rrect, rect, circle } from './icons.ts';
-import { TmepError } from '../../core/src/index.ts';
+import { FrameError } from '../../core/src/index.ts';
 
 export interface PresetCtx {
   doc: AssDoc;
@@ -82,7 +82,7 @@ const PRESETS: Record<string, PresetDef> = {
     defaultDur: 2.8,
     render: (c) => {
       const text = str(c.props.text).toUpperCase();
-      if (!text) throw new TmepError('E_INPUT', 'title needs props.text');
+      if (!text) throw new FrameError('E_INPUT', 'title needs props.text');
       const size = i(unit(c) * (portrait(c) ? 0.088 : 0.075));
       const y = i(H(c) * (portrait(c) ? 0.16 : 0.14));
       const words = text.split(/\s+/);
@@ -109,7 +109,7 @@ const PRESETS: Record<string, PresetDef> = {
     defaultDur: 4,
     render: (c) => {
       const name = str(c.props.name);
-      if (!name) throw new TmepError('E_INPUT', 'lower_third needs props.name');
+      if (!name) throw new FrameError('E_INPUT', 'lower_third needs props.name');
       const role = str(c.props.role);
       const size = i(unit(c) * 0.055);
       const x = i(W(c) * 0.07);
@@ -131,7 +131,7 @@ const PRESETS: Record<string, PresetDef> = {
     defaultDur: 3.5,
     render: (c) => {
       const items = (Array.isArray(c.props.items) ? c.props.items : []) as Record<string, unknown>[];
-      if (!items.length) throw new TmepError('E_INPUT', 'icons needs props.items[]');
+      if (!items.length) throw new FrameError('E_INPUT', 'icons needs props.items[]');
       const n = Math.min(items.length, 6);
       const cols = n <= 3 ? n : n === 4 ? 2 : 3;
       const rows = Math.ceil(n / cols);
@@ -168,7 +168,7 @@ const PRESETS: Record<string, PresetDef> = {
     defaultDur: 2.4,
     render: (c) => {
       const value = str(c.props.value);
-      if (!value) throw new TmepError('E_INPUT', 'stat needs props.value');
+      if (!value) throw new FrameError('E_INPUT', 'stat needs props.value');
       const m = /^([^\d-]*)(-?\d[\d,]*(?:\.\d+)?)(.*)$/.exec(value);
       const size = i(unit(c) * (value.length > 5 ? 0.17 : 0.22));
       const x = i(W(c) / 2);
@@ -216,7 +216,7 @@ const PRESETS: Record<string, PresetDef> = {
     defaultDur: 4,
     render: (c) => {
       const bars = (Array.isArray(c.props.bars) ? c.props.bars : []) as Record<string, unknown>[];
-      if (!bars.length) throw new TmepError('E_INPUT', 'bars needs props.bars[]');
+      if (!bars.length) throw new FrameError('E_INPUT', 'bars needs props.bars[]');
       const n = Math.min(bars.length, 6);
       const max = Math.max(...bars.slice(0, n).map((b) => Number(b.value) || 0), 1e-9);
       const areaW = W(c) * (portrait(c) ? 0.78 : 0.6);
@@ -279,7 +279,7 @@ const PRESETS: Record<string, PresetDef> = {
     defaultDur: 1.6,
     render: (c) => {
       const text = str(c.props.text).toUpperCase();
-      if (!text) throw new TmepError('E_INPUT', 'keyword needs props.text');
+      if (!text) throw new FrameError('E_INPUT', 'keyword needs props.text');
       const size = i(unit(c) * Math.min(0.14, 1.1 / Math.max(6, text.length)));
       textEvent(c, c.heavy, c.t0, c.t0 + c.d, `\\an5\\pos(${i(W(c) / 2)},${i(H(c) * 0.4)})\\fs${size}\\1c${tagColor(c.accent)}\\bord${i(size * 0.09)}\\shad${i(size * 0.05)}\\frz3${pop()}${fade(0, 0.2)}`, text, 5);
     },
@@ -291,7 +291,7 @@ const PRESETS: Record<string, PresetDef> = {
     render: (c) => {
       const name = str(c.props.icon) || iconFor(str(c.props.label)) || 'sparkle';
       const shape = ICONS[name];
-      if (!shape) throw new TmepError('E_INPUT', `unknown icon "${name}"`, `icons: ${Object.keys(ICONS).join(',')}`);
+      if (!shape) throw new FrameError('E_INPUT', `unknown icon "${name}"`, `icons: ${Object.keys(ICONS).join(',')}`);
       const sz = i(unit(c) * 0.26);
       const x = i(W(c) / 2);
       const y = i(H(c) * (portrait(c) ? 0.36 : 0.4));
@@ -323,7 +323,7 @@ export function presetCatalog(): Record<string, { desc: string; props: string; d
 
 export function renderPreset(name: string, c: PresetCtx): void {
   const p = PRESETS[name];
-  if (!p) throw new TmepError('E_INPUT', `unknown preset ${name}`, `presets: ${PRESET_NAMES.join(',')}`);
+  if (!p) throw new FrameError('E_INPUT', `unknown preset ${name}`, `presets: ${PRESET_NAMES.join(',')}`);
   p.render(c);
 }
 

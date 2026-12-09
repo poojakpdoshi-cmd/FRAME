@@ -1,5 +1,5 @@
 {
-  "name": "@tmep/speech",
+  "name": "@frame/speech",
   "version": "0.1.0",
   "description": "whisper.cpp / faster-whisper / import adapters, transcript analysis, Hinglish",
   "license": "MIT",

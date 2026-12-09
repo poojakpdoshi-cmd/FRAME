@@ -1,0 +1,232 @@
+[
+ {
+  "segment": "tos-15-75",
+  "label": "base",
+  "ms": 94627,
+  "peakMB": 225,
+  "calls": 3,
+  "agentWrittenTok": 282,
+  "duration": 31.4,
+  "lufs": -13.9,
+  "truePeak": -1.2,
+  "deadAirOver1s": 0,
+  "timeline": {
+   "clips": [
+    {
+     "in": 7.85,
+     "out": 30.12,
+     "cx": 0.555,
+     "followKeys": 10
+    },
+    {
+     "in": 31.75,
+     "out": 38.58,
+     "cx": 0.555,
+     "followKeys": 10
+    },
+    {
+     "in": 45.85,
+     "out": 48.09,
+     "cx": 0.555,
+     "followKeys": 10
+    }
+   ],
+   "zooms": 0,
+   "gfx": 0,
+   "sfx": 0,
+   "captions": "kinetic",
+   "captionPos": "lower",
+   "color": null
+  },
+  "follow": [
+   [
+    {
+     "t": 10,
+     "cx": 0.708,
+     "cy": 0.5
+    },
+    {
+     "t": 12.475,
+     "cx": 0.71,
+     "cy": 0.5
+    },
+    {
+     "t": 13.44,
+     "cx": 0.37,
+     "cy": 0.5
+    },
+    {
+     "t": 23.75,
+     "cx": 0.37,
+     "cy": 0.5
+    },
+    {
+     "t": 24.25,
+     "cx": 0.32,
+     "cy": 0.5
+    },
+    {
+     "t": 36.06,
+     "cx": 0.32,
+     "cy": 0.5
+    },
+    {
+     "t": 36.1,
+     "cx": 0.72,
+     "cy": 0.5
+    },
+    {
+     "t": 38.25,
+     "cx": 0.71,
+     "cy": 0.5
+    },
+    {
+     "t": 44.75,
+     "cx": 0.56,
+     "cy": 0.5
+    },
+    {
+     "t": 47.75,
+     "cx": 0.53,
+     "cy": 0.5
+    }
+   ],
+   [
+    {
+     "t": 10,
+     "cx": 0.708,
+     "cy": 0.5
+    },
+    {
+     "t": 12.475,
+     "cx": 0.71,
+     "cy": 0.5
+    },
+    {
+     "t": 13.44,
+     "cx": 0.37,
+     "cy": 0.5
+    },
+    {
+     "t": 23.75,
+     "cx": 0.37,
+     "cy": 0.5
+    },
+    {
+     "t": 24.25,
+     "cx": 0.32,
+     "cy": 0.5
+    },
+    {
+     "t": 36.06,
+     "cx": 0.32,
+     "cy": 0.5
+    },
+    {
+     "t": 36.1,
+     "cx": 0.72,
+     "cy": 0.5
+    },
+    {
+     "t": 38.25,
+     "cx": 0.71,
+     "cy": 0.5
+    },
+    {
+     "t": 44.75,
+     "cx": 0.56,
+     "cy": 0.5
+    },
+    {
+     "t": 47.75,
+     "cx": 0.53,
+     "cy": 0.5
+    }
+   ],
+   [
+    {
+     "t": 10,
+     "cx": 0.708,
+     "cy": 0.5
+    },
+    {
+     "t": 12.475,
+     "cx": 0.71,
+     "cy": 0.5
+    },
+    {
+     "t": 13.44,
+     "cx": 0.37,
+     "cy": 0.5
+    },
+    {
+     "t": 23.75,
+     "cx": 0.37,
+     "cy": 0.5
+    },
+    {
+     "t": 24.25,
+     "cx": 0.32,
+     "cy": 0.5
+    },
+    {
+     "t": 36.06,
+     "cx": 0.32,
+     "cy": 0.5
+    },
+    {
+     "t": 36.1,
+     "cx": 0.72,
+     "cy": 0.5
+    },
+    {
+     "t": 38.25,
+     "cx": 0.71,
+     "cy": 0.5
+    },
+    {
+     "t": 44.75,
+     "cx": 0.56,
+     "cy": 0.5
+    },
+    {
+     "t": 47.75,
+     "cx": 0.53,
+     "cy": 0.5
+    }
+   ]
+  ],
+  "qa": {
+   "defects": 0,
+   "advisories": 5,
+   "codes": [
+    "colour-clipping",
+    "missing-moment",
+    "missing-moment",
+    "missing-moment",
+    "static-stretch:advisory"
+   ],
+   "editorial": {
+    "objective": 0,
+    "advisory": 1,
+    "preference": 0,
+    "note": "No objective defects is not proof of creative quality: advisories and human review still apply."
+   }
+  },
+  "stages": {
+   "ingest": 1,
+   "intelligence": 0,
+   "brief": 0,
+   "strategy": 4,
+   "roughcut": 7,
+   "assets": 1,
+   "motion": 3,
+   "fine": 4,
+   "finish": 2,
+   "preview": 2464,
+   "inspect": 4276,
+   "correct": 4442,
+   "final": 36759
+  }
+ }
+]

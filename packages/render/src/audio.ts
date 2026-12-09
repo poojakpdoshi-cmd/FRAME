@@ -33,15 +33,17 @@
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { type Timeline, type Placed, TmepError, hashOf, exists, toPosix } from '../../core/src/index.ts';
-import { ffmpeg } from '../../media/src/ffmpeg.ts';
+import { type Timeline, type Placed, type AudioClipPost, type AudioMaster, type SpeedKey, FrameError, hashOf, exists, toPosix, speedRampSegments } from '../../core/src/index.ts';
+import { ffmpeg, ffmpegInfo } from '../../media/src/ffmpeg.ts';
+import { run } from '../../media/src/exec.ts';
+import { denoiseAudioFile } from '../../media/src/audio-intel.ts';
 import type { MediaRef } from './graph.ts';
 import { pool, tmpFor, publish, maybeScript } from './stage.ts';
 
 /** Sample rate of every stem and of the final mix. */
 export const SR = 48000;
 /** Part of every audio cache key: bump when the same timeline must produce different audio. */
-export const AUDIO_VERSION = 'a2';
+export const AUDIO_VERSION = 'a4'; // a4: two-pass mastering by default; limited gain when the target needs more than the peak headroom
 
 const n3 = (x: number) => String(Math.round(x * 1000) / 1000);
 const STEREO = 'aformat=sample_fmts=fltp:channel_layouts=stereo';
@@ -80,17 +82,34 @@ export const AUDIO_LIMITS: AudioLimits = { minClips: 8, maxClips: 32, every: 8, 
 /** Sample position of a timeline frame. */
 export const samplePos = (frame: number, fps: number): number => Math.round((frame * SR) / fps);
 
+export const PLATFORM_AUDIO_TARGETS: Record<NonNullable<AudioMaster['target']>, { lufs: number; tp: number; lra: number }> = {
+  reels: { lufs: -14, tp: -1.0, lra: 11 },
+  shorts: { lufs: -14, tp: -1.0, lra: 11 },
+  tiktok: { lufs: -14, tp: -1.0, lra: 11 },
+  youtube: { lufs: -14, tp: -1.0, lra: 11 },
+  podcast: { lufs: -16, tp: -1.5, lra: 9 },
+  broadcast: { lufs: -23, tp: -1.0, lra: 7 },
+  cinema: { lufs: -24, tp: -2.0, lra: 14 },
+};
+
 /** One clip as the audio stage sees it. */
 export interface ClipAudio {
-  /** Source file; undefined for a clip without sound (image, muted, no audio stream). */
+  /** Source file; undefined for a clip without sound (image, muted, no audio stream, freeze). */
   path?: string;
   in: number;
+  out?: number;
+  mediaDur?: number;
   speed: number;
   vol: number;
   /** Length in samples. */
   n: number;
   /** Crossfade with the previous clip in samples (0 = hard cut). */
   x: number;
+  jcut?: number;
+  lcut?: number;
+  reverse?: boolean;
+  speedRamp?: SpeedKey[];
+  audio?: AudioClipPost;
   /** Hash of everything above except the path (the media content hash stands in for it). */
   hash: string;
 }
@@ -116,12 +135,39 @@ export function clipAudio(placed: Placed[], media: Record<string, MediaRef>, fps
   return placed.map((p) => {
     const c = p.clip;
     const m = media[c.src]!;
-    const audible = m.kind !== 'image' && m.audio && !c.mute;
+    const isFreeze = c.freeze !== undefined && c.freeze > 0;
+    const audible = m.kind !== 'image' && m.audio && !c.mute && !isFreeze;
     const at = samplePos(p.startFrame, fps);
     const n = samplePos(p.startFrame + p.frames, fps) - at;
     const x = p.transFrames > 0 ? samplePos(p.startFrame + p.transFrames, fps) - at : 0;
-    const hash = hashOf(audible ? { h: m.hash, in: c.in, sp: c.speed, vol: c.vol, n, x } : { silent: true, n, x });
-    return { ...(audible ? { path: m.path } : {}), in: c.in, speed: c.speed, vol: c.vol, n, x, hash };
+    const hash = hashOf(
+      audible
+        ? {
+          h: m.hash, in: c.in, out: c.out, sp: c.speed, vol: c.vol, n, x,
+          ...(c.jcut ? { jcut: c.jcut } : {}),
+          ...(c.lcut ? { lcut: c.lcut } : {}),
+          ...(c.reverse ? { rev: true } : {}),
+          ...(c.speedRamp ? { sr: c.speedRamp } : {}),
+          ...(c.audio ? { ap: c.audio } : {}),
+        }
+        : { silent: true, n, x },
+    );
+    return {
+      ...(audible ? { path: m.path } : {}),
+      in: c.in,
+      out: c.out,
+      mediaDur: m.dur,
+      speed: c.speed,
+      vol: c.vol,
+      n,
+      x,
+      ...(c.jcut ? { jcut: c.jcut } : {}),
+      ...(c.lcut ? { lcut: c.lcut } : {}),
+      ...(c.reverse ? { reverse: true } : {}),
+      ...(c.speedRamp ? { speedRamp: c.speedRamp } : {}),
+      ...(c.audio ? { audio: c.audio } : {}),
+      hash,
+    };
   });
 }
 
@@ -141,14 +187,19 @@ export function planSpeech(clips: ClipAudio[], limits: AudioLimits = AUDIO_LIMIT
   const end = cursor;
   // A chunk may start at clip j when the clip can be split after its fade-in: that needs the
   // fade-in and the following fade-out to fit in the clip without overlapping.
-  const canStart = (j: number) => clips[j]!.x === 0 || clips[j]!.x + (clips[j + 1]?.x ?? 0) <= clips[j]!.n;
+  // Also keep J/L-cut pairs together unless forced by chunk limits.
+  const canStart = (j: number, forced: boolean) => {
+    if (clips[j]!.x > 0 && clips[j]!.x + (clips[j + 1]?.x ?? 0) > clips[j]!.n) return false;
+    if (!forced && ((clips[j]!.jcut ?? 0) > 0 || (clips[j - 1]!.lcut ?? 0) > 0)) return false;
+    return true;
+  };
   let size = 1;
   let chars = inputChars(clips[0]!);
   for (let j = 1; j < clips.length; j++) {
     const c = clips[j]!;
     const forced = size >= limits.maxClips || chars + inputChars(c) > limits.maxInputChars;
     const natural = size >= limits.minClips && parseInt(c.hash.slice(0, 8), 16) % limits.every === 0;
-    if ((forced || natural) && canStart(j)) {
+    if ((forced || natural) && canStart(j, forced)) {
       starts.push(j);
       size = 1;
       chars = inputChars(c);
@@ -176,43 +227,142 @@ export interface StemArgs {
 }
 
 /** FFmpeg arguments for one speech chunk: at most `maxClips` + 1 inputs, PCM out. */
+function audioPostFilters(ap: AudioClipPost): string[] {
+  const f: string[] = [];
+  if (ap.preGainDb) f.push(`volume=${n3(ap.preGainDb)}dB`);
+  if (ap.hp) f.push(`highpass=f=${Math.round(ap.hp)}`);
+  if (ap.lp) f.push(`lowpass=f=${Math.round(ap.lp)}`);
+  if (ap.denoise && ap.denoise > 0) f.push(`afftdn=nf=${Math.round(-15 - ap.denoise * 25)}`);
+  if (ap.eq === 'dialogue') {
+    f.push('equalizer=f=120:t=q:w=1:g=-3', 'equalizer=f=3000:t=q:w=1.4:g=3', 'equalizer=f=8000:t=q:w=1.2:g=1.5');
+  } else if (ap.eq === 'warm') {
+    f.push('equalizer=f=200:t=q:w=1.2:g=2.5', 'equalizer=f=4500:t=q:w=1.2:g=-1.5');
+  } else if (ap.eq === 'crisp') {
+    f.push('equalizer=f=250:t=q:w=1:g=-2', 'equalizer=f=6000:t=q:w=1.2:g=3');
+  }
+  if (ap.deess && ap.deess > 0) {
+    f.push(`equalizer=f=6500:t=q:w=2.2:g=${n3(-ap.deess * 6)}`);
+  }
+  if (ap.comp === 'light') f.push('acompressor=threshold=-20dB:ratio=2:attack=15:release=150');
+  else if (ap.comp === 'medium') f.push('acompressor=threshold=-18dB:ratio=3.5:attack=10:release=120');
+  else if (ap.comp === 'heavy') f.push('acompressor=threshold=-16dB:ratio=6:attack=5:release=90');
+  return f;
+}
+
+function pushTempo(chain: string[], speed: number): void {
+  let sp = speed;
+  while (sp > 2.0) {
+    chain.push('atempo=2.0');
+    sp /= 2;
+  }
+  while (sp < 0.5) {
+    chain.push('atempo=0.5');
+    sp /= 0.5;
+  }
+  if (Math.abs(sp - 1) > 1e-6) chain.push(`atempo=${n3(sp)}`);
+}
+
 export function speechChunkArgs(chunk: SpeechChunk, out: string): StemArgs {
   const inputs: string[] = [];
   const g: string[] = [];
   let k = 0;
+  const hasJL = chunk.clips.some((c) => (c.jcut ?? 0) > 0 || (c.lcut ?? 0) > 0);
+  // Compute chunk-relative timeline start sample for each clip (used when J/L-cuts are active)
+  const clipPos: number[] = [];
+  let cursor = 0;
+  for (let j = 0; j < chunk.clips.length; j++) {
+    const c = chunk.clips[j]!;
+    if (j === 0) clipPos.push(-chunk.head);
+    else clipPos.push(cursor - c.x);
+    cursor = (j === 0 ? -chunk.head : clipPos[j]!) + c.n;
+  }
+
   chunk.clips.forEach((c, j) => {
+    const jSamples = hasJL && c.jcut && j > 0 && c.path !== undefined
+      ? Math.min(Math.round(c.jcut * SR), Math.floor((c.in / c.speed) * SR), Math.max(0, clipPos[j]!))
+      : 0;
+    const lSamples = hasJL && c.lcut && j < chunk.clips.length - 1 && c.path !== undefined
+      ? Math.min(Math.round(c.lcut * SR), Math.floor((Math.max(0, (c.mediaDur ?? (c.out ?? c.in) + 10) - (c.out ?? c.in)) / c.speed) * SR), chunk.clips[j + 1]!.n)
+      : 0;
+    const targetSamples = jSamples + c.n + lSamples;
+    const inSec = Math.max(0, c.in - (jSamples / SR) * c.speed);
+
     const chain: string[] = [];
     let src: string;
     if (c.path !== undefined) {
-      inputs.push('-ss', n3(c.in), '-t', n3((c.n / SR) * c.speed + 0.3), '-i', c.path);
+      const srcDur = c.speedRamp?.length
+        ? Math.max(0.1, (c.out ?? c.in + 1) - c.in)
+        : (targetSamples / SR) * c.speed;
+      inputs.push('-ss', n3(inSec), '-t', n3(srcDur + 0.3), '-i', c.path);
       src = `[${k++}:a]`;
-      chain.push(`aresample=${SR}`, STEREO, 'asetpts=PTS-STARTPTS');
-      let sp = c.speed;
-      while (sp > 2.0) {
-        chain.push('atempo=2.0');
-        sp /= 2;
+      // Preserve packet-timestamp gaps before restamping. Phone MP4s can contain missing AAC spans;
+      // concatenating decoded samples alone advances dialogue relative to the picture after a seek.
+      chain.push(`aresample=${SR}:async=1:first_pts=0`, STEREO, 'asetpts=PTS-STARTPTS');
+      if (c.reverse) {
+        chain.push(`atrim=duration=${n3(srcDur)}`, 'areverse', 'asetpts=PTS-STARTPTS');
       }
-      while (sp < 0.5) {
-        chain.push('atempo=0.5');
-        sp /= 0.5;
+      if (c.speedRamp?.length) {
+        // Same segment map as the video (speedRampSegments), cut on exact sample boundaries.
+        const map = speedRampSegments(c.speedRamp, srcDur);
+        const segs = map.length;
+        const rawIn = `${src}${chain.join(',')}`;
+        const splitLabels = Array.from({ length: segs }, (_, si) => `[sr${j}_${si}]`).join('');
+        g.push(`${rawIn},asplit=${segs}${splitLabels}`);
+        const segOuts: string[] = [];
+        map.forEach((sg, si) => {
+          // atempo emits slightly less than in/speed for short inputs; over many segments that
+          // drifts audio ahead of picture. Give it 80 ms of extra input and cut its output to the
+          // exact sample length of the segment in the shared map.
+          const outN = Math.round(sg.outEnd * SR) - Math.round(sg.outStart * SR);
+          const segChain = [`atrim=start_sample=${Math.round(sg.srcStart * SR)}:end_sample=${Math.round(Math.min(srcDur + 0.3, sg.srcEnd + 0.08) * SR)}`, 'asetpts=PTS-STARTPTS'];
+          pushTempo(segChain, sg.speed);
+          segChain.push(`atrim=end_sample=${outN}`, `apad=whole_len=${outN}`, 'asetpts=PTS-STARTPTS');
+          g.push(`[sr${j}_${si}]${segChain.join(',')}[sro${j}_${si}]`);
+          segOuts.push(`[sro${j}_${si}]`);
+        });
+        g.push(`${segOuts.join('')}concat=n=${segs}:v=0:a=1[srfin${j}]`);
+        src = `[srfin${j}]`;
+        chain.length = 0;
+      } else {
+        pushTempo(chain, c.speed);
       }
-      if (Math.abs(sp - 1) > 1e-6) chain.push(`atempo=${n3(sp)}`);
+      if (c.audio) chain.push(...audioPostFilters(c.audio));
       if (c.vol !== 1) chain.push(`volume=${n3(c.vol)}`);
-      chain.push(`atrim=end_sample=${c.n}`, `apad=whole_len=${c.n}`, `afade=t=in:ss=0:ns=${FADE_IN}`, `afade=t=out:ss=${Math.max(0, c.n - FADE_OUT)}:ns=${FADE_OUT}`);
+      const fIn = c.audio?.fadeIn ? Math.round(c.audio.fadeIn * SR) : FADE_IN;
+      const fOut = c.audio?.fadeOut ? Math.round(c.audio.fadeOut * SR) : FADE_OUT;
+      chain.push(`atrim=end_sample=${targetSamples}`, `apad=whole_len=${targetSamples}`, `afade=t=in:ss=0:ns=${fIn}`, `afade=t=out:ss=${Math.max(0, targetSamples - fOut)}:ns=${fOut}`);
     } else {
       src = '';
-      chain.push(`anullsrc=r=${SR}:cl=stereo`, STEREO, `atrim=end_sample=${c.n}`);
+      chain.push(`anullsrc=r=${SR}:cl=stereo`, STEREO, `atrim=end_sample=${targetSamples}`);
     }
     // the previous chunk rendered this clip's fade-in: continue right after it
     if (j === 0 && chunk.head > 0) chain.push(`atrim=start_sample=${chunk.head}`, RESTAMP);
-    g.push(`${src}${chain.join(',')}[a${j}]`);
+
+    if (hasJL) {
+      const startSample = j === 0 ? 0 : Math.max(0, clipPos[j]! - jSamples);
+      if (startSample > 0) {
+        g.push(`${src}${chain.join(',')}[ac${j}]`);
+        g.push(`anullsrc=r=${SR}:cl=stereo,${STEREO},atrim=end_sample=${startSample}[ap${j}]`);
+        g.push(`[ap${j}][ac${j}]concat=n=2:v=0:a=1,apad=whole_len=${chunk.samples},atrim=end_sample=${chunk.samples},${RESTAMP}[a${j}]`);
+      } else {
+        g.push(`${src}${chain.join(',')},apad=whole_len=${chunk.samples},atrim=end_sample=${chunk.samples},${RESTAMP}[a${j}]`);
+      }
+    } else {
+      g.push(`${src}${chain.join(',')}[a${j}]`);
+    }
   });
   let cur = 'a0';
-  for (let j = 1; j < chunk.clips.length; j++) {
-    const c = chunk.clips[j]!;
-    if (c.x > 0) g.push(`[${cur}][a${j}]acrossfade=ns=${c.x}:c1=tri:c2=tri[m${j}]`);
-    else g.push(`[${cur}][a${j}]concat=n=2:v=0:a=1[m${j}]`);
-    cur = `m${j}`;
+  if (hasJL && chunk.clips.length > 1) {
+    const mixInputs = chunk.clips.map((_, j) => `[a${j}]`).join('');
+    g.push(`${mixInputs}amix=inputs=${chunk.clips.length}:duration=longest:normalize=0[jlout]`);
+    cur = 'jlout';
+  } else {
+    for (let j = 1; j < chunk.clips.length; j++) {
+      const c = chunk.clips[j]!;
+      if (c.x > 0) g.push(`[${cur}][a${j}]acrossfade=ns=${c.x}:c1=tri:c2=tri[m${j}]`);
+      else g.push(`[${cur}][a${j}]concat=n=2:v=0:a=1[m${j}]`);
+      cur = `m${j}`;
+    }
   }
   // exact length whatever happens upstream; this is also where a borrowed clip is cut off
   g.push(`[${cur}]apad=whole_len=${chunk.samples},atrim=end_sample=${chunk.samples},${RESTAMP}[aout]`);
@@ -320,6 +470,14 @@ function silenceArgs(out: string): StemArgs {
   return { args: ['-filter_complex', graph, '-map', '[aout]', ...PCM, out], graph };
 }
 
+export interface LoudnormMeasured {
+  input_i: string;
+  input_tp: string;
+  input_lra: string;
+  input_thresh: string;
+  target_offset: string;
+}
+
 export interface FinalMix {
   /** Concat list of the speech stems (relative to the working directory). */
   speechList: string;
@@ -331,6 +489,14 @@ export interface FinalMix {
   out: string;
   /** Output encoder arguments (default: the AAC settings of the final mix). */
   codec?: string[];
+  /** Optional pass-1 loudnorm measurements for two-pass mastering. */
+  loudnormMeasured?: LoudnormMeasured;
+  /** The programme is digital silence: skip loudness normalization (FFmpeg's loudnorm emits NaN on it). */
+  silent?: boolean;
+  /** Optional measured integrated LUFS of the music track so `vol` adjusts relative to a -12 LUFS nominal bed. */
+  musicLufs?: number;
+  /** Optional look-ahead speech spans for smooth predictive music ducking (-12 dB during speech). */
+  duckEnvelope?: { t0: number; t1: number }[];
 }
 
 /**
@@ -347,8 +513,29 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
   if (tl.music && mix.music) {
     inputs.push('-stream_loop', '-1', '-i', mix.music.path);
     const f = Math.min(tl.music.fade, total / 3);
-    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(tl.music.vol)}dB,afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - f))}:d=${n3(f)}[mus]`);
-    if (tl.music.duck) {
+    const barSec = tl.music.bpm ? (60 / tl.music.bpm) * 4 : 0;
+    const resolve = tl.music.resolveEnd === true || (tl.music.resolveEnd !== false && barSec > 0 && total > barSec * 0.75);
+    const fOut = tl.music.resolveEnd !== false && barSec > 0 && total > barSec * 0.75
+      ? Math.min(total / 3, Math.max(f, Math.min(barSec, 3.2)))
+      : f;
+    const normShift = mix.musicLufs !== undefined && mix.musicLufs > -60 ? Math.max(-24, Math.min(18, -12 - mix.musicLufs)) : 0;
+    const baseDb = tl.music.vol + normShift;
+    const swell = tl.music.swellAt?.length
+      ? `,volume='if(${tl.music.swellAt.slice(0, 12).map((t) => `between(t,${n3(Math.max(0, t - 0.6))},${n3(t + 0.6)})`).join('+')},1.33,1)':eval=frame`
+      : '';
+    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(baseDb)}dB${swell},afade=t=in:d=${n3(f)},afade=t=out:st=${n3(Math.max(0, total - fOut))}:d=${n3(fOut)}${resolve ? ':curve=qsin' : ''}[mus]`);
+    if (tl.music.duck && mix.duckEnvelope?.length) {
+      // Look-ahead word-driven ducking envelope: dip 140 ms before speech, hold -12 dB (0.25x), recover over 400 ms in pauses >= 0.6 s.
+      const merged: { t0: number; t1: number }[] = [];
+      for (const s of [...mix.duckEnvelope].sort((a, b) => a.t0 - b.t0)) {
+        const last = merged.at(-1);
+        if (last && s.t0 - last.t1 < 0.6) last.t1 = Math.max(last.t1, s.t1);
+        else merged.push({ t0: Math.max(0, s.t0 - 0.14), t1: s.t1 });
+      }
+      const conds = merged.slice(0, 60).map((s) => `between(t,${n3(s.t0)},${n3(s.t1 + 0.25)})`).join('+');
+      g.push(`[mus]volume='if(${conds || '0'},0.25,1)':eval=frame[musd]`);
+      buses.push('musd');
+    } else if (tl.music.duck) {
       // `sidechaincompress` computes its gain envelope frame by frame, and the speech arrives
       // as a concat of stems, so its frames are as long as the stems are. Both of its inputs
       // are re-framed to a fixed size first: the ducking then depends only on the samples, not
@@ -359,6 +546,18 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
       cur = 'spm';
       buses.push('musd');
     } else buses.push('mus');
+  }
+  if (tl.master?.roomToneMode === 'off') {
+    // Explicitly disabled.
+  } else if (tl.master?.roomToneFile) {
+    inputs.push('-stream_loop', '-1', '-i', tl.master.roomToneFile);
+    const bedDb = tl.master.roomToneBedDb ?? 0;
+    g.push(`[${k++}:a]aresample=${SR},${STEREO},atrim=duration=${n3(total)},asetpts=PTS-STARTPTS${bedDb !== 0 ? `,volume=${n3(bedDb)}dB` : ''},afade=t=in:d=0.04,afade=t=out:st=${n3(Math.max(0, total - 0.06))}:d=0.06[rt]`);
+    buses.push('rt');
+  } else if (tl.master?.roomTone !== undefined && tl.master.roomToneMode !== 'source') {
+    const rtDb = Math.max(-80, Math.min(-25, tl.master.roomTone));
+    g.push(`anoisesrc=c=pink:r=${SR}:s=11,highpass=f=85,lowpass=f=1800,atrim=duration=${n3(total)},asetpts=PTS-STARTPTS,volume=${n3(rtDb)}dB[rt]`);
+    buses.push('rt');
   }
   if (mix.sfxList) {
     inputs.push('-f', 'concat', '-safe', '0', '-i', mix.sfxList);
@@ -371,7 +570,32 @@ export function finalMixArgs(tl: Timeline, mix: FinalMix): StemArgs {
     master = 'mix';
   }
   const post: string[] = [];
-  if (tl.loudness < 0) post.push(`loudnorm=I=${tl.loudness}:TP=-1.5:LRA=11`, `aresample=${SR}`);
+  const tgt = tl.master?.target ? PLATFORM_AUDIO_TARGETS[tl.master.target] : undefined;
+  const lufs = tl.master?.lufs ?? tgt?.lufs ?? tl.loudness;
+  const tp = tl.master?.tp ?? tgt?.tp ?? -1.5;
+  const lra = tl.master?.lra ?? tgt?.lra ?? 11;
+  if (lufs < 0 && !mix.silent) {
+    const m0 = mix.loudnormMeasured;
+    const gain = m0 ? lufs - Number(m0.input_i) : NaN, headroom = m0 ? tp - Number(m0.input_tp) : NaN;
+    if (m0 && Number.isFinite(gain) && Number.isFinite(headroom) && gain > headroom + 0.3 && gain < 20) {
+      // The gain the target needs would push peaks past the ceiling. loudnorm's linear mode then silently falls back to its
+      // dynamic mode and lands short (a shop clip with clatter peaks at +0.15 dBTP, -18.5 LUFS, mastered to -14 came out at
+      // -15.8). Apply the exact gain through a peak limiter instead, with margin for inter-sample peaks.
+      post.push(`volume=${n3(gain)}dB`, `alimiter=limit=${n3(10 ** ((tp - 0.6) / 20))}:attack=1:release=60:level=false`, `aresample=${SR}`);
+    } else if (mix.loudnormMeasured) {
+      const m = mix.loudnormMeasured;
+      post.push(
+        `loudnorm=I=${lufs}:TP=${tp}:LRA=${lra}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`,
+        `aresample=${SR}`,
+      );
+    } else {
+      post.push(`loudnorm=I=${lufs}:TP=${tp}:LRA=${lra}`, `aresample=${SR}`);
+    }
+  }
+  if (tl.master?.limiter !== undefined) {
+    const lin = Math.min(1, Math.max(0.0625, 10 ** (tl.master.limiter / 20)));
+    post.push(`alimiter=limit=${n3(lin)}:attack=5:release=50:level=false`);
+  }
   let len = mix.totalSamples;
   if (mix.range) {
     const a = Math.round(mix.range.s * SR);
@@ -396,7 +620,7 @@ export async function wavSamples(file: string): Promise<number> {
     if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') throw new Error(`not a WAV file: ${file}`);
     let rate = 0;
     let align = 0;
-    for (let p = 12; p + 8 <= buf.length; ) {
+    for (let p = 12; p + 8 <= buf.length;) {
       const id = buf.toString('latin1', p, p + 4);
       const len = buf.readUInt32LE(p + 4);
       if (id === 'fmt ') {
@@ -437,6 +661,10 @@ export interface AudioJob {
   limits?: AudioLimits;
   /** Output encoder arguments of the final pass (default: AAC; tests render PCM to compare). */
   codec?: string[];
+  /** Optional look-ahead speech spans for predictive music ducking. */
+  duckEnvelope?: { t0: number; t1: number }[];
+  /** Optional integrated loudness of music asset for bed level calibration. */
+  musicLufs?: number;
 }
 
 export interface AudioStats {
@@ -450,11 +678,85 @@ export interface AudioStats {
 const stemBytes = (samples: number) => samples * 8; // 32-bit float, stereo
 
 /** Render the mix for a timeline: stems (cached, a bounded number at a time), then the final pass. */
+/** True when the concatenated speech stems (speech.txt in `work`) contain no signal at all. */
+async function stemsSilent(work: string, signal?: AbortSignal): Promise<boolean> {
+  const { ffmpeg: bin } = await ffmpegInfo();
+  const res = await run(bin, ['-hide_banner', '-nostats', '-f', 'concat', '-safe', '0', '-i', 'speech.txt', '-af', 'astats=metadata=0:reset=0', '-f', 'null', '-'], { cwd: work, signal });
+  const peaks = [...`${res.stdout}\n${res.stderr}`.matchAll(/Peak level dB:\s*(-?inf|-?[\d.]+)/g)].map((m) => m[1]!);
+  if (!peaks.length) return false;
+  const overall = peaks[peaks.length - 1]!;
+  return overall.endsWith('inf') || Number(overall) < -120;
+}
+
+async function prepareAdaptiveDenoiseClips(clips: ClipAudio[], stemDir: string, signal?: AbortSignal): Promise<ClipAudio[]> {
+  if (!clips.some((c) => c.path !== undefined && c.audio?.denoise && c.audio.denoise > 0 && c.audio.denoiseMode !== 'ffmpeg')) {
+    return clips;
+  }
+  const { ffmpeg: bin } = await ffmpegInfo();
+  const dnDir = path.join(stemDir, 'denoise');
+  await fsp.mkdir(dnDir, { recursive: true });
+  const out: ClipAudio[] = [];
+  for (const c of clips) {
+    const ap = c.audio;
+    if (c.path === undefined || !ap?.denoise || ap.denoise <= 0 || ap.denoiseMode === 'ffmpeg') {
+      out.push(c);
+      continue;
+    }
+    const jPad = Math.min(c.in, Math.max(0.1, (c.jcut ?? 0) * c.speed + 0.1));
+    const in0 = Math.max(0, c.in - jPad);
+    const targetDur = c.speedRamp?.length ? Math.max(0.2, (c.out ?? c.in + 1) - c.in) : (c.n / SR) * c.speed;
+    const lPad = Math.max(0.4, (c.lcut ?? 0) * c.speed + 0.4);
+    const dur0 = Math.max(0.25, (c.in - in0) + targetDur + lPad);
+    const dnKey = hashOf({ v: 'dn1', h: c.hash, in0: Math.round(in0 * 1000), dur0: Math.round(dur0 * 1000) });
+    const dnWav = path.join(dnDir, `${dnKey}.wav`);
+    let useAdaptive = await exists(dnWav);
+    if (!useAdaptive) {
+      const tmp = tmpFor(dnWav, '.wav');
+      const shiftSpans = (sp?: { t0: number; t1: number }[]) =>
+        sp?.map((s) => ({ t0: s.t0 - in0, t1: s.t1 - in0 })).filter((s) => s.t1 > 0 && s.t0 < dur0);
+      const shiftTimes = (ts?: number[]) => ts?.map((t) => t - in0).filter((t) => t >= 0 && t <= dur0);
+      try {
+        const res = await denoiseAudioFile(bin, c.path, tmp, {
+          strength: ap.denoise,
+          ...(ap.noisePsd && { noisePsd: ap.noisePsd }),
+          ...(ap.speechSpans && { speechSpans: shiftSpans(ap.speechSpans) }),
+          ...(ap.breathingSpans && { breathingSpans: shiftSpans(ap.breathingSpans) }),
+          ...(ap.transientTimes && { transientTimes: shiftTimes(ap.transientTimes) }),
+          force: ap.denoiseMode === 'adaptive',
+          start: in0,
+          duration: dur0,
+          signal,
+        });
+        if (res.applied) {
+          await fsp.rename(tmp, dnWav).catch(async (e) => { if (!(await exists(dnWav))) throw e; });
+          useAdaptive = true;
+        }
+      } finally {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+      }
+    }
+    if (useAdaptive) {
+      out.push({
+        ...c,
+        path: dnWav,
+        in: c.in - in0,
+        ...(c.out !== undefined && { out: c.out - in0 }),
+        mediaDur: dur0,
+        audio: { ...ap, denoise: 0 },
+      });
+    } else {
+      out.push({ ...c, audio: { ...ap, denoise: 0 } });
+    }
+  }
+  return out;
+}
+
 export async function renderAudio(job: AudioJob): Promise<AudioStats> {
   const limits = job.limits ?? AUDIO_LIMITS;
   const fps = job.tl.settings.fps;
   const totalSamples = samplePos(job.frames, fps);
-  const chunks = planSpeech(clipAudio(job.placed, job.media, fps), limits);
+  const clipList = await prepareAdaptiveDenoiseClips(clipAudio(job.placed, job.media, fps), job.stemDir, job.signal);
+  const chunks = planSpeech(clipList, limits);
   const lens = new Map<string, number>();
   for (const s of job.sfx) if (!lens.has(s.file)) lens.set(s.file, await wavSamples(s.file));
   const windows = planSfx(job.sfx.map((s) => ({ ...s, len: lens.get(s.file)! })), totalSamples, limits);
@@ -484,7 +786,7 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
       await ffmpeg({ args: await maybeScript(args, job.work), cwd: job.work, signal: job.signal });
       // a stem of the wrong length would shift everything after it: never publish one
       const size = (await fsp.stat(tmp)).size;
-      if (size < stemBytes(stem.samples)) throw new TmepError('E_INTERNAL', `audio stem ${key} is too short: ${size} bytes for ${stem.samples} samples`);
+      if (size < stemBytes(stem.samples)) throw new FrameError('E_INTERNAL', `audio stem ${key} is too short: ${size} bytes for ${stem.samples} samples`);
       await publish(tmp, file(key), async (f) => (await fsp.stat(f)).size >= stemBytes(stem.samples));
       job.temps.delete(tmp);
     },
@@ -492,7 +794,7 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
     (e) => (failure ??= e),
   );
   if (failure !== undefined) throw failure;
-  if (job.signal?.aborted) throw new TmepError('E_CANCELLED', 'render cancelled');
+  if (job.signal?.aborted) throw new FrameError('E_CANCELLED', 'render cancelled');
 
   // concat lists live in the working directory and are referenced by relative name
   const entry = (key: string) => `file '${toPosix(file(key)).replace(/'/g, "'\\''")}'`;
@@ -502,14 +804,50 @@ export async function renderAudio(job: AudioJob): Promise<AudioStats> {
     await fsp.writeFile(path.join(job.work, 'sfx.txt'), lines.join('\n') + '\n');
   }
   const music = job.tl.music ? job.media[job.tl.music.src] : undefined;
+  const tgt = job.tl.master?.target ? PLATFORM_AUDIO_TARGETS[job.tl.master.target] : undefined;
+  const targetLufs = job.tl.master?.lufs ?? tgt?.lufs ?? job.tl.loudness;
+  let loudnormMeasured: LoudnormMeasured | undefined;
+  // A programme of pure digital silence (e.g. a source whose audio track is silent, with no music
+  // or effects) makes loudnorm output NaN and the AAC encoder abort. Detect it on the PCM stems.
+  const hasMusic = !!(music && (music.kind === 'audio' || music.audio));
+  const silent = targetLufs < 0 && !windows.length && !hasMusic && !job.tl.master?.roomToneFile && (job.tl.master?.roomTone === undefined || job.tl.master?.roomToneMode === 'off') && (await stemsSilent(job.work, job.signal));
+  // Two-pass (measure, then normalise linearly) by default: single-pass loudnorm is a sliding-window AGC that lands short of the
+  // target on short programmes (a 28 s Reel set to -14 came out at -15.8 LUFS). twoPass:false keeps the old behaviour.
+  if ((job.tl.master?.twoPass ?? true) && targetLufs < 0 && !silent) {
+    const pass1 = finalMixArgs(job.tl, {
+      speechList: 'speech.txt',
+      ...(windows.length ? { sfxList: 'sfx.txt' } : {}),
+      ...(music && (music.kind === 'audio' || music.audio) ? { music } : {}),
+      ...(job.duckEnvelope && { duckEnvelope: job.duckEnvelope }),
+      ...(job.musicLufs !== undefined && { musicLufs: job.musicLufs }),
+      totalSamples,
+      ...(job.range ? { range: job.range } : {}),
+      out: '-',
+      codec: ['-f', 'null'],
+    });
+    // Replace loudnorm in pass 1 with print_format=json
+    const p1Args = pass1.args.map((a) =>
+      a.includes('loudnorm=') ? a.replace(/loudnorm=[^,]+/, (m) => `${m}:print_format=json`) : a,
+    );
+    const { ffmpeg: bin } = await ffmpegInfo();
+    const res = await run(bin, p1Args, { cwd: job.work, signal: job.signal });
+    const match = /\{[\s\S]*?"input_i"[\s\S]*?\}/.exec(`${res.stdout}\n${res.stderr}`);
+    if (match) {
+      loudnormMeasured = JSON.parse(match[0]) as LoudnormMeasured;
+    }
+  }
   const { args } = finalMixArgs(job.tl, {
     speechList: 'speech.txt',
     ...(windows.length ? { sfxList: 'sfx.txt' } : {}),
     ...(music && (music.kind === 'audio' || music.audio) ? { music } : {}),
+    ...(job.duckEnvelope && { duckEnvelope: job.duckEnvelope }),
+    ...(job.musicLufs !== undefined && { musicLufs: job.musicLufs }),
     totalSamples,
     ...(job.range ? { range: job.range } : {}),
     out: job.out,
     ...(job.codec ? { codec: job.codec } : {}),
+    ...(loudnormMeasured ? { loudnormMeasured } : {}),
+    ...(silent ? { silent } : {}),
   });
   maxInputs = Math.max(maxInputs, args.filter((a) => a === '-i').length);
   await ffmpeg({ args: await maybeScript(args, job.work), cwd: job.work, signal: job.signal });

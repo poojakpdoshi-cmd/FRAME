@@ -3,7 +3,7 @@
  *
  * Several Node processes render the SAME project at the same moment with real graphics
  * (shared-ASS and independent z-layer graphics), kinetic captions and a custom font loaded
- * from TMEP_FONTS_DIR. Every render must succeed, every output must decode to the same frames
+ * from FRAME_FONTS_DIR. Every render must succeed, every output must decode to the same frames
  * as a single-process reference render (a partially read ASS or font file would change the
  * pixels or fail the job), and no temporary or per-render work files may be left behind.
  */
@@ -20,7 +20,7 @@ import { resolveFont, readFontFace, resetFontIndex } from '../packages/motion/sr
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CHILD = path.join(here, 'reliability-child.ts');
-const FIX = path.join(os.tmpdir(), 'tmep-reliability-fixture');
+const FIX = path.join(os.tmpdir(), 'frame-reliability-fixture');
 const N = 4;
 const ROUNDS = 3;
 let skip: string | undefined;
@@ -40,19 +40,19 @@ before(async () => {
   if (!existsSync(path.join(FIX, 'clip.mp4'))) {
     ff(['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=3', '-f', 'lavfi', '-i', 'sine=f=440:d=3:sample_rate=48000', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', path.join(FIX, 'clip.mp4')]);
   }
-  // Custom font: a copy of an installed regular face under a new file name in TMEP_FONTS_DIR,
+  // Custom font: a copy of an installed regular face under a new file name in FRAME_FONTS_DIR,
   // which is searched before system folders, so captions resolve to OUR copy.
   const sys = resolveFont('regular');
   if (!sys.file) {
     skip = 'no installed font to copy';
     return;
   }
-  fontDir = mkdtempSync(path.join(os.tmpdir(), 'tmep-custom-fonts-'));
-  const copy = path.join(fontDir, `tmep-custom-font${path.extname(sys.file)}`);
+  fontDir = mkdtempSync(path.join(os.tmpdir(), 'frame-custom-fonts-'));
+  const copy = path.join(fontDir, `frame-custom-font${path.extname(sys.file)}`);
   copyFileSync(sys.file, copy);
   fontName = readFontFace(copy)!.full;
-  process.env.TMEP_FONTS_DIR = fontDir;
-  process.env.TMEP_TEST_FONT_NAME = fontName;
+  process.env.FRAME_FONTS_DIR = fontDir;
+  process.env.FRAME_TEST_FONT_NAME = fontName;
   resetFontIndex();
 });
 
@@ -71,7 +71,7 @@ function child(args: string[]): Promise<{ code: number | null; stderr: string; r
 }
 
 async function graphicsProject(): Promise<api.Ctx> {
-  const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'tmep-a2-')), detail: 'standard' };
+  const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'frame-a2-')), detail: 'standard' };
   await api.importMedia(ctx, { paths: [path.join(FIX, 'clip.mp4')] });
   const words = ['cross', 'process', 'renders', 'share', 'nothing', 'mutable', 'at', 'all', 'now'].map((w, i) => ({ w, s: 0.1 + i * 0.32, e: 0.36 + i * 0.32 }));
   const tr = path.join(ctx.project, 'words.json');
@@ -112,7 +112,7 @@ test('simultaneous renders of one project with graphics + custom font: no collis
       assert.equal(r.code, 0, `round ${round} child ${k} crashed:\n${r.stderr.slice(-1500)}`);
       const job = r.result!.job as { state: string; err?: unknown; out: string };
       assert.equal(job.state, 'done', `round ${round} child ${k}: ${JSON.stringify(job.err)}`);
-      assert.equal(path.dirname(r.result!.fontFile as string), fontDir, 'custom font resolved from TMEP_FONTS_DIR');
+      assert.equal(path.dirname(r.result!.fontFile as string), fontDir, 'custom font resolved from FRAME_FONTS_DIR');
       outputs.push(job.out);
     }
   }

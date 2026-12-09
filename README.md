@@ -1,20 +1,22 @@
-# TMEP: video editing engine for AI agents
+## FRAME — Footage Reasoning and Agent-driven Media Editing
 
-## New: focused text-to-image explainer
+> **Product Identity**: **FRAME** (*Footage Reasoning and Agent-driven Media Editing*, formerly TMEP).
+> **Internal Protocol**: **Token-Minimal Editing Protocol (`tmep/1`)**.
+> The `frame` / `frame-mcp` commands are the current names; the old `tmep` / `tmep-mcp` commands still work, and existing `.tmep/` project folders open unchanged.
 
-[Download the 1080×1920, 60 fps silent preview](preview/trial-visual-only.mp4) · [View the contact sheet](preview/contact-sheet.png)
+See [AGENTS.md](AGENTS.md), [INSTRUCTIONS.md](INSTRUCTIONS.md), [QUALITY_STANDARDS.md](QUALITY_STANDARDS.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ROADMAP.md](ROADMAP.md) for canonical agent instructions and quality gates.
 
-The preview has no narration. Voiceover synchronization and real presenter footage still need validation; see the quality report for verified results and limitations.
-
-The rescued 60 fps workflow and its limitations are documented in [RENDER_GUIDE.md](RENDER_GUIDE.md), [AUDIT.md](AUDIT.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [QUALITY_REPORT.md](QUALITY_REPORT.md). Start with `node examples/explainer/render.mjs examples/explainer/preview.json`. Without narration, this produces a clearly labeled silent design preview. The existing editing engine described below remains available.
+> **Release status: beta (0.10.0-beta.1).** Engineering, installation and resource use are tested; professional
+> editing quality is **not yet established by independent review on real creator footage**. See
+> [capabilities](docs/CAPABILITIES.md), [installation](docs/INSTALL.md) and [troubleshooting](docs/TROUBLESHOOTING.md).
 
 **Turn raw footage into a finished reel with a handful of tool calls, not thousands of tokens of code.**
 
-TMEP is a local-first video editing engine built for AI coding agents (Claude Code,
+FRAME is local-first video-production infrastructure for AI agents (Claude Code,
 Claude Desktop, OpenAI Codex, Cursor, Google Antigravity, any MCP client, or any agent
-that can run a shell command). The agent makes editorial decisions; TMEP does the heavy
-lifting locally and deterministically: transcription, rough cut, captions, motion
-graphics, zooms, sound design, mixing and rendering.
+that can run a shell command). The agent makes the ambiguous creative decisions; FRAME does
+the deterministic work locally: transcription, rough cut, captions, editing, colour, audio
+post, motion design and composition, rendering and quality inspection.
 
 Its core idea is the **Token-Minimal Editing Protocol (TMEP)**: media, transcripts,
 timelines and renders stay on disk behind short ids; the agent sends small intent-level
@@ -30,16 +32,19 @@ video_render {}                                        -> {"state":"done","out":
 ```
 
 On a measured benchmark task (raw clip -> 20 s captioned, animated reel + one revision),
-the model wrote **217 tokens with TMEP vs 17,937** for a conventional shell-and-files
+the model wrote **217 tokens with FRAME vs 17,937** for a conventional shell-and-files
 workflow, and cumulative context was **~6x lower** ([details and caveats](docs/BENCHMARKS.md)).
+Provider-reported tokens on three newer production tasks (Phases 9–10): **85 %, 74 % and 8 % fewer**
+new input + output tokens than conventional scripting. The result varies by task;
+see [docs/phase-10/PROGRESS.md](docs/phase-10/PROGRESS.md).
 
 ## Reference-reel cut/pacing analysis (Phase 2: initial module)
 
 Import a reference reel and inspect **candidate hard cuts** and shot pacing:
 
 ```bash
-tmep import reference.mp4
-tmep reference v1 --maxSeconds 120
+frame import reference.mp4
+frame reference v1 --maxSeconds 120
 ```
 
 Agents can call `video_import` and then `video_reference {"asset":"v1"}`. Results are cached by video content hash
@@ -51,7 +56,7 @@ flashes for cuts and miss crossfades or very short edits. It does not detect
 typography, animation style, grade, camera movement or music beats. Analysis
 samples at 15 fps and 320 pixels wide by default; scanning is bounded to 120
 seconds by default (300 maximum). Use its pacing statistics as guidance, not
-as proof that TMEP can automatically reproduce another creator's editing style.
+as proof that FRAME can automatically reproduce another creator's editing style.
 
 ## Status
 
@@ -65,17 +70,23 @@ as proof that TMEP can automatically reproduce another creator's editing style.
 | Declarative timeline: cuts, trims, speed, multi-clip, b-roll cutaways, transitions, undo/redo, diffs | Done, tested |
 | Anchors (`@phrase`, `w:N`, `c:ID`) that keep effects synced through later edits | Done, tested |
 | Captions: kinetic, karaoke, clean, boxed; corrections; safe-zone layout | Done, tested |
-| Motion presets: title, lower third, icon cards, stat count-up, badge, bar chart, progress bar, CTA, keyword, icon, flash | Done, tested |
+| Motion presets (ASS, legacy): title, lower third, icon cards, stat count-up, badge, bar chart, progress bar, CTA, keyword, icon, flash | Done, tested |
+| Canvas motion engine: kinetic text, path morphing, motion paths, reveals, 2.5D depth/parallax, motion blur, depth of field, 14 easing curves | Done, pixel-tested (Phase 4A) |
+| Composition presets with placement solver and style profiles: kinetic title, lower third, callout, UI demo, animated diagram, dynamic chart | Done, validated + rendered (Phase 4A) |
+| Pro editing: J/L-cuts, speed ramps, freeze, reverse, punch, match cut, reframe, stabilize, split screen, PiP, parallax | Done; every op verified in full renders, A/V sync measured (Phase 4 Stage 4.0) |
+| Effects & colour: masks (incl. frame-accurate animated concave/bezier), blur, glow, shadow, blend, chroma key, LUTs, grades, BT.601/2020/PQ/HLG → BT.709 | Done; colour checked against reference media |
+| Audio post: dialogue EQ, denoise, de-ess (static notch), compression, limiter, two-pass loudness, platform targets | Done |
+| FRAME Inspector (`video_inspect {what:"qa"}`) | Done |
 | 30 original vector icons + concept dictionary | Done |
 | Storytelling engine (lists -> icons, numbers -> stats, steps, CTA, emphasis zooms) with density limits | Done, tested |
 | Templates: reel, short, talking_head, tutorial, product_demo, cinematic_explainer, youtube | Done, tested |
 | Audio: crossfades, edge de-clicking, ducked music bed, synthesized SFX, loudness normalization | Done, tested |
 | Rendering: content-hashed segments, previews, segment previews, alpha overlays, background jobs, progress, cancellation, verification | Done, tested |
-| MCP server (8 tools, dual-era: 2024-11-05 .. 2025-11-25 handshake + 2026-07-28 stateless) | Done, protocol-tested over stdio; client configs documented, **not tested inside each client** |
+| MCP server (10 tools, dual-era: 2024-11-05 .. 2025-11-25 handshake + 2026-07-28 stateless) | Done, protocol-tested over stdio; client configs documented, **not tested inside each client** |
 | CLI | Done, used by tests and examples |
 | Token benchmark | Done; heuristic tokenizer offline, exact counts via `--anthropic` (not run here) |
-| GitHub Actions (Linux/Windows/macOS x Node 22/24) | Workflow written; **not yet run** |
-| Smart reframing (face/motion-aware crop), motion tracking | Planned |
+| GitHub Actions (Linux/Windows/macOS x Node 22/24) | Running on every PR |
+| Footage intelligence (shot/scene segmentation, subject regions, OCR, candidate moments) | Phase 4B |
 | Remotion bridge for React overlays (optional; license review needed) | Planned |
 | Embedding-based semantic search (current search is BM25 + concept expansion) | Planned |
 | Hardware encoders (NVENC/QSV/VideoToolbox) | Encoder args present, opt-in, untested |
@@ -89,8 +100,9 @@ with libass and libx264 (the default builds from gyan.dev/BtbN on Windows, Homeb
 macOS and most Linux distros qualify).
 
 ```bash
-git clone https://github.com/<you>/tmep && cd tmep
-node bin/tmep.js doctor            # checks FFmpeg filters/encoders and speech engines
+git clone https://github.com/<you>/FRAME && cd FRAME
+node bin/frame.js setup             # readiness plan: what is installed, what is missing, sizes (no downloads)
+node bin/frame.js doctor            # checks FFmpeg filters/encoders and speech engines
 node examples/demo/demo.ts         # no footage needed: synthesizes a clip and renders a reel
 ```
 
@@ -98,29 +110,27 @@ Windows:
 
 ```powershell
 winget install OpenJS.NodeJS.LTS Gyan.FFmpeg
-git clone https://github.com/<you>/tmep; cd tmep
-node bin\tmep.js doctor
+git clone https://github.com/<you>/FRAME; cd FRAME
+node bin\frame.js doctor
 node examples\demo\demo.ts
 ```
 
-No `npm install` is needed to run TMEP (zero runtime dependencies). `npm install` only adds
+`npm install` adds the one runtime dependency (`@napi-rs/canvas`, for Canvas motion graphics) and
 the TypeScript compiler and Node types for development.
 
 ### Speech-to-text (optional, local)
 
-- **whisper.cpp** (recommended, no Python): download a release from
-  [ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases), put `whisper-cli`
-  on PATH (or set `TMEP_WHISPER_CPP`), and place a model such as `ggml-base.bin` in
-  `~/.cache/tmep/models` (or set `TMEP_WHISPER_MODEL`).
-- **faster-whisper** (NVIDIA GPU users): `pip install faster-whisper`.
-- **Bring your own**: `tmep transcribe v1 --file subs.srt` (SRT, VTT or JSON).
+FRAME doesn't bundle a speech engine. `node bin/frame.js setup` shows the options with sizes and licences.
+On Windows, `setup --only speech-windows --confirm` installs whisper.cpp + a multilingual model without Python.
+With Python, Parakeet (English) or Whisper turbo (multilingual) install into FRAME's own venv. You can always
+import subtitles: `frame transcribe v1 --file subs.srt`. Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Batch local transcription
 
 Pre-hackathon development, November 16, 2026. After importing your clips, run one command from the repository root.
 
 ```powershell
-node bin/tmep.js transcribe-batch v1 a1 a2 -p "./my project" --engine whisper.cpp --lang en
+node bin/frame.js transcribe-batch v1 a1 a2 -p "./my project" --engine whisper.cpp --lang en
 ```
 
 The command emits one JSON manifest with asset IDs, durations, languages, up to eight source-time speech spans per asset, and up to three deterministic keywords. `tr` points to the full word-level JSON relative to the project. Use `--detail debug` for all spans and engine diagnostics, or `inspect transcript --asset v1 --words` for word-level inspection. `approx: true` marks transcripts containing reconstructed timing.
@@ -137,7 +147,7 @@ On two synthetic speech clips on Windows with Whisper.cpp 1.8.3 and GGML base, t
 Add the MCP server (paths absolute). Claude Code:
 
 ```bash
-claude mcp add --transport stdio tmep --env TMEP_PROJECT=/path/to/my-reel -- node /path/to/tmep/bin/tmep-mcp.js
+claude mcp add --transport stdio frame --env FRAME_PROJECT=/path/to/my-reel -- node /path/to/FRAME/bin/frame-mcp.js
 ```
 
 Then ask: *"Edit raw.mp4 into a professional 30-second Instagram reel with animated
@@ -149,7 +159,7 @@ and [examples/mcp-configs](examples/mcp-configs).
 ## Use it from the CLI
 
 ```bash
-T="node bin/tmep.js -p my-reel"
+T="node bin/frame.js -p my-reel"
 $T init
 $T import raw.mp4 music.mp3                     # -> v1, a1
 $T transcribe v1 --lang auto                    # or --file subs.srt
@@ -161,12 +171,12 @@ $T render                                       # reuses unchanged segments
 $T undo                                         # back to the previous revision
 ```
 
-`tmep help ops|anchors|presets|templates|sfx|icons|captions` prints references.
+`frame help ops|anchors|presets|templates|sfx|icons|captions` prints references.
 
 ## How it works
 
 ```
-agent --(8 MCP tools / CLI)--> engine --> core (timeline, ops, anchors, revisions on disk)
+agent --(10 MCP tools / CLI)--> engine --> core (timeline, ops, anchors, revisions on disk)
                                      \--> speech (whisper.cpp | faster-whisper | import)
                                      \--> story (templates + deterministic storytelling rules)
                                      \--> render --> motion (captions/graphics compiled to ASS)
@@ -192,8 +202,8 @@ More: [Architecture](docs/ARCHITECTURE.md) · [Protocol](docs/PROTOCOL.md) ·
 ```bash
 npm install          # dev tools only
 npm run typecheck    # tsc 7, strict
-npm test             # 33 unit + MCP protocol tests (no FFmpeg needed)
-npm run test:e2e     # 3 end-to-end suites rendering real video with FFmpeg (~2 min)
+npm test             # unit, protocol and render tests (233 at Phase 4A)
+npm run test:e2e     # end-to-end suites rendering real video with FFmpeg (~7 min)
 npm run bench        # token benchmark -> bench/results/latest.json
 ```
 
@@ -201,13 +211,20 @@ npm run bench        # token benchmark -> bench/results/latest.json
 
 - Speech recognition accuracy and timing precision depend on the engine/model you install
   and were not measured in this repository.
-- Graphics are limited to what libass can animate (transforms, movement, fades, clips, vector
-  shapes, text). No arbitrary CSS, WebGL or 3D.
+- Motion graphics are 2D/2.5D (Canvas and libass). No arbitrary CSS, WebGL or true 3D.
 - The planner's editorial choices are heuristics. Review the preview; adjust with ops.
-- Reframing 16:9 to 9:16 uses a fixed crop centre per clip (`frame cx=...`); automatic
-  subject tracking is planned.
+- Reframing uses a crop centre per clip or keyframes (`reframe`); automatic subject tracking
+  is not implemented yet (Phase 4B).
 - Fonts come from your system. For the intended look install Montserrat, Poppins or Inter
-  (all OFL). TMEP falls back to Arial Black / Segoe UI / DejaVu.
+  (all OFL). FRAME falls back to Arial Black / Segoe UI / DejaVu.
+
+## Legacy: focused text-to-image explainer preview
+
+[Download the 1080×1920, 60 fps silent preview](preview/trial-visual-only.mp4) · [View the contact sheet](preview/contact-sheet.png)
+
+The preview has no narration. Voiceover synchronization and real presenter footage still need validation; see the quality report for verified results and limitations.
+
+The rescued 60 fps workflow and its limitations are documented in [RENDER_GUIDE.md](RENDER_GUIDE.md), [AUDIT.md](AUDIT.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [QUALITY_REPORT.md](QUALITY_REPORT.md). Start with `node examples/explainer/render.mjs examples/explainer/preview.json`. Without narration, this produces a clearly labeled silent design preview. The existing editing engine described below remains available.
 
 ## License
 
@@ -221,9 +238,9 @@ own licenses and are not bundled.
 Supply an imported reference asset to the existing planner:
 
 ```bash
-tmep import narration.mp4 reference.mp4
-tmep transcribe v1 --file measured-words.json
-tmep plan --src v1 --reference v2
+frame import narration.mp4 reference.mp4
+frame transcribe v1 --file measured-words.json
+frame plan --src v1 --reference v2
 ```
 
 MCP: `video_plan {"src":"v1","reference":"v2"}`. No extra planning tool or timestamp payload is needed. The engine reuses cached reference analysis. See [reference planning rules and limitations](docs/REFERENCE_PLANNING.md).

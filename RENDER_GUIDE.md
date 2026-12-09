@@ -41,7 +41,7 @@ Measured transcript shape:
 
 That single word is a format example, NOT timing for the supplied narration. Use actual timestamps for every word. SRT/segment-proportional word timing is intentionally rejected by this strict route. Do not set `approx:false` to disguise estimated timestamps.
 
-If no transcript is supplied, install/configure an existing supported local recognizer. For whisper.cpp set `TMEP_WHISPER_CPP` and `TMEP_WHISPER_MODEL` to its executable and model file; for faster-whisper set `TMEP_PYTHON` to an interpreter with faster-whisper and add `"engine":"faster-whisper"`. These tools/models are not installed on this machine. The smallest immediate path is to supply narration plus its measured words JSON.
+If no transcript is supplied, install/configure an existing supported local recognizer. For whisper.cpp set `FRAME_WHISPER_CPP` and `FRAME_WHISPER_MODEL` to its executable and model file; for faster-whisper set `FRAME_PYTHON` to an interpreter with faster-whisper and add `"engine":"faster-whisper"`. These tools/models are not installed on this machine. The smallest immediate path is to supply narration plus its measured words JSON.
 
 Optional `"script":"script.txt"` checks recognized text against the script. A mismatch stops rather than guessing timestamps; forced alignment must be done externally. Do not use the script as Whisper prompt/ground truth without checking recognition.
 

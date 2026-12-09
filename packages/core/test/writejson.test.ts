@@ -28,7 +28,7 @@ function failRenames(n: number, code: string): { attempts: number } {
   }) as typeof fsp.rename;
   return c;
 }
-const dir = () => mkdtempSync(path.join(os.tmpdir(), 'tmep-wj-'));
+const dir = () => mkdtempSync(path.join(os.tmpdir(), 'frame-wj-'));
 const tmpLeft = (d: string) => readdirSync(d).filter((f) => f.includes('.tmp'));
 
 for (const code of ['EPERM', 'EACCES', 'EBUSY']) {

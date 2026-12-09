@@ -2,7 +2,7 @@
  * Reference-reel shot/pacing analysis using only the existing local FFmpeg tools.
  * Candidate hard cuts only: it does not infer typography, effects or editorial intent.
  */
-import { TmepError, r2 } from '../../core/src/index.ts';
+import { FrameError, r2 } from '../../core/src/index.ts';
 import { ffmpegInfo, probe } from './ffmpeg.ts';
 import { run } from './exec.ts';
 
@@ -34,7 +34,7 @@ export interface ReferencePacing {
 /** Extract PTS times only from showinfo after select=gt(scene,...). */
 export function parseSceneTimes(log: string, duration: number, minGapSec = 0.2): number[] {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(minGapSec) || minGapSec < 0) {
-    throw new TmepError('E_INPUT', 'invalid scene-analysis duration or minimum gap');
+    throw new FrameError('E_INPUT', 'invalid scene-analysis duration or minimum gap');
   }
   const out: number[] = [];
   for (const line of log.split(/\r?\n/)) {
@@ -50,9 +50,9 @@ export function parseSceneTimes(log: string, duration: number, minGapSec = 0.2):
 }
 
 export function shotPacing(cuts: number[], duration: number): Pick<ReferencePacing, 'cutCount' | 'meanShotSec' | 'medianShotSec' | 'cutsPerMinute' | 'pacing'> {
-  if (!Number.isFinite(duration) || duration <= 0) throw new TmepError('E_INPUT', 'invalid analysis duration');
+  if (!Number.isFinite(duration) || duration <= 0) throw new FrameError('E_INPUT', 'invalid analysis duration');
   if (cuts.some((t, i) => !Number.isFinite(t) || t <= (cuts[i - 1] ?? 0) || t >= duration)) {
-    throw new TmepError('E_INPUT', 'cut timestamps must be ascending and inside duration');
+    throw new FrameError('E_INPUT', 'cut timestamps must be ascending and inside duration');
   }
   const points = [0, ...cuts, duration];
   const lengths = points.slice(1).map((p, i) => p - points[i]!).sort((a, b) => a - b);
@@ -77,11 +77,11 @@ export async function analyzeReferenceReel(file: string, options: ReferenceOptio
   if (![threshold, sampleFps, maxSeconds, minGapSec].every(Number.isFinite) ||
     threshold < 0.05 || threshold > 0.8 || sampleFps < 2 || sampleFps > 30 ||
     maxSeconds < 1 || maxSeconds > 300 || minGapSec < 0.1 || minGapSec > 2) {
-    throw new TmepError('E_INPUT', 'invalid reference analysis settings');
+    throw new FrameError('E_INPUT', 'invalid reference analysis settings');
   }
   const video = await probe(file);
   if (video.kind !== 'video' || !video.w || !video.h || !video.fps || video.dur <= 0) {
-    throw new TmepError('E_MEDIA', 'reference must be a video with valid duration and dimensions');
+    throw new FrameError('E_MEDIA', 'reference must be a video with valid duration and dimensions');
   }
   const analyzedSeconds = Math.min(maxSeconds, video.dur);
   const info = await ffmpegInfo();
@@ -91,7 +91,7 @@ export async function analyzeReferenceReel(file: string, options: ReferenceOptio
     '-t', String(analyzedSeconds), '-map', '0:v:0', '-an', '-sn', '-vf', filter,
     '-f', 'null', '-',
   ], { timeoutMs: Math.max(30000, analyzedSeconds * 3000), maxBuffer: 4 * 1024 * 1024 });
-  if (res.code !== 0) throw new TmepError('E_FFMPEG_FAILED', 'reference scene detection failed', undefined, res.stderr.slice(-1500));
+  if (res.code !== 0) throw new FrameError('E_FFMPEG_FAILED', 'reference scene detection failed', undefined, res.stderr.slice(-1500));
   const cuts = parseSceneTimes(res.stderr, analyzedSeconds, minGapSec);
   return {
     method: 'ffmpeg-scene-sampled-v1', duration: video.dur,

@@ -1,0 +1,1740 @@
+{
+ "v": 1,
+ "script": "Why is the sky blue? Sunlight is every colour mixed together. Air scatters blue light far more than red. So blue reaches your eye from all over the sky. That is why the sky is blue. It is called Rayleigh scattering.",
+ "scenes": [
+  {
+   "template": "custom",
+   "frames": 90,
+   "visual": {
+    "safe": {
+     "left": 0.06,
+     "right": 0.06,
+     "top": 0.06,
+     "bottom": 0.12
+    },
+    "styles": [
+     {
+      "id": "navy",
+      "color": "#0B1630"
+     },
+     {
+      "id": "sun",
+      "color": "#FFC857"
+     },
+     {
+      "id": "ink",
+      "color": "#F4F6FB"
+     },
+     {
+      "id": "muted",
+      "color": "#8FA3C7"
+     },
+     {
+      "id": "blue",
+      "color": "#5AB0FF"
+     },
+     {
+      "id": "sky",
+      "color": "#2F6FD6"
+     },
+     {
+      "id": "red",
+      "color": "#FF5A5A"
+     },
+     {
+      "id": "orange",
+      "color": "#FFA24C"
+     },
+     {
+      "id": "yellow",
+      "color": "#FFE066"
+     },
+     {
+      "id": "green",
+      "color": "#5DDC8C"
+     },
+     {
+      "id": "head",
+      "color": "#F4F6FB",
+      "font": "heavy",
+      "size": 132
+     },
+     {
+      "id": "body",
+      "color": "#F4F6FB",
+      "font": "bold",
+      "size": 74
+     },
+     {
+      "id": "note",
+      "color": "#DDE8FF",
+      "font": "bold",
+      "size": 62
+     }
+    ],
+    "layers": [
+     {
+      "id": "bg",
+      "kind": "rect",
+      "style": "navy",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "bleed": true,
+      "overlap": true
+     },
+     {
+      "id": "sun",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "glow": 28,
+      "fill": "#FFC857",
+      "d": "M394 557 a146 146 0 1 0 292 0 a146 146 0 1 0 -292 0",
+      "keys": [
+       {
+        "t": 0,
+        "s": 0.6,
+        "o": 0
+       },
+       {
+        "t": 0.35,
+        "s": 1.06,
+        "o": 1,
+        "e": "out"
+       },
+       {
+        "t": 0.55,
+        "s": 1,
+        "e": "io"
+       }
+      ]
+     },
+     {
+      "id": "rays",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "d": "M712 557 L766 557 M661.6 678.6 L699.8 716.8 M540 729 L540 783 M418.4 678.6 L380.2 716.8 M368 557 L314 557 M418.4 435.4 L380.2 397.2 M540 385 L540 331 M661.6 435.4 L699.8 397.2",
+      "start": 0.25,
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.6,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "kind": "text",
+      "style": "head",
+      "text": "Why is the\nsky blue?",
+      "start": 0.45,
+      "x": 0.5,
+      "y": 0.68,
+      "w": 0.88,
+      "h": 0.19,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "y": 0.015
+       },
+       {
+        "t": 0.45,
+        "o": 1,
+        "y": 0,
+        "e": "out"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "template": "custom",
+   "frames": 120,
+   "visual": {
+    "safe": {
+     "left": 0.06,
+     "right": 0.06,
+     "top": 0.06,
+     "bottom": 0.12
+    },
+    "styles": [
+     {
+      "id": "navy",
+      "color": "#0B1630"
+     },
+     {
+      "id": "sun",
+      "color": "#FFC857"
+     },
+     {
+      "id": "ink",
+      "color": "#F4F6FB"
+     },
+     {
+      "id": "muted",
+      "color": "#8FA3C7"
+     },
+     {
+      "id": "blue",
+      "color": "#5AB0FF"
+     },
+     {
+      "id": "sky",
+      "color": "#2F6FD6"
+     },
+     {
+      "id": "red",
+      "color": "#FF5A5A"
+     },
+     {
+      "id": "orange",
+      "color": "#FFA24C"
+     },
+     {
+      "id": "yellow",
+      "color": "#FFE066"
+     },
+     {
+      "id": "green",
+      "color": "#5DDC8C"
+     },
+     {
+      "id": "head",
+      "color": "#F4F6FB",
+      "font": "heavy",
+      "size": 132
+     },
+     {
+      "id": "body",
+      "color": "#F4F6FB",
+      "font": "bold",
+      "size": 74
+     },
+     {
+      "id": "note",
+      "color": "#DDE8FF",
+      "font": "bold",
+      "size": 62
+     }
+    ],
+    "layers": [
+     {
+      "id": "bg",
+      "kind": "rect",
+      "style": "navy",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "bleed": true,
+      "overlap": true
+     },
+     {
+      "id": "sun",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "glow": 28,
+      "fill": "#FFC857",
+      "d": "M394 557 a146 146 0 1 0 292 0 a146 146 0 1 0 -292 0"
+     },
+     {
+      "id": "rays",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "d": "M712 557 L766 557 M661.6 678.6 L699.8 716.8 M540 729 L540 783 M418.4 678.6 L380.2 716.8 M368 557 L314 557 M418.4 435.4 L380.2 397.2 M540 385 L540 331 M661.6 435.4 L699.8 397.2"
+     },
+     {
+      "id": "beam",
+      "kind": "path",
+      "style": "ink",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 16,
+      "glow": 18,
+      "start": 0.15,
+      "d": "M540 800 L540 1010",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.55,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "c-red",
+      "kind": "path",
+      "style": "red",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "start": 0.75,
+      "d": "M540 1010 Q420 1180 300 1330",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.5,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "c-orange",
+      "kind": "path",
+      "style": "orange",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "start": 0.84,
+      "d": "M540 1010 Q480 1180 420 1330",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.5,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "c-yellow",
+      "kind": "path",
+      "style": "yellow",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "start": 0.9299999999999999,
+      "d": "M540 1010 Q540 1180 540 1330",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.5,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "c-green",
+      "kind": "path",
+      "style": "green",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "start": 1.02,
+      "d": "M540 1010 Q600 1180 660 1330",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.5,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "c-blue",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "start": 1.1099999999999999,
+      "d": "M540 1010 Q660 1180 780 1330",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.5,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "say",
+      "kind": "text",
+      "style": "body",
+      "text": "Sunlight is every colour\nmixed together.",
+      "start": 0.35,
+      "x": 0.5,
+      "y": 0.8,
+      "w": 0.88,
+      "h": 0.11,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "y": 0.015
+       },
+       {
+        "t": 0.4,
+        "o": 1,
+        "y": 0,
+        "e": "out"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "template": "custom",
+   "frames": 130,
+   "visual": {
+    "safe": {
+     "left": 0.06,
+     "right": 0.06,
+     "top": 0.06,
+     "bottom": 0.12
+    },
+    "styles": [
+     {
+      "id": "navy",
+      "color": "#0B1630"
+     },
+     {
+      "id": "sun",
+      "color": "#FFC857"
+     },
+     {
+      "id": "ink",
+      "color": "#F4F6FB"
+     },
+     {
+      "id": "muted",
+      "color": "#8FA3C7"
+     },
+     {
+      "id": "blue",
+      "color": "#5AB0FF"
+     },
+     {
+      "id": "sky",
+      "color": "#2F6FD6"
+     },
+     {
+      "id": "red",
+      "color": "#FF5A5A"
+     },
+     {
+      "id": "orange",
+      "color": "#FFA24C"
+     },
+     {
+      "id": "yellow",
+      "color": "#FFE066"
+     },
+     {
+      "id": "green",
+      "color": "#5DDC8C"
+     },
+     {
+      "id": "head",
+      "color": "#F4F6FB",
+      "font": "heavy",
+      "size": 132
+     },
+     {
+      "id": "body",
+      "color": "#F4F6FB",
+      "font": "bold",
+      "size": 74
+     },
+     {
+      "id": "note",
+      "color": "#DDE8FF",
+      "font": "bold",
+      "size": 62
+     }
+    ],
+    "layers": [
+     {
+      "id": "bg",
+      "kind": "rect",
+      "style": "navy",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "bleed": true,
+      "overlap": true
+     },
+     {
+      "id": "sun",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "glow": 28,
+      "fill": "#FFC857",
+      "d": "M394 557 a146 146 0 1 0 292 0 a146 146 0 1 0 -292 0"
+     },
+     {
+      "id": "rays",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "d": "M712 557 L766 557 M661.6 678.6 L699.8 716.8 M540 729 L540 783 M418.4 678.6 L380.2 716.8 M368 557 L314 557 M418.4 435.4 L380.2 397.2 M540 385 L540 331 M661.6 435.4 L699.8 397.2"
+     },
+     {
+      "id": "air",
+      "kind": "path",
+      "style": "muted",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "fill": "#8FA3C7",
+      "d": "M531 1000 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M531 1110 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M531 1220 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M371 1050 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M691 1060 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M321 1190 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M751 1180 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M441 1300 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M631 1310 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M241 970 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0 M831 980 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0",
+      "keys": [
+       {
+        "t": 0,
+        "o": 0
+       },
+       {
+        "t": 0.35,
+        "o": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "white",
+      "kind": "path",
+      "style": "ink",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "glow": 16,
+      "start": 0.3,
+      "d": "M540 800 L540 1000",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.6,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "red",
+      "kind": "path",
+      "style": "red",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 14,
+      "glow": 16,
+      "start": 0.9,
+      "d": "M540 1000 L540 1440",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 1,
+        "to": 1,
+        "e": "io"
+       }
+      ]
+     },
+     {
+      "id": "blue0",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 1,
+      "d": "M540 1000 L200 860",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue1",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 1.15,
+      "d": "M540 1000 L880 840",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue2",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 1.45,
+      "d": "M540 1110 L150 1110",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue3",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 1.6,
+      "d": "M540 1110 L930 1180",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue4",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 1.9,
+      "d": "M540 1220 L230 1400",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue5",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 2.05,
+      "d": "M540 1220 L860 1420",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue6",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 2.4,
+      "d": "M540 1000 L620 830",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "blue7",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 22,
+      "start": 2.7,
+      "d": "M540 1110 L420 900",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.41250000000000003,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.75,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "say",
+      "kind": "text",
+      "style": "body",
+      "text": "Air scatters blue light\nfar more than red.",
+      "start": 1.1,
+      "x": 0.5,
+      "y": 0.8,
+      "w": 0.88,
+      "h": 0.11,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "y": 0.015
+       },
+       {
+        "t": 0.4,
+        "o": 1,
+        "y": 0,
+        "e": "out"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "template": "custom",
+   "frames": 135,
+   "visual": {
+    "safe": {
+     "left": 0.06,
+     "right": 0.06,
+     "top": 0.06,
+     "bottom": 0.12
+    },
+    "styles": [
+     {
+      "id": "navy",
+      "color": "#0B1630"
+     },
+     {
+      "id": "sun",
+      "color": "#FFC857"
+     },
+     {
+      "id": "ink",
+      "color": "#F4F6FB"
+     },
+     {
+      "id": "muted",
+      "color": "#8FA3C7"
+     },
+     {
+      "id": "blue",
+      "color": "#5AB0FF"
+     },
+     {
+      "id": "sky",
+      "color": "#2F6FD6"
+     },
+     {
+      "id": "red",
+      "color": "#FF5A5A"
+     },
+     {
+      "id": "orange",
+      "color": "#FFA24C"
+     },
+     {
+      "id": "yellow",
+      "color": "#FFE066"
+     },
+     {
+      "id": "green",
+      "color": "#5DDC8C"
+     },
+     {
+      "id": "head",
+      "color": "#F4F6FB",
+      "font": "heavy",
+      "size": 132
+     },
+     {
+      "id": "body",
+      "color": "#F4F6FB",
+      "font": "bold",
+      "size": 74
+     },
+     {
+      "id": "note",
+      "color": "#DDE8FF",
+      "font": "bold",
+      "size": 62
+     }
+    ],
+    "layers": [
+     {
+      "id": "bg",
+      "kind": "rect",
+      "style": "navy",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "bleed": true,
+      "overlap": true
+     },
+     {
+      "id": "skyfill",
+      "kind": "rect",
+      "style": "sky",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "bleed": true,
+      "overlap": true,
+      "start": 1.3,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0
+       },
+       {
+        "t": 1.4,
+        "o": 1,
+        "e": "io"
+       }
+      ]
+     },
+     {
+      "id": "sun",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "glow": 28,
+      "fill": "#FFC857",
+      "d": "M394 557 a146 146 0 1 0 292 0 a146 146 0 1 0 -292 0"
+     },
+     {
+      "id": "rays",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "d": "M712 557 L766 557 M661.6 678.6 L699.8 716.8 M540 729 L540 783 M418.4 678.6 L380.2 716.8 M368 557 L314 557 M418.4 435.4 L380.2 397.2 M540 385 L540 331 M661.6 435.4 L699.8 397.2"
+     },
+     {
+      "id": "in0",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 0.3,
+      "d": "M110 880 L454 1336",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in1",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 0.52,
+      "d": "M300 760 L492 1312",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in2",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 0.74,
+      "d": "M780 760 L588 1312",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in3",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 0.96,
+      "d": "M970 880 L626 1336",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in4",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 1.18,
+      "d": "M1000 1150 L632 1390",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in5",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 1.4000000000000001,
+      "d": "M80 1150 L448 1390",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in6",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 1.62,
+      "d": "M200 1000 L472 1360",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "in7",
+      "kind": "path",
+      "style": "blue",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "glow": 20,
+      "start": 1.84,
+      "d": "M880 1000 L608 1360",
+      "draw": [
+       {
+        "t": 0,
+        "from": 0,
+        "to": 0
+       },
+       {
+        "t": 0.44000000000000006,
+        "from": 0.2,
+        "to": 0.75,
+        "e": "io"
+       },
+       {
+        "t": 0.8,
+        "from": 1,
+        "to": 1,
+        "e": "in"
+       }
+      ]
+     },
+     {
+      "id": "eyeline",
+      "kind": "path",
+      "style": "ink",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 10,
+      "d": "M380 1450 Q540 1330 700 1450 Q540 1570 380 1450 Z",
+      "draw": [
+       {
+        "t": 0,
+        "to": 0
+       },
+       {
+        "t": 0.5,
+        "to": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "pupil",
+      "kind": "path",
+      "style": "ink",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "fill": "#F4F6FB",
+      "start": 0.3,
+      "d": "M506 1450 a34 34 0 1 0 68 0 a34 34 0 1 0 -68 0",
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "s": 0.5
+       },
+       {
+        "t": 0.3,
+        "o": 1,
+        "s": 1,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "say",
+      "kind": "text",
+      "style": "body",
+      "text": "So blue reaches your eye\nfrom all over the sky.",
+      "start": 0.2,
+      "x": 0.5,
+      "y": 0.125,
+      "w": 0.88,
+      "h": 0.11,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "y": 0.015
+       },
+       {
+        "t": 0.4,
+        "o": 1,
+        "y": 0,
+        "e": "out"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "template": "custom",
+   "frames": 105,
+   "visual": {
+    "safe": {
+     "left": 0.06,
+     "right": 0.06,
+     "top": 0.06,
+     "bottom": 0.12
+    },
+    "styles": [
+     {
+      "id": "navy",
+      "color": "#0B1630"
+     },
+     {
+      "id": "sun",
+      "color": "#FFC857"
+     },
+     {
+      "id": "ink",
+      "color": "#F4F6FB"
+     },
+     {
+      "id": "muted",
+      "color": "#8FA3C7"
+     },
+     {
+      "id": "blue",
+      "color": "#5AB0FF"
+     },
+     {
+      "id": "sky",
+      "color": "#2F6FD6"
+     },
+     {
+      "id": "red",
+      "color": "#FF5A5A"
+     },
+     {
+      "id": "orange",
+      "color": "#FFA24C"
+     },
+     {
+      "id": "yellow",
+      "color": "#FFE066"
+     },
+     {
+      "id": "green",
+      "color": "#5DDC8C"
+     },
+     {
+      "id": "head",
+      "color": "#F4F6FB",
+      "font": "heavy",
+      "size": 132
+     },
+     {
+      "id": "body",
+      "color": "#F4F6FB",
+      "font": "bold",
+      "size": 74
+     },
+     {
+      "id": "note",
+      "color": "#DDE8FF",
+      "font": "bold",
+      "size": 62
+     }
+    ],
+    "layers": [
+     {
+      "id": "bg",
+      "kind": "rect",
+      "style": "sky",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "bleed": true,
+      "overlap": true
+     },
+     {
+      "id": "sun",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 0,
+      "glow": 28,
+      "fill": "#FFC857",
+      "d": "M394 557 a146 146 0 1 0 292 0 a146 146 0 1 0 -292 0"
+     },
+     {
+      "id": "rays",
+      "kind": "path",
+      "style": "sun",
+      "x": 0.5,
+      "y": 0.5,
+      "w": 1,
+      "h": 1,
+      "view": {
+       "w": 1080,
+       "h": 1920
+      },
+      "bleed": true,
+      "overlap": true,
+      "stroke": 12,
+      "d": "M712 557 L766 557 M661.6 678.6 L699.8 716.8 M540 729 L540 783 M418.4 678.6 L380.2 716.8 M368 557 L314 557 M418.4 435.4 L380.2 397.2 M540 385 L540 331 M661.6 435.4 L699.8 397.2"
+     },
+     {
+      "id": "answer",
+      "kind": "text",
+      "style": "head",
+      "text": "That's why\nthe sky\nis blue.",
+      "start": 0.1,
+      "x": 0.5,
+      "y": 0.635,
+      "w": 0.88,
+      "h": 0.28,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "y": 0.015
+       },
+       {
+        "t": 0.4,
+        "o": 1,
+        "y": 0,
+        "e": "out"
+       }
+      ]
+     },
+     {
+      "id": "name",
+      "kind": "text",
+      "style": "note",
+      "text": "It's called Rayleigh scattering.",
+      "start": 0.9,
+      "x": 0.5,
+      "y": 0.825,
+      "w": 0.88,
+      "h": 0.05,
+      "keys": [
+       {
+        "t": 0,
+        "o": 0,
+        "y": 0.015
+       },
+       {
+        "t": 0.4,
+        "o": 1,
+        "y": 0,
+        "e": "out"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

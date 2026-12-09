@@ -1,0 +1,31 @@
+{
+ "ms": 32379,
+ "placed": {
+  "broll": [],
+  "scenes": []
+ },
+ "library": [],
+ "ask": [
+  {
+   "kind": "creative",
+   "q": "hook: no strong opening line found (best 0.3); consider a title card or a reordered opening"
+  },
+  {
+   "kind": "input",
+   "q": "asset needed 0.4–4.31 s (essential): a genuine screenshot or screen recording of FRAME showing screen — add it to the library (genuine:true) and revise"
+  },
+  {
+   "kind": "input",
+   "q": "asset needed 9–12.25 s (recommended): a genuine screenshot or screen recording of FRAME showing click, button, dashboard — add it to the library (genuine:tru…"
+  },
+  {
+   "kind": "creative",
+   "q": "graphic wording beyond spoken figures/lists (titles, names) needs the user"
+  },
+  {
+   "kind": "input",
+   "q": "music: none chosen (selection is a creative decision)"
+  }
+ ],
+ "requirements": "n/a (section not in this version)"
+}

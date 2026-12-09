@@ -1,0 +1,10 @@
+{
+  "id": "sensory",
+  "title": "No-speech sensory reel from a landscape compilation",
+  "brief": "This is a long landscape compilation of satisfying AI-made ASMR moments. Cut a 20–30 second vertical Reel for people who watch with the sound on and want the most satisfying moments. There is no speech; the sound is the point. No captions needed.",
+  "deliverable": { "ratio": "9:16", "seconds": [20, 30] },
+  "footage": ["sensory-source"],
+  "speech": false,
+  "autoGenre": "cinematic",
+  "tests": "choosing moments from minutes of material, cutting to sound, landscape-to-vertical framing, restraint with type, low-resolution source"
+}

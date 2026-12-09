@@ -1,0 +1,72 @@
+[
+ {
+  "workflow": "agent-corrects",
+  "calls": 7,
+  "agentWrittenTok": 509,
+  "agentReadTok": 1948,
+  "ms": 15916,
+  "objectiveAfter": 0,
+  "perCall": [
+   {
+    "name": "video_import",
+    "wrote": 65,
+    "read": 60
+   },
+   {
+    "name": "video_transcribe",
+    "wrote": 71,
+    "read": 111
+   },
+   {
+    "name": "video_plan",
+    "wrote": 212,
+    "read": 613
+   },
+   {
+    "name": "video_inspect",
+    "wrote": 9,
+    "read": 650
+   },
+   {
+    "name": "video_edit",
+    "wrote": 50,
+    "read": 47
+   },
+   {
+    "name": "video_render",
+    "wrote": 93,
+    "read": 84
+   },
+   {
+    "name": "video_inspect",
+    "wrote": 9,
+    "read": 383
+   }
+  ]
+ },
+ {
+  "workflow": "frame-corrects",
+  "calls": 3,
+  "agentWrittenTok": 335,
+  "agentReadTok": 948,
+  "ms": 20960,
+  "objectiveAfter": 0,
+  "perCall": [
+   {
+    "name": "video_import",
+    "wrote": 65,
+    "read": 60
+   },
+   {
+    "name": "video_transcribe",
+    "wrote": 71,
+    "read": 111
+   },
+   {
+    "name": "video_plan",
+    "wrote": 199,
+    "read": 777
+   }
+  ]
+ }
+]

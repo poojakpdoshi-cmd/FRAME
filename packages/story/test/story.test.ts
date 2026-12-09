@@ -4,7 +4,9 @@ import { detectList, detectStat, detectStep, detectCta, storyboard, splitSentenc
 import { planTimeline } from '../src/planner.ts';
 import { TEMPLATES, getTemplate } from '../src/templates.ts';
 import type { TlWord, Word } from '../../core/src/index.ts';
-import { layout, resolveRef, duration } from '../../core/src/index.ts';
+import { layout, resolveRef, duration, timelineWords } from '../../core/src/index.ts';
+import { diagnoseScenes } from '../../motion/src/scene.ts';
+import { parseFigure, autoGraphicOps } from '../src/autographics.ts';
 
 const tw = (text: string, start = 0): TlWord[] => text.split(' ').map((w, k) => ({ w, s: start + k * 0.4, e: start + k * 0.4 + 0.3, src: 'v1', i: k, k }));
 const sent = (text: string) => splitSentences(tw(text))[0]!;
@@ -51,13 +53,34 @@ test('planner: reel template builds a complete, anchored, target-length timeline
   const { tl, summary } = planTimeline({ template: 'reel', sources: [{ id: 'v1', dur: 25, kind: 'video', words }], target: 15, title: 'AI in 15s' });
   assert.equal(tl.settings.ratio, '9:16');
   assert.ok(summary.dur <= 15 * 1.1, `dur ${summary.dur}`);
-  assert.ok(summary.gfx.icons === 1 && summary.gfx.cta === 1 && summary.gfx.title === 1, JSON.stringify(summary.gfx));
+  // #107/#132: automatic graphics are scene compositions (list, figure, CTA, title), laid out without any finding.
+  assert.ok(summary.gfx.kinetic_list === 1 && summary.gfx.stat_counter === 1 && summary.gfx.end_card === 1 && summary.gfx.kinetic_title === 1, JSON.stringify(summary.gfx));
+  assert.ok(!tl.gfx.some((g) => ['icons', 'stat', 'cta', 'title', 'keyword'].includes(g.preset)), 'no legacy automatic presets remain');
+  assert.equal(tl.scenes?.length, 4);
+  const issues = diagnoseScenes(tl, timelineWords(tl, { v1: words }), new Map()).issues;
+  assert.deepEqual(issues.map((x) => `${x.code}:${x.scene}:${x.msg}`), []);
+  const list = tl.scenes!.find((x) => x.spec.layers.some((l) => l.id.startsWith('kl')) || JSON.stringify(x.spec).includes('videos'))!;
+  assert.ok(list && typeof list.spec.at === 'number' && list.spec.at > 0 && list.spec.at + list.spec.duration <= duration(tl), 'the list is timed on the edited timeline');
+  // The legacy route is still available on request, unchanged.
+  const legacy = planTimeline({ template: 'reel', sources: [{ id: 'v1', dur: 25, kind: 'video', words }], target: 15, title: 'AI in 15s', graphicsEngine: 'legacy' });
+  assert.ok(legacy.summary.gfx.icons === 1 && legacy.summary.gfx.cta === 1 && legacy.summary.gfx.title === 1 && !legacy.tl.scenes?.length, JSON.stringify(legacy.summary.gfx));
   const placed = layout(tl);
   for (const g of tl.gfx) {
     const t = resolveRef(placed, g.ref);
     assert.ok(t !== undefined && t >= 0 && t < duration(tl), `${g.id} resolvable`);
   }
   assert.equal(tl.captions.style, 'kinetic');
+});
+
+test('automatic figures: parsed into counter values, unparseable ones keep the legacy preset with a reason', () => {
+  assert.deepEqual(parseFigure('$3.5m'), { prefix: '$', value: 3.5, unit: 'M' });
+  assert.deepEqual(parseFigure('1,200'), { prefix: '', value: 1200, unit: '' });
+  assert.deepEqual(parseFigure('90%'), { prefix: '', value: 90, unit: '%' });
+  assert.equal(parseFigure('3-5x'), undefined);
+  const r = autoGraphicOps('stat', { value: 'about ten' }, 1, 2.5, { ratio: '9:16' });
+  assert.ok('why' in r && /not a plain number/.test(r.why));
+  const ok = autoGraphicOps('stat', { value: '90%', label: 'faster' }, 'tl:14', 2.5, { ratio: '16:9' });
+  assert.ok('ops' in ok && (ok.ops[0]!.spec as { at: unknown }).at === 'tl:14', 'source references survive for plan mapping');
 });
 
 test('all templates resolve and plan without errors', () => {

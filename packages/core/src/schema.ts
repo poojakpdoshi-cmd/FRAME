@@ -1,7 +1,7 @@
 /**
  * Minimal, dependency-free schema layer (validation + defaults + JSON Schema emission).
  *
- * Why not Zod? TMEP's core is deliberately zero-dependency so the CLI and MCP server
+ * Why not Zod? FRAME's core is deliberately zero-dependency so the CLI and MCP server
  * run straight from a git clone with `node` (Node >= 22.18 strips TypeScript types).
  * We need exactly three things: validate agent input, apply defaults, and emit compact
  * JSON Schema (2020-12 subset) for MCP `inputSchema`. That fits in ~250 lines.
@@ -78,7 +78,8 @@ export function num(opts: { min?: number; max?: number; int?: boolean } = {}): S
   return new Schema<number>(json, (v, p, iss) => {
     // Agents sometimes send numbers as strings ("1.5"). Accept numeric strings.
     let n = v;
-    if (typeof n === 'string' && n.trim() !== '' && Number.isFinite(Number(n))) n = Number(n);
+    // Decimal notation only: "0x2", "1e400" or " " are not numbers here.
+    if (typeof n === 'string' && /^\s*-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/.test(n) && Number.isFinite(Number(n))) n = Number(n);
     if (typeof n !== 'number' || !Number.isFinite(n)) {
       iss.push({ path: at(p), msg: `expected number, got ${typeName(v)}` });
       return v;

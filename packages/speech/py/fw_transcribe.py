@@ -1,4 +1,4 @@
-"""faster-whisper helper for TMEP. Prints {"language":..., "words":[{"w","s","e","p"}]} on stdout.
+"""faster-whisper helper for FRAME. Prints {"language":..., "words":[{"w","s","e","p"}]} on stdout.
 
 Usage: python fw_transcribe.py audio.wav --model small [--lang en] [--prompt "..."] [--device auto]
 Requires: pip install faster-whisper   (MIT licensed; models download from the Hugging Face Hub)

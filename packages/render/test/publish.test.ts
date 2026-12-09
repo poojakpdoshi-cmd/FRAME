@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { publish } from '../src/render.ts';
 
-const dir = () => mkdtempSync(path.join(os.tmpdir(), 'tmep-publish-'));
+const dir = () => mkdtempSync(path.join(os.tmpdir(), 'frame-publish-'));
 const isValid = async (f: string) => readFileSync(f, 'utf8').startsWith('VALID');
 const never = async () => {
   throw new Error('validate must not be called');

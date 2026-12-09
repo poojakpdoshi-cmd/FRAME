@@ -18,7 +18,7 @@ import { ffmpegInfo } from '../packages/media/src/ffmpeg.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CHILD = path.join(here, 'reliability-child.ts');
-const FIX = path.join(os.tmpdir(), 'tmep-reliability-fixture');
+const FIX = path.join(os.tmpdir(), 'frame-reliability-fixture');
 let skip: string | undefined;
 
 before(async () => {
@@ -146,7 +146,7 @@ test('a dead render owner leaves a recoverable job, temporary media and workspac
 
 test('an active job seen from another process is still running', { timeout: 600_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const ctx: api.Ctx = { project: (await import('node:fs')).mkdtempSync(path.join(os.tmpdir(), 'tmep-rel-live-')), detail: 'standard' };
+  const ctx: api.Ctx = { project: (await import('node:fs')).mkdtempSync(path.join(os.tmpdir(), 'frame-rel-live-')), detail: 'standard' };
   await api.importMedia(ctx, { paths: [path.join(FIX, 'clip.mp4')] });
   await api.edit(ctx, { ops: [{ op: 'format', ratio: '9:16' }, { op: 'keep', src: 'v1', ranges: Array.from({ length: 6 }, (_, i) => [i * 0.5, i * 0.5 + 0.4]) }] });
   const started = (await api.render(ctx, { wait: 0 })) as Record<string, unknown>;
@@ -160,7 +160,7 @@ test('an active job seen from another process is still running', { timeout: 600_
 test('renders in separate processes publish the same cache keys safely; readers never see a bad entry', { timeout: 600_000 }, async (t) => {
   if (skip) return t.skip(skip);
   const fs = await import('node:fs');
-  const ctx: api.Ctx = { project: fs.mkdtempSync(path.join(os.tmpdir(), 'tmep-rel-xproc-')), detail: 'standard' };
+  const ctx: api.Ctx = { project: fs.mkdtempSync(path.join(os.tmpdir(), 'frame-rel-xproc-')), detail: 'standard' };
   await api.importMedia(ctx, { paths: [path.join(FIX, 'clip.mp4')] });
   await api.edit(ctx, { ops: [{ op: 'format', ratio: '9:16' }, { op: 'keep', src: 'v1', ranges: Array.from({ length: 6 }, (_, i) => [i * 0.5, i * 0.5 + 0.4]) }] });
   const barrier = path.join(ctx.project, 'go');

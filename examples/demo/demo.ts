@@ -1,6 +1,6 @@
 /**
  * Zero-setup demo: synthesizes a short "talking head" clip with known speech (no
- * footage or speech model needed), then runs the full TMEP flow and renders a reel.
+ * footage or speech model needed), then runs the full FRAME flow and renders a reel.
  *
  *   node examples/demo/demo.ts [output_dir]
  */
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { makeFixture } from '../../tests/fixtures.ts';
 import * as api from '../../packages/engine/src/api.ts';
 
-const out = path.resolve(process.argv[2] ?? 'tmep-demo');
+const out = path.resolve(process.argv[2] ?? 'frame-demo');
 const step = (s: string, o: unknown) => console.log(`${s.padEnd(11)} ${JSON.stringify(o)}`);
 
 const fx = await makeFixture(path.join(out, 'media'));

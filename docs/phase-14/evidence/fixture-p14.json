@@ -1,0 +1,163 @@
+{
+ "ms": 32702,
+ "clips": 6,
+ "transitions": [
+  "jcut 0.35",
+  "fade"
+ ],
+ "sfx": [],
+ "temporal": {
+  "ok": 1,
+  "id": "reel",
+  "boundaries": 5,
+  "records": [
+   {
+    "t": 3.57,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     4.35,
+     3.58
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 6.77,
+    "role": "section-change",
+    "sameShot": false,
+    "lumaDelta": 12.12,
+    "motion": [
+     4.62,
+     9.32
+    ],
+    "camera": [
+     0,
+     -0.25
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 10.97,
+    "role": "section-change",
+    "sameShot": false,
+    "lumaDelta": 17,
+    "motion": [
+     13.7,
+     3.2
+    ],
+    "camera": [
+     -0.25,
+     -0.12
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 14.2,
+    "role": "section-change",
+    "sameShot": false,
+    "lumaDelta": 99.93,
+    "motion": [
+     14.82,
+     0
+    ],
+    "camera": [
+     -0.25,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   },
+   {
+    "t": 16.43,
+    "role": "continuity",
+    "sameShot": true,
+    "lumaDelta": 0,
+    "motion": [
+     0,
+     0
+    ],
+    "camera": [
+     0,
+     0
+    ],
+    "sentenceEnd": true,
+    "speechAfter": true
+   }
+  ],
+  "transitions": [
+   {
+    "t": 3.57,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   },
+   {
+    "t": 6.77,
+    "kind": "j-cut",
+    "confidence": 0.6,
+    "reason": "a new section begins speaking at once: the voice leads the new picture in (audio bridge)",
+    "alternatives": [
+     "cut"
+    ]
+   },
+   {
+    "t": 10.97,
+    "kind": "cut",
+    "confidence": 0.7,
+    "reason": "a section change, but the budget or evidence does not motivate more than a cut",
+    "alternatives": [
+     "whip"
+    ]
+   },
+   {
+    "t": 14.2,
+    "kind": "dissolve",
+    "confidence": 0.7,
+    "reason": "a 100-level brightness jump at a section change: a short dissolve avoids a jarring flash",
+    "alternatives": [
+     "cut",
+     "fade-through-black"
+    ]
+   },
+   {
+    "t": 16.43,
+    "kind": "cut",
+    "confidence": 0.8,
+    "reason": "continuous material (same shot, or a cut inside a sentence): a clean cut keeps continuity",
+    "alternatives": [
+     "dissolve"
+    ]
+   }
+  ],
+  "cues": [],
+  "cueSkips": []
+ },
+ "ask": [
+  {
+   "kind": "creative",
+   "q": "hook: no strong opening line found (best 0.15); consider a title card or a reordered opening"
+  },
+  {
+   "kind": "creative",
+   "q": "graphic wording beyond spoken figures/lists (titles, names) needs the user"
+  },
+  {
+   "kind": "input",
+   "q": "music: none chosen (selection is a creative decision)"
+  }
+ ],
+ "findings": [
+  "colour-clipping"
+ ]
+}

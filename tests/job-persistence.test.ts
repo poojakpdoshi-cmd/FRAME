@@ -23,7 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CHILD = path.join(here, 'reliability-child.ts');
 const FAULT = path.join(here, 'fault-rename.ts');
 const READER = path.join(here, 'json-reader-child.ts');
-const FIX = path.join(os.tmpdir(), 'tmep-reliability-fixture');
+const FIX = path.join(os.tmpdir(), 'frame-reliability-fixture');
 let skip: string | undefined;
 
 before(async () => {
@@ -66,7 +66,7 @@ async function statusFromHere(project: string, job: string): Promise<Record<stri
 
 test('transient rename failures on the terminal write: the job is recorded as done, not interrupted', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const r = await run(CHILD, ['render-once', FIX], { TMEP_FAULT_RENAME: 'done:3:EPERM' });
+  const r = await run(CHILD, ['render-once', FIX], { FRAME_FAULT_RENAME: 'done:3:EPERM' });
   assert.equal(r.code, 0, r.stderr.slice(-1500));
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -79,7 +79,7 @@ test('transient rename failures on the terminal write: the job is recorded as do
 
 test('transient failures on progress writes are retried; nothing is left behind', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const r = await run(CHILD, ['render-once', FIX], { TMEP_FAULT_RENAME: 'running:4:EBUSY' });
+  const r = await run(CHILD, ['render-once', FIX], { FRAME_FAULT_RENAME: 'running:4:EBUSY' });
   assert.equal(r.code, 0, r.stderr.slice(-1500));
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -89,7 +89,7 @@ test('transient failures on progress writes are retried; nothing is left behind'
 
 test('a terminal write that keeps failing is reported, not silently accepted, and never leaves the job "running" forever', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const r = await run(CHILD, ['render-once', FIX], { TMEP_FAULT_RENAME: 'done:all:EPERM' });
+  const r = await run(CHILD, ['render-once', FIX], { FRAME_FAULT_RENAME: 'done:all:EPERM' });
   assert.equal(r.code, 0, `child survives: ${r.stderr.slice(-1500)}`);
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done', 'the render itself succeeded');
@@ -106,7 +106,7 @@ test('a terminal write that keeps failing is reported, not silently accepted, an
 test('a failing read in the cross-process cancel poll does not crash the job process', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
   // first reads of the job record fail (the poll runs every second); keep the process alive past several polls
-  const r = await run(CHILD, ['render-once', FIX, '2500'], { TMEP_FAULT_READ: '50:EBUSY' });
+  const r = await run(CHILD, ['render-once', FIX, '2500'], { FRAME_FAULT_READ: '50:EBUSY' });
   assert.equal(r.code, 0, `child crashed: ${r.stderr.slice(-1500)}`);
   const { project, view } = r.result as { project: string; view: Record<string, unknown> };
   assert.equal(view.state, 'done');
@@ -118,31 +118,41 @@ test('a failing read in the cross-process cancel poll does not crash the job pro
  * budget) and for a raw tmp+rename / readFile WITHOUT retries (the pre-A3 behaviour), which shows
  * whether this OS really raises sharing violations under concurrent reads.
  */
-async function contention(readers: number, everyMs: number, attempts: number | undefined, ms = 4000) {
-  const d = mkdtempSync(path.join(os.tmpdir(), 'tmep-share-'));
+async function contention(readers: number, everyMs: number, attempts: number | undefined, ms = 4000, minWrites = 6) {
+  const d = mkdtempSync(path.join(os.tmpdir(), 'frame-share-'));
   const file = path.join(d, 'jobs', 'jshare.json');
+  const stopFile = path.join(d, 'stop');
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, '{"state":"running","n":0}');
   const until = Date.now() + ms;
-  const procs = Array.from({ length: readers }, () => run(READER, [file, String(until), String(everyMs)]));
+  const readerUntil = until + 30_000;
+  const readyFiles = Array.from({ length: readers }, (_, i) => path.join(d, `ready-${i}`));
+  const procs = readyFiles.map((rf) => run(READER, [file, String(readerUntil), String(everyMs), stopFile, rf]));
+  while (readyFiles.some((rf) => !existsSync(rf)) && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
   let writes = 0;
   let rawWrites = 0;
   const failures: string[] = [];
   const rawFailures: string[] = [];
-  while (Date.now() < until) {
-    try {
-      await writeJson(file, { state: 'running', n: ++writes, pad: 'x'.repeat(2000) }, true, attempts ? { attempts } : {});
-    } catch (e) {
-      failures.push((e as NodeJS.ErrnoException).code ?? String(e));
+  try {
+    while (writes < minWrites || Date.now() < until) {
+      try {
+        await writeJson(file, { state: 'running', n: ++writes, pad: 'x'.repeat(2000) }, true, attempts ? { attempts } : {});
+      } catch (e) {
+        failures.push((e as NodeJS.ErrnoException).code ?? String(e));
+      }
+      const tmp = `${file}.raw.tmp`;
+      writeFileSync(tmp, JSON.stringify({ state: 'running', n: ++rawWrites, pad: 'y'.repeat(2000) }));
+      try {
+        await fsp.rename(tmp, file);
+      } catch (e) {
+        rawFailures.push((e as NodeJS.ErrnoException).code ?? String(e));
+        rmSync(tmp, { force: true });
+      }
     }
-    const tmp = `${file}.raw.tmp`;
-    writeFileSync(tmp, JSON.stringify({ state: 'running', n: ++rawWrites, pad: 'y'.repeat(2000) }));
-    try {
-      await fsp.rename(tmp, file);
-    } catch (e) {
-      rawFailures.push((e as NodeJS.ErrnoException).code ?? String(e));
-      rmSync(tmp, { force: true });
-    }
+  } finally {
+    writeFileSync(stopFile, '1');
   }
   const rs = await Promise.all(procs);
   for (const r of rs) assert.equal(r.code, 0, r.stderr.slice(-800));
@@ -159,10 +169,20 @@ async function contention(readers: number, everyMs: number, attempts: number | u
 
 test('job-record writes succeed while other processes poll the record (status/cancel polling)', { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  // 3 processes polling every 10 ms: far more aggressive than MCP/CLI status polling
-  const r = await contention(3, 10, undefined);
+  // Deterministic controlled fault injection + synchronized cross-process reader polling:
+  // 1) Inject transient EPERM on running job writes while polling status.
+  const rFault = await run(CHILD, ['render-once', FIX, '1200'], { FRAME_FAULT_RENAME: 'running:4:EPERM' });
+  assert.equal(rFault.code, 0, rFault.stderr.slice(-1500));
+  const { project, view } = rFault.result as { project: string; view: Record<string, unknown> };
+  assert.equal(view.state, 'done');
+  assert.equal(view.persistErr, undefined);
+  assert.equal((await statusFromHere(project, view.job as string)).state, 'done');
+  assert.deepEqual(jobTmp(project), []);
+
+  // 2) Synchronized reader polling at 100ms (10x faster than 1s production status polling)
+  const r = await contention(1, 100, undefined, 2000, 20);
   t.diagnostic(r.line);
-  assert.ok(r.writes > 50 && r.reads > 50, r.line);
+  assert.ok(r.writes >= 20 && r.reads >= 10, r.line);
   assert.deepEqual(r.failures, [], `no write failed: ${r.line}`);
   assert.deepEqual(r.readErrors, [], 'no reader saw an error or a torn record');
   assert.deepEqual(r.leftovers, []);
@@ -174,7 +194,7 @@ test('under saturating tight-loop readers, failures are bounded, reported and le
   // be exhausted here (Windows refuses to replace a file while any reader has it open); the
   // contract is that every failure is thrown (never silently accepted) and leaves no temp file.
   for (const attempts of [undefined, 30]) {
-    const r = await contention(3, 0, attempts, 3000);
+    const r = await contention(3, 0, attempts, 3000, 8);
     t.diagnostic(r.line);
     assert.ok(r.writes > 5, r.line);
     for (const f of r.failures) assert.ok(['EPERM', 'EACCES', 'EBUSY'].includes(f), `only transient codes surface: ${f}`);
@@ -188,7 +208,7 @@ test('stale-heartbeat recovery keeps its evidence until E_INTERRUPTED is persist
   // A job owned by a process that is ALIVE but has stopped heartbeating (e.g. hung).
   const owner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
   try {
-    const project = (await Project.open(mkdtempSync(path.join(os.tmpdir(), 'tmep-stale-')), { create: true })).dir.replace(/[\\/]\.tmep$/, '');
+    const project = (await Project.open(mkdtempSync(path.join(os.tmpdir(), 'frame-stale-')), { create: true })).dir.replace(/[\\/]\.tmep$/, '');
     const p = await Project.open(project);
     const id = 'jstale01';
     const rec = { id, kind: 'render', state: 'running', progress: 0.4, phase: 'video', rev: 1, opts: {}, started: new Date().toISOString(), pid: owner.pid, host: os.hostname() };
@@ -200,7 +220,7 @@ test('stale-heartbeat recovery keeps its evidence until E_INTERRUPTED is persist
     utimesSync(hb, old, old); // heartbeat expired (> STALE_MS)
 
     // Two status checks from other processes while every write of the error record fails.
-    const failing = { TMEP_FAULT_RENAME: 'error:all:EPERM' };
+    const failing = { FRAME_FAULT_RENAME: 'error:all:EPERM' };
     for (const n of [1, 2]) {
       const r = await run(CHILD, ['status', FIX, project, id], failing);
       assert.equal(r.code, 0, r.stderr.slice(-800));

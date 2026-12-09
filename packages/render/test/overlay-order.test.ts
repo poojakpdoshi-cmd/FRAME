@@ -56,7 +56,7 @@ test('explicit graphics z isolates a preset even without any fx; unlayered prese
 });
 
 test('64px FFmpeg: graphic visibly moves behind b-roll when z is lowered', { skip: !hasSubtitles }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmep-zorder-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frame-zorder-'));
   try {
     for (const c of ['blue', 'red']) {
       const p = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=' + c + ':s=64x64:r=10:d=1', '-c:v', 'ffv1', path.join(dir, c + '.mkv')]);

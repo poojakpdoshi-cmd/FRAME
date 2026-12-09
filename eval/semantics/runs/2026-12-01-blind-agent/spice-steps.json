@@ -1,0 +1,44 @@
+{
+ "schema": "frame.understanding/1",
+ "segments": [
+  {
+   "id": "g1",
+   "purpose": {
+    "label": "list",
+    "confidence": 0.85,
+    "evidence": [
+     "sequenced steps: first, then, then"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Toast, grind, then stir the seeds into the oil",
+    "emphasis": [
+     "toast",
+     "grind",
+     "stir"
+    ],
+    "confidence": 0.8
+   }
+  },
+  {
+   "id": "g2",
+   "purpose": {
+    "label": "statement",
+    "confidence": 0.6,
+    "evidence": [
+     "sensory tip completing the process"
+    ]
+   },
+   "meaning": {
+    "takeaway": "Use smell to judge doneness",
+    "dependsOn": [
+     "g1"
+    ],
+    "emphasis": [
+     "smell"
+    ],
+    "confidence": 0.65
+   }
+  }
+ ]
+}

@@ -35,7 +35,7 @@ flowchart LR
 | `render` | unit planning, FFmpeg graph builders, audio mix, SFX synthesis, orchestration, jobs | `graph.ts`, `render.ts`, `jobs.ts`, `sfx.ts` |
 | `engine` | the API used by MCP and CLI | `api.ts` |
 | `mcp` | MCP stdio server and tool definitions | `server.ts`, `tools.ts` |
-| `cli` | `tmep` command | `main.ts` |
+| `cli` | `frame` command | `main.ts` |
 
 Packages import each other by relative path and run as TypeScript directly (Node >= 22.18 type
 stripping), so a clone works with no build or install step. Runtime dependencies: **none**

@@ -1,0 +1,22 @@
+/** Phase 13 vs Phase 14 on identical inputs (synthetic multi-shot fixture). node bench/phase14/compare.ts --root <tree> --dir <work> */
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { buildFixture, words } from './fixture.ts';
+const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1]! : ''; };
+const root = path.resolve(arg('--root')), dir = path.resolve(arg('--dir'));
+const api = await import(pathToFileURL(path.join(root, 'packages/engine/src/api.ts')).href);
+const { produce } = await import(pathToFileURL(path.join(root, 'packages/engine/src/production.ts')).href);
+const { ffmpeg } = await import(pathToFileURL(path.join(root, 'packages/media/src/ffmpeg.ts')).href);
+fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+const ctx = { project: dir, detail: 'minimal' };
+const src = await buildFixture(path.join(dir, 'src'), ffmpeg);
+await api.importMedia(ctx, { paths: [src] });
+fs.writeFileSync(path.join(dir, 'w.json'), JSON.stringify({ words: words() })); await api.transcribe(ctx, { asset: 'v1', file: path.join(dir, 'w.json') });
+const t0 = Date.now();
+const r = await produce(ctx, { action: 'start', id: 'reel', asset: 'v1', genre: 'informative', constraints: { ratio: '16:9' }, until: 'final' });
+const ms = Date.now() - t0;
+const tl = await (await api.openProject(dir, false)).timeline();
+const temporal = await produce(ctx, { action: 'status', id: 'reel', section: 'temporal' }).catch(() => ({ n: 'section not in this version' }));
+const q = await api.inspect(ctx, { what: 'qa', file: path.join(dir, 'renders', 'reel.mp4') });
+console.log(JSON.stringify({ ms, clips: tl.clips.length, transitions: tl.clips.map((c: any) => c.trans?.type ?? (c.jcut ? `jcut ${c.jcut}` : c.lcut ? `lcut ${c.lcut}` : null)).filter(Boolean), sfx: tl.sfx.map((s: any) => s.kind), temporal, ask: (r as any).ask, findings: (q as any).findings.map((f: any) => `${f.code}`) }, null, 1));

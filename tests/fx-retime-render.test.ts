@@ -32,13 +32,13 @@ before(async () => {
     skip = 'ffmpeg not installed';
   }
   if (skip) return;
-  SRC = path.join(mkdtempSync(path.join(os.tmpdir(), 'tmep-retime-src-')), 'src.mp4');
+  SRC = path.join(mkdtempSync(path.join(os.tmpdir(), 'frame-retime-src-')), 'src.mp4');
   const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=4', '-f', 'lavfi', '-i', 'sine=f=440:d=4:sample_rate=48000', '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', SRC]);
   assert.equal(r.status, 0, r.stderr.toString());
 });
 
 async function render(ops: unknown[]): Promise<Buffer[]> {
-  const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'tmep-retime-')), detail: 'standard' };
+  const ctx: api.Ctx = { project: mkdtempSync(path.join(os.tmpdir(), 'frame-retime-')), detail: 'standard' };
   await api.importMedia(ctx, { paths: [SRC] });
   await api.edit(ctx, { ops: [{ op: 'format', ratio: '9:16' }, { op: 'keep', src: 'v1', ranges: [[0, 4], [0, 4]] }, ...ops] });
   const r = (await api.render(ctx, { preview: true, wait: 300 })) as Record<string, unknown>;

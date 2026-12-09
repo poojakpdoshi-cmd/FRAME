@@ -1,0 +1,65 @@
+{
+ "mainSeconds": 280,
+ "sourceSeconds": 6,
+ "fixtureMs": 90278,
+ "productionMs": 271919,
+ "outputSeconds": 24.2,
+ "chapters": 5,
+ "stages": {
+  "ingest": 1,
+  "intelligence": 0,
+  "brief": 3,
+  "strategy": 3865,
+  "roughcut": 30,
+  "assets": 1,
+  "motion": 3,
+  "fine": 11,
+  "finish": 1,
+  "preview": 28233,
+  "inspect": 34708,
+  "correct": 33507,
+  "final": 157349
+ },
+ "final": {
+  "file": "renders/lf.mp4",
+  "seconds": 157.3,
+  "units": 53,
+  "unitsCached": 0
+ },
+ "revision": {
+  "dropped": "c3",
+  "ms": 42559,
+  "recomputed": [
+   "strategy",
+   "roughcut",
+   "assets",
+   "motion",
+   "fine",
+   "finish",
+   "preview",
+   "inspect",
+   "correct",
+   "final"
+  ],
+  "final": {
+   "file": "renders/lf.mp4",
+   "seconds": 29.1,
+   "units": 5,
+   "unitsCached": 1
+  },
+  "preview": {
+   "file": "renders/lf-preview.mp4",
+   "seconds": 3,
+   "units": 5,
+   "unitsCached": 1
+  }
+ },
+ "payloadBytes": {
+  "statusMinimal": 484,
+  "chapters": 1863,
+  "selection": 306,
+  "sources": 1565,
+  "longform": 78
+ },
+ "diskMB": 240
+}

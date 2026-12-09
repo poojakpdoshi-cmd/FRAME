@@ -1,0 +1,53 @@
+{
+ "requirements": [
+  {
+   "id": "r-o1",
+   "status": "acquired",
+   "asset": "L1",
+   "attempts": [
+    {
+     "at": "2026-11-29T13:51:22.627Z",
+     "via": "browser-capture",
+     "result": "acquired L1"
+    }
+   ]
+  },
+  {
+   "id": "r-o3",
+   "status": "acquired",
+   "asset": "L2",
+   "attempts": [
+    {
+     "at": "2026-11-29T13:51:22.865Z",
+     "via": "browser-capture",
+     "result": "the captured page does not show button, dashboard"
+    },
+    {
+     "at": "2026-11-29T13:51:23.417Z",
+     "via": "agent",
+     "result": "blank capture (luma σ 0.0)"
+    },
+    {
+     "at": "2026-11-29T13:51:23.808Z",
+     "via": "agent",
+     "result": "acquired L2"
+    }
+   ]
+  }
+ ],
+ "stagesMs": {
+  "ingest": 1,
+  "intelligence": 0,
+  "brief": 3,
+  "strategy": 3,
+  "roughcut": 9,
+  "assets": 140,
+  "motion": 1,
+  "fine": 12,
+  "finish": 10,
+  "preview": 7498,
+  "inspect": 2613,
+  "correct": 2607,
+  "final": 35652
+ }
+}

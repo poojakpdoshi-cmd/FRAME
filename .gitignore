@@ -7,3 +7,10 @@ transcripts/
 .DS_Store
 Thumbs.db
 examples/voiceover-reel/output/work/
+examples/phase-2-demos/out/
+examples/phase-3-demos/out/
+eval/pilot/out/
+
+# Blind evaluation: local footage paths and run outputs
+eval/blind/footage.local.json
+eval/blind/out/

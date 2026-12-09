@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { ease, EASES, sampleKeys, parseKeys, parsePoints, presetKeys, fxSummary, shiftFx, type FxMask, type FxTransform, type Effect } from '../src/effects.ts';
 import { emptyTimeline, newClip, type Clip } from '../src/timeline.ts';
 import { applyOps } from '../src/ops.ts';
-import { TmepError } from '../src/errors.ts';
+import { FrameError } from '../src/errors.ts';
 
 const ctx = () => ({ transcripts: {}, assets: { v1: { dur: 10, kind: 'video' } } });
-const isInput = (e: unknown) => e instanceof TmepError && e.code === 'E_INPUT';
+const isInput = (e: unknown) => e instanceof FrameError && e.code === 'E_INPUT';
 
 test('easings hit their endpoints and stay monotone where expected', () => {
   for (const e of EASES) {

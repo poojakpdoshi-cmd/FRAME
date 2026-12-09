@@ -11,9 +11,13 @@
  *   <root>/.tmep/jobs/<id>.json      render job state (progress, result, errors)
  *   <root>/renders/                  user-facing outputs
  */
-import { promises as fsp, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { promises as fsp, openSync, closeSync, unlinkSync, statSync, writeSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { TmepError } from './errors.ts';
+import { hostname } from 'node:os';
+import { assertSafeId } from './security.ts';
+import { FrameError } from './errors.ts';
 import { readJsonOr, writeJson, readJson, exists } from './util.ts';
 import type { Timeline } from './timeline.ts';
 
@@ -78,7 +82,7 @@ export class Project {
     const p = new Project(abs);
     const has = await exists(p.manifestPath);
     if (!has) {
-      if (!opts.create) throw new TmepError('E_STATE', `no TMEP project at ${abs}`, 'create one with `tmep init` or pass create:true');
+      if (!opts.create) throw new FrameError('E_STATE', `no FRAME project at ${abs}`, 'create one with `frame init` or pass create:true');
       await fsp.mkdir(path.join(p.dir, 'revs'), { recursive: true });
       await fsp.mkdir(path.join(abs, 'renders'), { recursive: true });
       const m: Manifest = { v: 1, name: opts.name ?? path.basename(abs), created: new Date().toISOString(), head: 0, revs: 0, redo: [] };
@@ -99,7 +103,7 @@ export class Project {
     return path.join(this.dir, 'work', ...parts);
   }
   jobPath(id: string): string {
-    return path.join(this.dir, 'jobs', `${id}.json`);
+    return path.join(this.dir, 'jobs', `${assertSafeId(id, 'job id')}.json`);
   }
   rendersPath(...parts: string[]): string {
     return path.join(this.root, 'renders', ...parts);
@@ -109,29 +113,59 @@ export class Project {
     return readJson<Manifest>(this.manifestPath);
   }
 
-  /** Cross-process lock (CLI and MCP server may touch the same project). */
+  private static readonly lockContext = new AsyncLocalStorage<Set<string>>();
+
+  /** Cross-process lock (CLI and MCP server may touch the same project). Reentrant in-process. */
   async withLock<T>(fn: () => Promise<T>): Promise<T> {
+    const held = Project.lockContext.getStore();
+    if (held?.has(this.dir)) return fn();
+
     const lock = path.join(this.dir, 'lock');
+    const token = `${process.pid}:${randomUUID()}:${hostname()}`;
     const deadline = Date.now() + 15000;
     for (;;) {
       try {
-        closeSync(openSync(lock, 'wx'));
+        const fd = openSync(lock, 'wx');
+        try {
+          writeSync(fd, token);
+        } finally {
+          closeSync(fd);
+        }
         break;
       } catch {
         try {
-          if (Date.now() - statSync(lock).mtimeMs > 60000) unlinkSync(lock); // stale lock
+          const st = statSync(lock);
+          // A lock whose owner process is gone (same host) is stale now, not after 60 s.
+          const content0 = readFileSync(lock, 'utf8');
+          const [pidStr, , host] = content0.split(':');
+          const pid = Number(pidStr);
+          const sameHost = host === undefined || host === hostname();
+          let dead = false;
+          if (sameHost && Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+            try { process.kill(pid, 0); } catch (e) { dead = (e as NodeJS.ErrnoException).code === 'ESRCH'; }
+          }
+          // An empty lock means its creator died between create and write (owners write at once).
+          const emptyStale = content0 === '' && Date.now() - st.mtimeMs > 2000;
+          if (dead || emptyStale || Date.now() - st.mtimeMs > 60000) {
+            const content = readFileSync(lock, 'utf8');
+            if (statSync(lock).mtimeMs === st.mtimeMs && readFileSync(lock, 'utf8') === content) {
+              unlinkSync(lock); // stale lock
+            }
+          }
         } catch {
           /* raced */
         }
-        if (Date.now() > deadline) throw new TmepError('E_STATE', 'project is locked by another process');
+        if (Date.now() > deadline) throw new FrameError('E_STATE', `project is locked by another process (${(() => { try { return `pid ${readFileSync(lock, 'utf8').split(':')[0]}`; } catch { return 'unknown owner'; } })()})`, 'a lock held by a crashed process on this machine is reclaimed automatically; otherwise wait for the other edit to finish');
         await new Promise((r) => setTimeout(r, 40));
       }
     }
+    const nextHeld = new Set(held ?? []);
+    nextHeld.add(this.dir);
     try {
-      return await fn();
+      return await Project.lockContext.run(nextHeld, fn);
     } finally {
       try {
-        unlinkSync(lock);
+        if (readFileSync(lock, 'utf8') === token) unlinkSync(lock);
       } catch {
         /* ignore */
       }
@@ -152,7 +186,7 @@ export class Project {
     const a = db.assets[id];
     if (!a) {
       const known = Object.keys(db.assets);
-      throw new TmepError('E_NOT_FOUND', `asset ${id} not found`, known.length ? `known: ${known.slice(0, 10).join(',')}` : 'import media first');
+      throw new FrameError('E_NOT_FOUND', `asset ${id} not found`, known.length ? `known: ${known.slice(0, 10).join(',')}` : 'import media first');
     }
     return a;
   }
@@ -183,7 +217,7 @@ export class Project {
     return this.withLock(async () => {
       const db = await this.assetDb();
       const a = db.assets[id];
-      if (!a) throw new TmepError('E_NOT_FOUND', `asset ${id} not found`);
+      if (!a) throw new FrameError('E_NOT_FOUND', `asset ${id} not found`);
       Object.assign(a, patch);
       await writeJson(path.join(this.dir, 'assets.json'), db);
       return a;
@@ -198,8 +232,11 @@ export class Project {
   async revision(rev?: number): Promise<Revision> {
     const m = await this.manifest();
     const r = rev ?? m.head;
-    if (r === 0) throw new TmepError('E_STATE', 'project has no timeline yet', 'run video_plan (or `tmep plan`) or add clips with video_edit');
-    if (r < 0 || r > m.revs) throw new TmepError('E_NOT_FOUND', `revision ${r} not found (head ${m.head})`);
+    if (typeof r !== 'number' || !Number.isInteger(r) || r < 0) {
+      throw new FrameError('E_INPUT', `invalid revision "${String(rev)}"`, 'revision must be a non-negative integer');
+    }
+    if (r === 0) throw new FrameError('E_STATE', 'project has no timeline yet', 'run video_plan (or `frame plan`) or add clips with video_edit');
+    if (r > m.revs) throw new FrameError('E_NOT_FOUND', `revision ${r} not found (head ${m.head})`);
     return readJson<Revision>(this.revPath(r));
   }
 
@@ -250,9 +287,12 @@ export class Project {
   }
 
   async checkout(rev: number): Promise<number> {
+    if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 0) {
+      throw new FrameError('E_INPUT', `invalid revision "${String(rev)}"`, 'revision must be a non-negative integer');
+    }
     return this.withLock(async () => {
       const m = await this.manifest();
-      if (rev < 0 || rev > m.revs) throw new TmepError('E_NOT_FOUND', `revision ${rev} not found`);
+      if (rev > m.revs) throw new FrameError('E_NOT_FOUND', `revision ${rev} not found`);
       m.head = rev;
       m.redo = [];
       await writeJson(this.manifestPath, m);

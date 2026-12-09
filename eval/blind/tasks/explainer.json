@@ -1,0 +1,10 @@
+{
+  "id": "explainer",
+  "title": "Talking-head explainer from raw phone takes",
+  "brief": "These are my raw phone takes for an Instagram Reel, talking to camera. Turn them into the best 30–45 second vertical Reel you can: keep my message and my voice, drop the false starts and repeats, and make it work for people watching with the sound off. Don't add facts I didn't say.",
+  "deliverable": { "ratio": "9:16", "seconds": [30, 45] },
+  "footage": ["explainer-1", "explainer-2", "explainer-3", "explainer-4", "explainer-5"],
+  "speech": true,
+  "autoGenre": "informative",
+  "tests": "finding the story in unordered takes, choosing between retakes, captions, emphasis without decoration, soft low-resolution source"
+}

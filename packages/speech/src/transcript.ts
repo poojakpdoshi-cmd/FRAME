@@ -3,7 +3,7 @@
  * All engines are reduced to: words [{w, s, e, p?}] in source seconds.
  */
 import type { Word } from '../../core/src/index.ts';
-import { TmepError, r2 } from '../../core/src/index.ts';
+import { FrameError, r2 } from '../../core/src/index.ts';
 
 export interface Transcript {
   v: 1;
@@ -18,7 +18,7 @@ export interface Transcript {
 
 export function makeTranscript(engine: string, lang: string, words: Word[], extra: { model?: string; approx?: boolean } = {}): Transcript {
   if (words.some(w => !Number.isFinite(w.s) || !Number.isFinite(w.e) || w.s < 0 || w.e <= w.s))
-    throw new TmepError('E_INPUT', 'transcript contains invalid word timestamps');
+    throw new FrameError('E_INPUT', 'transcript contains invalid word timestamps');
   const clean = words
     .map((w) => ({ ...w, w: w.w.trim(), s: r2(w.s, 3), e: r2(Math.max(w.e, w.s + 0.01), 3) }))
     .filter((w) => w.w.length > 0)
@@ -26,7 +26,7 @@ export function makeTranscript(engine: string, lang: string, words: Word[], extr
   // Enforce monotonic, non-overlapping word times (engines occasionally overlap).
   for (let i = 1; i < clean.length; i++) {
     const prev = clean[i - 1]!;
-    if (clean[i]!.s <= prev.s) throw new TmepError('E_INPUT', 'transcript contains simultaneous word starts; realignment required');
+    if (clean[i]!.s <= prev.s) throw new FrameError('E_INPUT', 'transcript contains simultaneous word starts; realignment required');
     if (clean[i]!.s < prev.e) prev.e = clean[i]!.s;
   }
   return { v: 1, engine, model: extra.model, lang, approx: extra.approx ?? false, words: clean, createdAt: new Date().toISOString() };
@@ -53,20 +53,29 @@ interface WcppJson {
  * a space begin a new word; other tokens are sub-word continuations. Special tokens like
  * "[_BEG_]" / "[_TT_123]" are skipped. Falls back to proportional timing per segment when
  * tokens are absent (marks transcript approx).
+ *
+ * Pass the file as a Buffer. whisper.cpp writes each token's raw bytes, and one character of Devanagari, Gujarati,
+ * Tamil, Chinese… (2–4 bytes in UTF-8) often spans two tokens; decoding each token on its own turns both halves into
+ * U+FFFD. From a Buffer, token texts stay bytes (latin1) until a word is complete, then decode once. Only ASCII
+ * whitespace separates words there: 0xA0 is a UTF-8 continuation byte, not a space.
  */
-export function parseWhisperCppJson(json: string | WcppJson): { lang: string; words: Word[]; approx: boolean } {
-  const j: WcppJson = typeof json === 'string' ? JSON.parse(json) : json;
-  if (!Array.isArray(j.transcription)) throw new TmepError('E_ENGINE_FAILED', 'whisper.cpp JSON has no transcription array');
+export function parseWhisperCppJson(json: string | Buffer | WcppJson): { lang: string; words: Word[]; approx: boolean } {
+  const raw = Buffer.isBuffer(json);
+  const j: WcppJson = raw ? JSON.parse(json.toString('latin1')) : typeof json === 'string' ? JSON.parse(json) : json;
+  const dec = (s: string) => (raw && !/[^\x00-\xff]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s);
+  const atrim = (s: string) => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  if (!Array.isArray(j.transcription)) throw new FrameError('E_ENGINE_FAILED', 'whisper.cpp JSON has no transcription array');
   const words: Word[] = [];
   let approx = false;
   for (const seg of j.transcription) {
-    const toks = (seg.tokens ?? []).filter((t) => !/^\s*\[_[A-Z]+_?\d*\]\s*$/.test(t.text) && !/^\s*\[_/.test(t.text) && t.offsets);
+    const toks = (seg.tokens ?? []).filter((t) => !/^[ \t\r\n]*\[_[A-Z]+_?\d*\][ \t\r\n]*$/.test(t.text) && !/^[ \t\r\n]*\[_/.test(t.text) && t.offsets);
     const segment: Word[] = [];
     if (toks.length) {
       let cur: Word | undefined;
       const probs: number[] = [];
       const flush = () => {
-        if (cur && cur.w.trim()) {
+        if (cur) cur.w = atrim(dec(cur.w));
+        if (cur && cur.w) {
           if (probs.length) cur.p = r2(probs.reduce((a, b) => a + b, 0) / probs.length, 3);
           segment.push(cur);
         }
@@ -75,13 +84,13 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
       for (const t of toks) {
         const s = t.offsets!.from / 1000;
         const e = t.offsets!.to / 1000;
-        const startsWord = /^\s/.test(t.text) || !cur;
-        const isPunct = /^[.,!?;:%)"'\]]+$/.test(t.text.trim());
+        const startsWord = /^[ \t\r\n]/.test(t.text) || !cur;
+        const isPunct = /^[.,!?;:%)"'\]]+$/.test(atrim(t.text));
         if (startsWord && !isPunct) {
           flush();
-          cur = { w: t.text.trim(), s, e };
+          cur = { w: atrim(t.text), s, e };
         } else if (cur) {
-          cur.w += t.text.trim();
+          cur.w += atrim(t.text);
           cur.e = Math.max(cur.e, e);
         }
         if (typeof t.p === 'number') probs.push(t.p);
@@ -90,29 +99,49 @@ export function parseWhisperCppJson(json: string | WcppJson): { lang: string; wo
     }
     if (segment.length && segment.every((w, i) => Number.isFinite(w.s) && Number.isFinite(w.e) &&
         w.s >= 0 && w.e >= w.s && w.s > (segment[i - 1]?.s ?? words.at(-1)?.s ?? -1))) {
-      for (const w of segment) {
-        // A quantized token can be zero-length even when its start is usable.
-        if (w.e === w.s) { w.e = w.s + .01; approx = true; }
-        words.push(w);
-      }
-    } else if (seg.text.trim()) {
+      // A quantized token can be zero-length even though its start is measured: give it a short end, up to the next
+      // word. A few such tokens ("If", "you") do not make word timing approximate; more than half of a segment being
+      // zero-length does (the timing is then no better than a segment spread).
+      let zero = 0;
+      segment.forEach((w, i) => { if (w.e === w.s) { zero++; w.e = r2(Math.min(w.s + 0.12, segment[i + 1]?.s ?? w.s + 0.12), 3); if (w.e <= w.s) w.e = w.s + 0.01; } });
+      if (zero > Math.max(1, segment.length * 0.5)) approx = true;
+      words.push(...segment);
+    } else if (atrim(dec(seg.text))) {
+      const rawFrom = (seg.offsets?.from ?? 0) / 1000;
+      const rawTo = (seg.offsets?.to ?? 0) / 1000;
+      // Skip zero-span or negative-span segments (real whisper.cpp hallucinates these on noisy/ambient spans)
+      if (!Number.isFinite(rawFrom) || !Number.isFinite(rawTo) || rawFrom < 0 || rawTo <= rawFrom) continue;
+      const minStart = words.length ? r2(words.at(-1)!.e + 0.005, 3) : 0;
+      const segFrom = Math.max(rawFrom, minStart);
+      if (rawTo <= segFrom + 0.02) continue;
       approx = true;
-      words.push(...spreadWords(seg.text, seg.offsets.from / 1000, seg.offsets.to / 1000));
+      words.push(...spreadWords(dec(seg.text), segFrom, rawTo));
     }
+  }
+  // Ensure strict monotonic start/end invariants for makeTranscript even on quantized boundaries.
+  for (let i = 1; i < words.length; i++) {
+    const prev = words[i - 1]!;
+    const cur = words[i]!;
+    if (cur.s <= prev.s) cur.s = r2(prev.s + 0.01, 3);
+    if (cur.e <= cur.s) cur.e = r2(cur.s + 0.01, 3);
   }
   return { lang: j.result?.language ?? 'und', words, approx };
 }
 
 /** Proportional word timing by character length (used only when no usable word times exist). */
 export function spreadWords(text: string, s: number, e: number): Word[] {
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) return [];
   const toks = text.trim().split(/\s+/).filter(Boolean);
+  if (!toks.length) return [];
   const total = toks.reduce((a, t) => a + t.length + 1, 0);
   const out: Word[] = [];
   let cur = s;
   for (const t of toks) {
     const d = ((e - s) * (t.length + 1)) / total;
-    out.push({ w: t, s: cur, e: cur + d * 0.92 });
-    cur += d;
+    const wStart = cur;
+    const wEnd = Math.max(wStart + 0.01, cur + d * 0.92);
+    out.push({ w: t, s: wStart, e: wEnd });
+    cur += Math.max(0.01, d);
   }
   return out;
 }
@@ -120,14 +149,14 @@ export function spreadWords(text: string, s: number, e: number): Word[] {
 // ---------- faster-whisper helper output ----------
 export function parseFasterWhisperJson(json: string): { lang: string; words: Word[] } {
   const j = JSON.parse(json) as { language?: string; words?: { w: string; s: number; e: number; p?: number }[] };
-  if (!Array.isArray(j.words)) throw new TmepError('E_ENGINE_FAILED', 'faster-whisper helper returned no words');
+  if (!Array.isArray(j.words)) throw new FrameError('E_ENGINE_FAILED', 'faster-whisper helper returned no words');
   return { lang: j.language ?? 'und', words: j.words.map((w) => ({ w: w.w, s: w.s, e: w.e, p: w.p })) };
 }
 
 // ---------- subtitle / JSON import ----------
 const tc = (s: string): number => {
   const m = /(?:(\d+):)?(\d+):(\d+)[.,](\d+)/.exec(s.trim());
-  if (!m) throw new TmepError('E_INPUT', `bad timecode "${s}"`);
+  if (!m) throw new FrameError('E_INPUT', `bad timecode "${s}"`);
   return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(`0.${m[4]}`);
 };
 
@@ -152,7 +181,7 @@ export function parseSubtitles(text: string): Word[] {
 
 /**
  * Generic JSON import. Accepts:
- *  - {words:[{w|word|text, s|start, e|end}]}            (TMEP / WhisperX-like)
+ *  - {words:[{w|word|text, s|start, e|end}]}            (FRAME / WhisperX-like)
  *  - {segments:[{start,end,text,words?:[{word,start,end}]}]}  (openai-whisper / faster-whisper dumps)
  *  - whisper.cpp -ojf output
  */
@@ -180,7 +209,7 @@ export function parseTranscriptJson(text: string): { words: Word[]; lang?: strin
     }
     return { words, lang: j.language as string | undefined, approx };
   }
-  throw new TmepError('E_INPUT', 'unrecognized transcript JSON', 'expected {words:[...]}, {segments:[...]} or whisper.cpp -ojf output');
+  throw new FrameError('E_INPUT', 'unrecognized transcript JSON', 'expected {words:[...]}, {segments:[...]} or whisper.cpp -ojf output');
 }
 
 export function transcriptText(words: Word[]): string {

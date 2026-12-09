@@ -45,7 +45,7 @@ test('path data, view bounds and draw keys are validated', () => {
   assert.throws(() => compile([{ ...square, id: 'p', d: 'L 1 1' }]), /must match/);
   assert.throws(() => compile([{ ...square, id: 'p', dash: 4 }]), /dash/);
   assert.throws(() => compile([{ ...square, id: 'p', draw: [{ t: 0 }] }]), /neither from nor to/);
-  assert.throws(() => compile([{ ...square, id: 'p', draw: [{ t: 3, to: 1 }] }]), /inside the active interval/);
+  assert.throws(() => compile([{ ...square, id: 'p', draw: [{ t: 3, to: 1 }] }]), /outside the layer's active span.*use at most/);
   assert.deepEqual(diagnose([{ ...square, id: 'p', d: 'M0 0 H120 V100 H0 Z' }]), ['clipping:p']);
   assert.deepEqual(diagnose([{ ...square, id: 'p', draw: [{ t: 0, to: 0 }, { t: 1, to: 1, e: 'hold' }] }]), ['discontinuity:p']);
   // Minified SVG arc flags and a custom view are accepted.
@@ -96,7 +96,7 @@ test('raster geometry matches the validator transform at every sampled frame', (
 });
 
 test('rasterizing is deterministic and reuses bytes for held frames', async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'tmep-vector-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'frame-vector-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const run = compile([{ ...square, id: 'p', stroke: 6, glow: 8, fill: undefined, d: 'M10 10 C 40 90 60 10 90 90',
     draw: [{ t: 0, to: 0 }, { t: .5, to: 1, e: 'out' }] }]).vectors[0]!;
@@ -129,4 +129,25 @@ test('layer opacity applies to the whole layer, including fill under stroke and 
   assert.ok(Math.abs(half.strokeOverFill[3]! - 128) <= 2, `stroke alpha: ${half.strokeOverFill}`);
   assert.ok(full.halo[3]! > 10, `glow visible: ${full.halo}`);
   assert.ok(Math.abs(half.halo[3]! - full.halo[3]! / 2) <= 2, `glow fades with the layer: ${half.halo[3]} vs ${full.halo[3]}`);
+});
+
+test('whole-line text animation still paints *accent* words in the accent colour (captions use it for phrase motion)', () => {
+  const colorsOf = (text: string) => {
+    const out = compile([{ id: 't', kind: 'text', render: 'canvas', text, x: .5, y: .5, w: .9, h: .1, style: 'cap', accentColor: '#0000FF', anim: { by: 'line', at: 0, stagger: 0, d: 0.01 } }],
+      { styles: [{ id: 'cap', color: '#FF0000', size: 90, font: 'bold' }] });
+    const run = out.vectors[0]!;
+    const { createCanvas } = canvasModule();
+    const ctx = createCanvas(1080, 1920).getContext('2d');
+    drawVectorFrame(ctx, run, 45, 1, []);
+    const { data } = ctx.getImageData(0, 0, 1080, 1920);
+    let blue = 0, red = 0;
+    for (let i = 0; i < data.length; i += 4) { if (data[i + 3]! < 200) continue; if (data[i + 2]! > 200 && data[i]! < 60) blue++; else if (data[i]! > 200 && data[i + 2]! < 60) red++; }
+    return { blue, red };
+  };
+  const plain = colorsOf('just to fix it');
+  const marked = colorsOf('just to *fix* it');
+  assert.equal(plain.blue, 0);
+  assert.ok(plain.red > 500);
+  assert.ok(marked.blue > 200, `accent word painted blue: ${JSON.stringify(marked)}`);
+  assert.ok(marked.red > 200, `rest of the line keeps the base colour: ${JSON.stringify(marked)}`);
 });
