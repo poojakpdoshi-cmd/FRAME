@@ -796,7 +796,10 @@ export function drawVectorFrame(
             c.globalAlpha *= Math.min(1, pose.o);
             c.translate(ux + uw / 2 + pose.x, y + pose.y);
             if (pose.r) c.rotate((pose.r * Math.PI) / 180);
-            const sc = pose.s * (active && H?.scale ? H.scale : 1);
+            // A word set in the other face keeps its slot: if that face is wider, it is scaled down to fit, so it
+            // never runs into the space before or after it.
+            const fit = dw > uw + 0.5 ? uw / dw : 1;
+            const sc = pose.s * (active && H?.scale ? H.scale : 1) * fit;
             if (sc !== 1) c.scale(sc, sc);
             if (active && H?.box) {
               const padX = ts.fontSize * 0.16, padY = ts.fontSize * 0.08, bh2 = ts.fontSize * 1.05 + padY * 2;
