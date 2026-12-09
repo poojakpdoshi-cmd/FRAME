@@ -57,8 +57,10 @@ export interface DirectInput {
   /** How long a transition into this clip can be without overlapping a word (the engine pads the cut with silent
    * source footage). Without it the silence between the timeline words at the cut is the limit. */
   transitionFits?: (clipId: string, type: string, d: number) => number;
+  /** The style's longest stretch without a visual change: a quieter stretch gets a slow push across its middle. */
+  maxStatic?: number;
 }
-export interface Placement { t: number; moment: MomentKind; word: string; effect: string; why: string }
+export interface Placement { t: number; moment: MomentKind | 'static'; word: string; effect: string; why: string }
 export interface Direction { ops: Record<string, unknown>[]; placements: Placement[]; notes: string[] }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -141,6 +143,21 @@ export function planDirection(i: DirectInput): Direction {
     }
     if (rule.sfx) ops.push({ op: 'sfx', kind: rule.sfx, at: r2(Math.max(0, m.t - 0.05)), vol: -16, tag: TAG });
     placements.push({ t: m.t, moment: m.kind, word: m.word, effect: pick.e + (rule.sfx ? `+${rule.sfx}` : ''), why: `${m.why} -> ${pick.how}` });
+  }
+  // 4. Static stretches: the style wants a visual change at least every maxStatic seconds. A stretch with no cut and
+  // no effect gets a slow push across its middle, which splits it in two.
+  if (i.maxStatic) {
+    const marks = [...new Set([0, dur, ...clips.map((c) => c.start), ...placements.map((p) => p.t)])].sort((a, b) => a - b);
+    for (let k = 1; k < marks.length; k++) {
+      const gs = marks[k - 1]!, gap = marks[k]! - gs;
+      if (gap <= i.maxStatic + 1e-6) continue;
+      const t = gs + gap / 2 - 0.2, c = clipAt(t);
+      const d = r2(Math.min(2.5, gs + gap - t - 0.2, c.start + c.dur - t)), to = r3(Math.min(1.06, room(c)));
+      if (d < 1 || to < 1.03) { notes.push(`static ${r2(gap)}s at ${r2(gs)}s left as is: no room for a push`); continue; }
+      ops.push(kf(c.id, [[t - c.start, 1], [t - c.start + d, to, 0, 0, 'smooth']]));
+      placements.push({ t: r2(t), moment: 'static', word: '', effect: 'push', why: `${r2(gap)}s with no visual change (the style wants one every ${i.maxStatic}s) -> slow push to ${to}x over ${d}s` });
+    }
+    placements.sort((a, b) => a.t - b.t);
   }
   if (skipped.length) notes.push(`not placed: ${skipped.slice(0, 8).join('; ')}${skipped.length > 8 ? ` (+${skipped.length - 8})` : ''}`);
   // The previous direction goes first; transitions go last: they move clip edges, and every other op is anchored to

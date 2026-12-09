@@ -102,3 +102,14 @@ test('accents: RGB split and glitch on the word, flash and focus pull into the c
   const end = planDirection({ clips, words, grammar: g, moments: [mo('claim', 3.9, 'only')] });
   assert.match(end.notes.join(' '), /claim "only"@3\.9 \(punch-hard\+rgb: rgb: shot ends too soon\)/);
 });
+
+test('a stretch with no cut and no effect longer than the style allows gets a slow push across its middle', () => {
+  // c4 runs 9-14 with nothing on it: 5 s against a 4 s limit.
+  const d = planDirection({ clips, words, grammar, maxStatic: 4, moments: [mo('number', 1, 'two'), mo('number', 5, 'three')] });
+  const p = d.placements.find((x) => x.moment === 'static')!;
+  assert.equal(p.t, 11.3);
+  assert.match(p.why, /^5s with no visual change \(the style wants one every 4s\) -> slow push to 1\.06x over 2\.5s$/);
+  assert.deepEqual(kf(d, 'c4'), ['2.3:s=1;4.8:s=1.06,e=smooth']);
+  // Within the limit: nothing added.
+  assert.equal(planDirection({ clips, words, grammar, maxStatic: 6, moments: [] }).placements.length, 0);
+});

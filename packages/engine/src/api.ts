@@ -844,7 +844,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       const handleDur = (id: string) => (c.assets[id]?.kind === 'image' ? Infinity : c.assets[id]?.dur ?? Infinity);
       const plan = planDirection({
         clips: placedD.map((q) => ({ id: q.clip.id, start: q.start, dur: q.dur, src: q.clip.src })),
-        words, moments, maxScale, focus: { x: 0.5, y: 0.42 },
+        words, moments, maxScale, focus: { x: 0.5, y: 0.42 }, maxStatic: pack.pacing.maxStatic,
         grammar: { ...pack.effects, ...(typeof o.perMin === 'number' && { perMin: o.perMin }), ...(typeof o.minGap === 'number' && { minGap: o.minGap }) },
         transitionFits: (id, type, d) => { const t = structuredClone(draft); const i = t.clips.findIndex((x) => x.id === id); return i > 0 ? addTransition(t, i, type, d, c.transcripts, handleDur) : 0; },
       });
