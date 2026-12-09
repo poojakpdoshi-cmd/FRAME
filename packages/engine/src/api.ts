@@ -62,9 +62,18 @@ import {
   isUncOrDevicePath,
   parseAllowedRoots,
   resolveContainedPath,
+  computeEnvelope,
+  parseOpString,
+  addTransition,
+  type Envelope,
+  type TakeEdge,
 } from '../../core/src/index.ts';
+import { findMoments } from '../../story/src/moments.ts';
+import { planDirection } from '../../story/src/direct.ts';
+import { maxCameraScale } from '../../story/src/camera.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { restoreVideo } from '../../media/src/restore.ts';
+import { takeEdges } from '../../media/src/settle.ts';
 import { speechMap, alignAudit } from '../../media/src/speech.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
@@ -73,6 +82,8 @@ import { cleanSpeechWav, phraseChunks, cutWav, mergeChunkWords, contentCheck, tr
 import { transcribeWhisperCpp, transcribeFasterWhisper, whisperCppBatch, fasterWhisperBatch, findWhisperCpp, resolveGgmlModel, hasFasterWhisper, engineStatus, hasSherpa, transcribeSherpa, sherpaModel } from '../../speech/src/engines.ts';
 import { sentences, speechStats, keywords, searchSentences } from '../../speech/src/analyze.ts';
 import { planTimeline } from '../../story/src/planner.ts';
+import { loadStylePack } from '../../story/src/style-pack.ts';
+import { styleCheck } from '../../render/src/style-qa.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
@@ -87,6 +98,8 @@ import { BEAT_KINDS, DIRECTION_SCHEMA } from './direction.ts';
 import { discoverFontFamilies, FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
+import { applyCaptionFixes, captionScenes } from '../../motion/src/captions.ts';
+import { planVisuals, VISUALS_SCENE_PREFIX, VISUALS_TAG } from '../../story/src/visuals.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
@@ -101,7 +114,7 @@ import { diarizeAudio, diarizeAvailability, reconcileAudioVisualSpeakers, type D
 import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut.ts';
 import { modelStatus, installModels } from '../../media/src/models.ts';
 import { LIBRARY_SCHEMA, ASSET_KINDS, classifyAudioMood, describeAsset, duplicates as libraryDuplicates, search as librarySearch, recommend as libraryRecommend, similar as librarySimilar, locateInLibrary, verifyLicence, makeLicence, type Library, type EntryMeta, type AssetKind } from '../../media/src/library.ts';
-import { beatGrid } from '../../media/src/sync.ts';
+import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
 import { embedFile } from '../../media/src/semantic.ts';
 import { editingBrief, BRIEF_TASKS, type BriefTask } from '../../story/src/brief.ts';
 import { buildPlan, refreshPlan, applyOverrides, compilePlan, type EditPlan, type Override } from '../../story/src/plan.ts';
@@ -676,7 +689,49 @@ async function opContext(p: Project, tl: Timeline) {
   const assets: Record<string, { dur: number; kind: string; path?: string }> = {};
   for (const a of await p.assets()) assets[a.id] = { dur: a.dur, kind: a.kind, path: a.path };
   const transcripts = await transcriptsFor(p, tl.clips.map((c) => c.src));
-  return { assets, transcripts, presets: PRESET_NAMES, sfxKinds: SFX_KINDS };
+  return { assets, transcripts, presets: PRESET_NAMES, sfxKinds: SFX_KINDS, envelopes: undefined as Record<string, Envelope | undefined> | undefined, edges: undefined as Record<string, TakeEdge | undefined> | undefined };
+}
+
+/** Speech-energy envelopes (10 ms RMS, dBFS) that `clean` reads pauses from; cached by asset hash. */
+async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
+  const out: Record<string, Envelope | undefined> = {};
+  let ff: string | undefined;
+  for (const id of new Set(ids)) {
+    const a = await p.asset(id).catch(() => undefined);
+    if (!a?.audio) continue;
+    const key = p.cachePath('an', `${a.hash}-env1.json`);
+    let e = await readJsonOr<Envelope | undefined>(key, undefined);
+    if (!e) {
+      ff ??= (await ffmpegInfo()).ffmpeg;
+      // No envelope means `clean` falls back to word gaps for this source, and says so.
+      e = await pcm(ff, a.path, Math.ceil(a.dur) + 1).then((x) => computeEnvelope(x, SYNC_RATE, 0.01)).catch(() => undefined);
+      if (e) await writeJson(key, e, false);
+    }
+    out[id] = e;
+  }
+  return out;
+}
+
+/**
+ * Where each video source's picture is steady (the recording starting and stopping, read from the picture);
+ * cached by asset hash. A source that cannot be read gets none, and `clean` leaves its ends as the audio has them.
+ */
+async function edgesFor(p: Project, ids: Iterable<string>): Promise<Record<string, TakeEdge | undefined>> {
+  const out: Record<string, TakeEdge | undefined> = {};
+  let ff: string | undefined;
+  for (const id of new Set(ids)) {
+    const a = await p.asset(id).catch(() => undefined);
+    if (!a || a.kind !== 'video' || !(a.dur > 0)) continue;
+    const key = p.cachePath('an', `${a.hash}-edges1.json`);
+    let e = await readJsonOr<TakeEdge | undefined>(key, undefined);
+    if (!e) {
+      ff ??= (await ffmpegInfo()).ffmpeg;
+      e = await takeEdges(ff, a.path, a.dur).catch(() => undefined);
+      if (e) await writeJson(key, e, false);
+    }
+    out[id] = e;
+  }
+  return out;
 }
 
 export async function compile(ctx: Ctx, input: Record<string, unknown> & { dryRun?: boolean; expectedRev?: number }): Promise<Record<string, unknown>> {
@@ -787,7 +842,67 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         }
       }
     }
+    // `clean` reads pauses from the audio as well as the words: load (or compute once) each source's envelope.
+    if (inp.ops!.some((raw) => (typeof raw === 'string' ? /^\s*clean\b/.test(raw) : (raw as { op?: unknown } | null)?.op === 'clean'))) {
+      c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
+      // ... and the picture, for the ends of each take (unless every clean says edges=false).
+      const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^\s*clean\b/.test(raw) && !/\bedges=(false|0|no)\b/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);
+      if (wantsEdges) c.edges = await edgesFor(p, base.clips.map((x) => x.src));
+    }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
+    const directNotes: string[] = [];
+    // `direct`: find the moments in the cut so far (words + voice level) and place the style's effects on them.
+    const expandDirect = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const pack = loadStylePack(String(o.style));
+      if (!pack.effects) throw new FrameError('E_INPUT', `style pack '${pack.id}' has no effects grammar`, 'add "effects" to its style.json');
+      const draft = applyOps(structuredClone(base), [...sofar, { op: 'strip', tag: 'direct' }], c).tl;
+      const placedD = layout(draft);
+      const srcs = [...new Set(draft.clips.map((x) => x.src))];
+      Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
+      const envs = c.envelopes ?? await envelopesFor(p, srcs);
+      const words = timelineWords(draft, c.transcripts, placedD);
+      const level = (k: number) => {
+        const w = words[k]!, sw = c.transcripts[w.src]?.[w.i], env = envs[w.src];
+        if (!sw || !env) return undefined;
+        const a = Math.max(0, Math.floor(sw.s / env.hop)), b = Math.min(env.db.length, Math.ceil(sw.e / env.hop));
+        return b > a ? Math.max(...env.db.slice(a, b)) : undefined;
+      };
+      const moments = findMoments({ words, level, ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
+      const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+      const maxScale = Math.min(...srcs.map((s) => maxCameraScale(meta.get(s) ?? {}, draft.settings)));
+      const handleDur = (id: string) => (c.assets[id]?.kind === 'image' ? Infinity : c.assets[id]?.dur ?? Infinity);
+      const plan = planDirection({
+        clips: placedD.map((q) => ({ id: q.clip.id, start: q.start, dur: q.dur, src: q.clip.src })),
+        words, moments, maxScale, focus: { x: 0.5, y: 0.42 }, maxStatic: pack.pacing.maxStatic,
+        grammar: { ...pack.effects, ...(typeof o.perMin === 'number' && { perMin: o.perMin }), ...(typeof o.minGap === 'number' && { minGap: o.minGap }) },
+        transitionFits: (id, type, d) => { const t = structuredClone(draft); const i = t.clips.findIndex((x) => x.id === id); return i > 0 ? addTransition(t, i, type, d, c.transcripts, handleDur) : 0; },
+      });
+      const kinds = Object.entries(moments.reduce<Record<string, number>>((a, m) => ({ ...a, [m.kind]: (a[m.kind] ?? 0) + 1 }), {})).map(([k, n]) => `${k} ${n}`).join(', ');
+      directNotes.push(`direct ${pack.id}: ${plan.placements.length} effects on ${moments.length} moments (${kinds}; max scale ${maxScale})`, ...plan.placements.map((x) => `  ${x.t}s ${x.moment} "${x.word}": ${x.effect} - ${x.why}`), ...plan.notes);
+      return plan.ops;
+    };
+    // `visuals`: read what is said in the cut so far and decide the panels, the split/full layout and the captions.
+    const expandVisuals = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const pack = loadStylePack(String(o.style));
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const placedV = layout(draft);
+      const srcs = [...new Set(draft.clips.map((x) => x.src))];
+      Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
+      const words = timelineWords(draft, c.transcripts, placedV);
+      const dur = duration(draft);
+      const pages = captionScenes(draft, words, dur)
+        .flatMap((sc) => (sc.spec.layers as unknown as { start?: number }[]).map((l) => Math.round((Number(sc.spec.at) + (l.start ?? 0)) * 1000) / 1000))
+        .sort((a, b) => a - b);
+      const plan = planVisuals({
+        words: applyCaptionFixes(words, draft.captions.fix), dur, theme: pack.look.theme, pageStarts: pages,
+        hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: draft.captions.font ?? pack.look.captions.font,
+        ...(Array.isArray(o.names) && { names: o.names as string[] }), ...(typeof o.brand === 'string' && { brand: o.brand }),
+      });
+      directNotes.push(...plan.notes.map((x, k) => (k ? x : `${x} (${pack.id})`)));
+      // Re-runnable: what an earlier `visuals` added goes first.
+      const old = (draft.scenes ?? []).filter((s) => s.id.startsWith(VISUALS_SCENE_PREFIX)).map((s) => ({ op: 'remove', id: s.id }));
+      return [...old, { op: 'strip', tag: VISUALS_TAG }, ...plan.ops];
+    };
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
       const out: unknown[] = [];
       const placedBase = layout(base);
@@ -803,6 +918,10 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         return placedBase[0]?.clip.src;
       })();
       for (const raw of rawList) {
+        const asDirect = typeof raw === 'string' && raw.trim().split(' ')[0] === 'direct' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'direct' ? raw as Record<string, unknown> : undefined;
+        if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
+        const asVisuals = typeof raw === 'string' && raw.trim().split(' ')[0] === 'visuals' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'visuals' ? raw as Record<string, unknown> : undefined;
+        if (asVisuals) { out.push(...await expandVisuals(asVisuals, out)); continue; }
         if (raw && typeof raw === 'object') {
           const o = raw as Record<string, unknown>;
           if (o.op === 'matchcut' && o.mode !== 'legacy' && !o.align && typeof o.fromClip === 'string' && typeof o.toClip === 'string') {
@@ -867,6 +986,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
     const expandedOps = await expandOps(inp.ops!);
     const { tl, notes, created } = applyOps(base, expandedOps, c);
     for (const a of abstainedMatchcuts) notes.push(`matchcut ${a.fromClip}->${a.toClip} abstained: ${a.reason}`);
+    notes.push(...directNotes);
     if (tl.scenes?.length) {
       // Resolve scene cues against the final batch, including clips added by compact string ops.
       const transcripts = await transcriptsFor(p, tl.clips.map((clip) => clip.src));
@@ -1146,7 +1266,7 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -1425,6 +1545,19 @@ export async function inspect(ctx: Ctx, inp: { what?: string; asset?: string; as
       const jobs = [];
       for (const f of files) jobs.push(jobView(await readJob(p, f.slice(0, -5)), 'minimal'));
       return { jobs };
+    }
+    case 'style': {
+      if (!inp.style) throw new FrameError('E_INPUT', 'inspect style needs style (a style pack id)', 'e.g. {what:"style", style:"story-explainer"}');
+      const pack = loadStylePack(inp.style);
+      const tl = await p.timeline(inp.rev);
+      let lufs: number | undefined;
+      if (inp.file) {
+        const renderedPath = await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'style file');
+        lufs = (await runInspector(tl, [], { renderedPath, targetLufs: pack.sound.lufs })).metrics.integratedLufs;
+      }
+      const srcs = tl.clips.map((c) => c.src);
+      const r = styleCheck(tl, pack, { lufs, transcripts: await transcriptsFor(p, srcs), envelopes: await envelopesFor(p, srcs) });
+      return { ok: r.ok ? 1 : 0, style: pack.id, findings: r.findings };
     }
     case 'qa': {
       const tl = await p.timeline(inp.rev);

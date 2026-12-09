@@ -15,6 +15,7 @@ import {
   type Timeline,
   type Word,
   type Ratio,
+  type LayoutWindow,
   RATIOS,
   layout,
   timelineWords,
@@ -32,10 +33,12 @@ import {
 } from './timeline.ts';
 import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
+import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
+import { settleEdges, type TakeEdge } from './edges.ts';
 import {
-  FX_KINDS, FX_PRESETS, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
-  parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx,
-  type Effect, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade,
+  FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
+  parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx, ease,
+  type Effect, type Key, type FxMask, type Ease, type RevealFrom, type BlendMode, type ColorGrade, type PulseKind,
 } from './effects.ts';
 
 export interface OpContext {
@@ -43,6 +46,10 @@ export interface OpContext {
   assets: Record<string, { dur: number; kind: string }>;
   presets?: string[];
   sfxKinds?: string[];
+  /** Speech-energy envelopes per source (for `clean`); without one, `clean` falls back to word gaps. */
+  envelopes?: Record<string, Envelope | undefined>;
+  /** Where each source's picture is steady (for `clean`): the recording starting and stopping is never shown. */
+  edges?: Record<string, TakeEdge | undefined>;
 }
 
 const anchor = union([num(), str({ min: 1 })]);
@@ -56,6 +63,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
   delete: obj({ op: str(), text: str({ min: 1 }).optional(), fillers: bool().optional(), pad: num({ min: 0, max: 0.5 }).default(0.03) }),
   tighten: obj({ op: str(), max: num({ min: 0.05, max: 5 }).default(0.35), pad: num({ min: 0, max: 0.5 }).default(0.08) }),
+  clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true), edges: bool().default(true) }),
   keep: obj({ op: str(), src: str(), ranges: arr(arr(num(), { min: 2, max: 2 }), { min: 1 }), append: bool().default(false) }),
   add: obj({ op: str(), src: str(), in: num({ min: 0 }).default(0), out: num({ min: 0 }).optional(), index: num({ int: true, min: 0 }).optional() }),
   trim: obj({ op: str(), clip: str(), in: num({ min: 0 }).optional(), out: num({ min: 0 }).optional() }),
@@ -69,6 +77,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     ease: oneOf(['linear', 'io', 'out'] as const).optional(),
     feather: num({ min: 0, max: 0.3 }).optional(),
     bumperColor: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(),
+    tag: str({ min: 1 }).optional(),
   }),
   broll: obj({
     op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }), in: num({ min: 0 }).default(0), fit: fit.default('cover'), z: num({ int: true, min: -100, max: 100 }).optional(),
@@ -90,6 +99,9 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     font: str().optional(),
     emphasis: bool().optional(),
     emphasisWords: arr(str()).optional(),
+    emphasisFont: str().optional(),
+    /** Emphasis words on a rounded box of the accent colour (canvas engine). */
+    emphasisBox: bool().optional(),
     script: oneOf(['latin', 'native'] as const).optional(),
     engine: oneOf(['ass', 'canvas'] as const).optional(),
     motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
@@ -116,13 +128,20 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
   music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
-  sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12) }),
+  sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12), tag: str({ min: 1 }).optional() }),
+  /** Remove everything an op generated under this tag (clip effects, sfx, transitions), e.g. before `direct` re-runs. */
+  strip: obj({ op: str(), tag: str({ min: 1 }) }),
+  /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
+  direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
+  /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
+  visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional() }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
   fx: obj({
     op: str(),
     kind: oneOf(FX_KINDS),
     clip: str().optional(),
+    tag: str({ min: 1 }).optional(),
     at: union([num({ min: 0 }), str({ min: 1 })]).default(0),
     d: num({ min: 0.05, max: 600 }).optional(),
     amt: num({ min: -0.9, max: 3 }).optional(),
@@ -194,6 +213,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   reframe: obj({ op: str(), clip: str().optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), keys: any().optional(), follow: any().optional() }),
   stabilize: obj({ op: str(), clip: str().optional(), smoothing: num({ int: true, min: 1, max: 60 }).default(10), shakiness: num({ int: true, min: 1, max: 10 }).default(5), accuracy: num({ int: true, min: 1, max: 15 }).default(10), off: bool().default(false) }),
   splitscreen: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), layout: oneOf(['2h', '2v', '2x2', '3v'] as const).default('2h'), gap: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(2) }),
+  layout: obj({ op: str(), kind: oneOf(['split', 'full'] as const), at: num({ min: 0 }), until: num({ min: 0 }), shift: num({ min: 0.1, max: 0.4 }).default(0.25), ease: num({ min: 0, max: 1 }).default(0.3) }),
   pip: obj({ op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }).default(4), in: num({ min: 0 }).default(0), pos: oneOf(['br', 'bl', 'tr', 'tl'] as const).default('br'), scale: num({ min: 0.1, max: 0.8 }).default(0.3), feather: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(4) }),
   parallax: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), drift: num({ min: 0.01, max: 0.3 }).default(0.08), z: num({ int: true, min: -100, max: 100 }).default(2) }),
   color: obj({
@@ -245,11 +265,15 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
 /** Positional argument order for the compact string form. */
 const POSITIONAL: Record<string, string[]> = {
   cut: ['from', 'to'],
+  direct: ['style'],
+  visuals: ['style'],
+  strip: ['tag'],
   delete: ['text'],
   zoom: ['at', 'to', 'd'],
   gfx: ['preset', 'at', 'd'],
   sfx: ['kind', 'at', 'vol'],
   transition: ['type', 'd'],
+  layout: ['kind', 'at', 'until'],
   speed: ['x'],
   captions: ['style'],
   remove: ['id'],
@@ -365,12 +389,7 @@ export function normalizeOp(raw: unknown): Record<string, unknown> {
   return res.value;
 }
 
-const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'ah', 'hmm', 'mm', 'uhm']);
 const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, '');
-
-export function isFiller(w: string): boolean {
-  return FILLERS.has(clean(w));
-}
 
 /**
  * Add a transition into clip `i` with "handles": extend both clips into surrounding
@@ -396,7 +415,7 @@ export function addTransition(
   d: number,
   transcripts: Record<string, Word[] | undefined>,
   srcDur: (id: string) => number,
-  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string },
+  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string; tag?: string },
 ): number {
   const c = tl.clips[i];
   const prev = tl.clips[i - 1];
@@ -426,6 +445,7 @@ export function addTransition(
     ...(meta?.ease && { ease: meta.ease }),
     ...(meta?.feather !== undefined && { feather: meta.feather }),
     ...(meta?.bumperColor && { bumperColor: meta.bumperColor }),
+    ...(meta?.tag && { tag: meta.tag }),
   };
   return td;
 }
@@ -446,8 +466,49 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
       throw e;
     }
   });
+  // Other ops (cut, speed, move, add...) move clips; windows stay in timeline seconds, so re-derive the keys.
+  if (tl.layout?.length) rebuildLayoutFx(tl);
   validateTimeline(tl, ctx);
   return { tl, notes, created };
+}
+
+/**
+ * Rebuild each main clip's `tag:'layout'` keyframes from `tl.layout`. Key `y` is the picture's downward
+ * offset in frame fractions: one curve in timeline time (0 outside windows, eased up to `shift` over `ease`
+ * seconds at a window's start and back down at its end). Each clip gets that curve in its own output seconds: a
+ * ramp inside the clip is one eased segment; a ramp cut by the clip's edge is followed frame by frame, so the
+ * picture never jumps at a cut and keys stay in order. Clip speed is already accounted for by `layout()`.
+ */
+function rebuildLayoutFx(tl: Timeline): void {
+  const eps = 1 / tl.settings.fps;
+  const wins = (tl.layout ?? []).map((w) => ({ ...w, ramp: Math.max(Math.min(w.ease, (w.until - w.at) / 2), eps) }));
+  const inside = (t: number) => wins.find((w) => t > w.at && t < w.until);
+  const yAt = (t: number) => { const w = inside(t); return w ? w.shift * ease('io', Math.min(1, (t - w.at) / w.ramp, (w.until - t) / w.ramp)) : 0; };
+  for (const p of layout(tl)) {
+    const c = p.clip;
+    const rest = (c.fx ?? []).filter((f) => !(f.type === 'kf' && f.tag === 'layout'));
+    const t0 = p.start, t1 = p.start + p.dur;
+    const keys: Key[] = [];
+    const push = (t: number, e?: Ease) => {
+      const k: Key = { t: r3(t - t0), y: r3(yAt(t)), ...(e && { e }) };
+      if (!keys.length || k.t > keys[keys.length - 1]!.t) keys.push(k);
+    };
+    if (inside(t0)) push(t0);
+    for (const w of wins) {
+      if (w.until <= t0 || w.at >= t1) continue;
+      for (const [ra, rb] of [[w.at, w.at + w.ramp], [w.until - w.ramp, w.until]] as const) {
+        if (rb <= t0 || ra >= t1) continue;
+        if (ra >= t0 - 1e-9 && rb <= t1 + 1e-9) { push(ra); push(rb, 'io'); continue; }
+        const s0 = Math.max(ra, t0), s1 = Math.min(rb, t1);
+        for (let t = s0; t < s1 - 1e-9; t += eps) push(t, 'linear');
+        push(s1, 'linear');
+      }
+    }
+    if (inside(t1)) push(t1, 'linear');
+    if (keys.length) rest.push({ type: 'kf', tag: 'layout', keys });
+    if (rest.length) c.fx = rest;
+    else delete c.fx;
+  }
 }
 
 function needAsset(ctx: OpContext, id: string, kinds?: string[]): { dur: number; kind: string } {
@@ -510,6 +571,52 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         throw new FrameError('E_RANGE', `"${op.text}" matched but no timeline footage was removed`, 'the matched words may be outside every clip range');
       }
       return `delete ${uniq.length}x ${r2(removed)}s`;
+    }
+    case 'direct':
+      throw new FrameError('E_INPUT', 'direct is expanded by the engine (it reads the voice level)', 'run it through edit: "direct story-explainer"');
+    case 'visuals':
+      throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');
+    case 'strip': {
+      const tag = op.tag as string;
+      let fx = 0, tr = 0;
+      for (const c of tl.clips) {
+        const keep = (c.fx ?? []).filter((f) => (f as { tag?: string }).tag !== tag);
+        fx += (c.fx?.length ?? 0) - keep.length;
+        if (keep.length) c.fx = keep; else delete c.fx;
+      }
+      for (let i = tl.clips.length - 1; i > 0; i--) if (tl.clips[i]!.trans?.tag === tag) { revertTransition(tl, i); tr++; }
+      const sfx = tl.sfx.length;
+      tl.sfx = tl.sfx.filter((s) => s.tag !== tag);
+      return `strip ${tag}: ${fx} effects, ${sfx - tl.sfx.length} sfx, ${tr} transitions`;
+    }
+    case 'clean': {
+      // Pace intelligence: plan every clip from its own words and audio, then remove the cuts.
+      const o = { maxPause: op.maxPause as number, breath: op.breath as number, retakes: op.retakes as boolean, fillers: op.fillers as boolean, stutters: op.stutters as boolean, ends: op.ends as boolean };
+      const cuts = new Map<string, { src: string } & PaceCut>();
+      const bases = new Set<string>();
+      for (const c of tl.clips) {
+        const tr = ctx.transcripts[c.src];
+        if (!tr?.length) continue;
+        const plan = planPace(tr, [c.in, c.out], ctx.envelopes?.[c.src], o);
+        bases.add(plan.basis);
+        for (const cut of plan.cuts) cuts.set(`${c.src}:${cut.s}:${cut.e}`, { src: c.src, ...cut });
+      }
+      const list = [...cuts.values()];
+      const before = duration(tl);
+      for (const x of list) removeSrcRange(tl, x.src, x.s, x.e);
+      const secs = before - duration(tl);
+      const by = new Map<string, number>();
+      for (const x of list) by.set(x.kind, (by.get(x.kind) ?? 0) + 1);
+      const kinds = [...by].map(([k, n]) => `${k} ${n}`).join(', ');
+      const shown = list.slice(0, 24).map((x) => `  ${x.src} ${r2(x.s)}-${r2(x.e)} ${x.kind}: ${x.why}`);
+      const more = list.length > shown.length ? [`  … ${list.length - shown.length} more`] : [];
+      const head = `clean ${list.length} cuts ${r2(secs)}s${kinds ? ` (${kinds})` : ''} basis ${[...bases].join('+') || 'none'}`;
+      // Take edges: the picture of the recording starting/stopping (measured from the video, not the audio).
+      const edgeNotes = op.edges && ctx.edges ? settleEdges(tl, ctx.transcripts, ctx.edges, (s) => ctx.assets[s]?.dur ?? Infinity) : [];
+      const edgeHead = !op.edges ? [] : ctx.edges
+        ? [`take edges: ${edgeNotes.length ? `${edgeNotes.length} changes` : 'nothing shows the camera starting'}`, ...edgeNotes]
+        : ['take edges: not measured (no video analysis in this context)'];
+      return [head, ...shown, ...more, ...edgeHead].join('\n');
     }
     case 'tighten': {
       const max = op.max as number;
@@ -680,6 +787,14 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
             x2: (op.x2 as number) ?? 0, y2: (op.y2 as number) ?? 1,
             x3: (op.x3 as number) ?? 1, y3: (op.y3 as number) ?? 1,
           });
+        } else if ((PULSE_KINDS as readonly string[]).includes(kind)) {
+          // A timed accent: `at` is clip seconds, or a timeline anchor resolved into this clip.
+          let at = typeof op.at === 'number' ? op.at : 0;
+          if (typeof op.at === 'string') { const pClip = placed().find((p) => p.clip.id === c.id); at = pClip ? Math.max(0, pt(op.at).t - pClip.start) : 0; }
+          const dflt = { rgb: 0.3, flash: 0.2, focus: 0.45, glitch: 0.2 }[kind as PulseKind];
+          const clipDur = 'speed' in c ? (c.out - c.in) / c.speed : c.d;
+          if (at >= clipDur) throw new FrameError('E_RANGE', `${kind} at ${r2(at)}s is past the end of ${c.id} (${r2(clipDur)}s)`, 'at is clip seconds; use "12.5s" or "@phrase" for timeline time');
+          eff = validateEffect({ type: kind as PulseKind, at: r2(at), d: (op.d as number | undefined) ?? dflt, amt: (op.amt as number | undefined) ?? 1 });
         } else if (kind === 'chain') {
           const chainName = (op.chain as string) ?? (op.mode as string);
           const builder = chainName ? EFFECT_CHAINS[chainName] : undefined;
@@ -699,6 +814,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           const d = (op.d as number | undefined) ?? Math.max(0.05, clipDur - at);
           eff = { type: 'kf', keys: presetKeys(kind as (typeof FX_PRESETS)[number], at, d, op.amt as number | undefined, op.e !== undefined ? validateEase(op.e) : undefined) };
         }
+        if (op.tag !== undefined && (eff.type === 'kf' || eff.type === 'mblur' || isPulse(eff))) eff.tag = op.tag as string;
         (c.fx ??= []).push(eff);
       }
       return `fx ${kind} ${targets.length === 1 ? targets[0]!.id : `${targets.length} clips`}`;
@@ -737,6 +853,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         ...(op.ease !== undefined && { ease: op.ease as 'linear' | 'io' | 'out' }),
         ...(op.feather !== undefined && { feather: op.feather as number }),
         ...(op.bumperColor !== undefined && { bumperColor: op.bumperColor as string }),
+        ...(op.tag !== undefined && { tag: op.tag as string }),
       };
       for (const c of targets) {
         const idx = tl.clips.indexOf(c);
@@ -822,7 +939,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       return `set ${id}`;
     }
     case 'captions': {
-      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
+      for (const k of ['style', 'pos', 'maxWords', 'upper', 'color', 'accent', 'size', 'font', 'emphasis', 'emphasisWords', 'emphasisFont', 'emphasisBox', 'script', 'engine', 'motion', 'highlight', 'speakerColors', 'speakerLabels', 'stroke', 'shadow', 'tracking', 'y', 'ranges'] as const) {
         if (op[k] !== undefined) (tl.captions as unknown as Record<string, unknown>)[k] = op[k];
       }
       return `captions ${tl.captions.style}`;
@@ -856,7 +973,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       }
       const at = pt(op.at).t;
       const id = nextId(tl, 's');
-      tl.sfx.push({ id, kind: op.kind as string, ref: anchorAt(placed(), at), vol: op.vol as number });
+      tl.sfx.push({ id, kind: op.kind as string, ref: anchorAt(placed(), at), vol: op.vol as number, ...(op.tag !== undefined && { tag: op.tag as string }) });
       created.push(id);
       return `sfx ${id} ${op.kind}@${r2(at)}`;
     }
@@ -1067,6 +1184,24 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         created.push(id);
       }
       return `splitscreen ${lay} x${Math.min(srcs.length, slots.length)}`;
+    }
+    case 'layout': {
+      const at = op.at as number;
+      const until = op.until as number;
+      if (until <= at) throw new FrameError('E_INPUT', `layout until (${until}) must be after at (${at})`);
+      // Cut the new range out of existing windows, then add it back if it is a split.
+      const kept: LayoutWindow[] = [];
+      for (const w of tl.layout ?? []) {
+        if (w.until <= at || w.at >= until) { kept.push(w); continue; }
+        if (w.at < at) kept.push({ ...w, until: at });
+        if (w.until > until) kept.push({ ...w, at: until });
+      }
+      if (op.kind === 'split') kept.push({ at, until, kind: 'split', shift: op.shift as number, ease: op.ease as number });
+      kept.sort((a, b) => a.at - b.at);
+      if (kept.length) tl.layout = kept;
+      else delete tl.layout;
+      rebuildLayoutFx(tl);
+      return `layout ${op.kind as string} ${r2(at)}-${r2(until)}s`;
     }
     case 'pip': {
       const a = needAsset(ctx, op.src as string, ['video', 'image']);

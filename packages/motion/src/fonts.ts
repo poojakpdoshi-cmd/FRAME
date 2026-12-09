@@ -183,6 +183,8 @@ export const FONT_STACKS: Record<string, string[]> = {
   titling: ['Cinzel', 'Trajan Pro', 'Perpetua Titling MT Bold', 'Perpetua Titling MT Light', 'Georgia Bold', 'DejaVu Serif'],
   /** Slab serif: workshop, outdoor, utilitarian or retro product tone. */
   slab: ['Roboto Slab Bold', 'Zilla Slab Bold', 'Rockwell Bold', 'Rockwell', 'DejaVu Serif Bold'],
+  /** Italic serif for emphasis words inside sentence-case captions. */
+  'serif-italic': ['Fraunces Italic', 'Playfair Display Italic', 'Georgia Italic', 'Palatino Linotype Italic', 'Cambria Italic', 'Times New Roman Italic', 'DejaVu Serif Italic'],
 };
 
 export interface ResolvedFont {
@@ -193,13 +195,16 @@ export interface ResolvedFont {
 const key = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 
 export function resolveFont(roleOrName: string): ResolvedFont {
-  const stack = FONT_STACKS[roleOrName] ?? [roleOrName, ...FONT_STACKS.heavy!];
-  const faces = fontIndex().filter((f) => !f.italic);
+  // A role or name ending in "italic" searches the italic faces; everything else keeps to upright faces.
+  const italic = /italic$/i.test(roleOrName.trim());
+  const stack = FONT_STACKS[roleOrName] ?? [roleOrName, ...(italic ? [] : FONT_STACKS.heavy!)];
+  const faces = fontIndex().filter((f) => f.italic === italic);
   for (const want of stack) {
     const k = key(want);
     const hit = faces.find((f) => key(f.full) === k) ?? faces.find((f) => key(`${f.family} ${f.sub}`) === k) ?? (k === key(want) ? faces.find((f) => key(f.family) === k && /regular|book|normal/i.test(f.sub)) : undefined);
     if (hit) return { name: hit.full, file: hit.file };
   }
+  if (italic) return resolveFont('serif');
   return { name: stack[stack.length - 1] ?? 'Arial' };
 }
 

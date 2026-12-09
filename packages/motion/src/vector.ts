@@ -15,7 +15,7 @@ type Path2D = InstanceType<Skia['Path2D']>;
 type Ctx = ReturnType<InstanceType<Skia['Canvas']>['getContext']>;
 type SkiaImage = Awaited<ReturnType<Skia['loadImage']>>;
 
-export const VECTOR_VERSION = 'v5';
+export const VECTOR_VERSION = 'v6';
 
 export interface DrawKey { t: number; from?: number; to?: number; e?: Ease }
 export interface CanvasGradientSpec {
@@ -70,6 +70,10 @@ export interface CanvasTextSpec {
   strokeColor?: string;
   strokeWidth?: number;
   accentColor?: string;
+  /** *Accent* words sit on a rounded box of their accent colour, in white (dark on a light accent). */
+  accentBox?: boolean;
+  /** Font for *accent* ranges, and for the active word of a colour highlight. */
+  accentFont?: { name: string; file?: string };
   spans?: CanvasTextSpan[];
   align: 'left' | 'center' | 'right';
   valign: 'top' | 'middle' | 'bottom';
@@ -513,6 +517,14 @@ function paintChart(c: Ctx, spec: CanvasChartSpec, bw: number, bh: number, progr
   }
 }
 
+/** Relative luminance of a #RRGGBB colour (0 dark … 1 light). */
+function hexLum(hex: string): number {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex);
+  if (!m) return 0;
+  const [r, g, b] = [m[1]!, m[2]!, m[3]!].map((x) => parseInt(x, 16) / 255);
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
 function traceRound(c: { beginPath(): void; moveTo(x: number, y: number): void; arcTo(x1: number, y1: number, x2: number, y2: number, r: number): void; closePath(): void }, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.min(r, w / 2, h / 2);
   c.beginPath(); c.moveTo(x + rr, y); c.arcTo(x + w, y, x + w, y + h, rr); c.arcTo(x + w, y + h, x, y + h, rr); c.arcTo(x, y + h, x, y, rr); c.arcTo(x, y, x + w, y, rr); c.closePath();
@@ -663,6 +675,7 @@ export function drawVectorFrame(
     } else if (kind === 'text' && layer.textSpec) {
       const ts = layer.textSpec;
       ensureCanvasFont(ts.fontName, ts.fontFile);
+      if (ts.accentFont) ensureCanvasFont(ts.accentFont.name, ts.accentFont.file);
       if (ts.bg) {
         c.fillStyle = ts.bg;
         traceShape(c, 'rrect', bw, bh, ts.radius);
@@ -686,8 +699,41 @@ export function drawVectorFrame(
       }
       c.font = `${ts.italic ? 'italic ' : ''}${ts.bold ? '700 ' : ''}${ts.fontSize}px "${ts.fontName}"`;
       if (ts.tracking && 'letterSpacing' in c) (c as unknown as { letterSpacing: string }).letterSpacing = `${ts.tracking}em`;
+      // accentFont: *accent* words are set (and measured, so wrapping stays right) in a second face.
+      const baseFont = c.font;
+      const accentFontCss = ts.accentFont ? `${ts.fontSize}px "${ts.accentFont.name}"` : undefined;
+      const emphMask = new Array<boolean>(display.length).fill(false);
+      if (accentFontCss && !ts.spans?.length) for (const [a0, a1] of parsed.accentRanges) for (let k = a0; k < a1; k++) emphMask[k] = true;
+      const mixed = emphMask.some(Boolean);
+      // Width of line[a..b), each run in its own face when the line mixes faces.
+      const lineWidth = (line: string, lineBase: number, a: number, b: number): number => {
+        if (!mixed) return c.measureText(line.slice(a, b)).width;
+        let sum = 0;
+        for (let s = a; s < b;) {
+          const e0 = emphMask[lineBase + s] ?? false;
+          let e = s + 1;
+          while (e < b && (emphMask[lineBase + e] ?? false) === e0) e++;
+          c.font = e0 ? accentFontCss! : baseFont;
+          sum += c.measureText(line.slice(s, e)).width;
+          s = e;
+        }
+        c.font = baseFont;
+        return sum;
+      };
+      const emphTokens = new Set(mixed ? parsed.accentRanges.flatMap(([a0, a1]) => display.slice(a0, a1).split(/\s+/).filter(Boolean)) : []);
+      const wrapCtx: Pick<Ctx, 'measureText'> = mixed
+        ? { measureText: (s: string) => {
+            let sum = 0;
+            for (const part of s.split(/(\s+)/)) {
+              c.font = emphTokens.has(part) ? accentFontCss! : baseFont;
+              sum += c.measureText(part).width;
+            }
+            c.font = baseFont;
+            return { width: sum } as ReturnType<Ctx["measureText"]>;
+          } }
+        : c;
       const availW = Math.max(8, bw - (ts.bg ? ts.pad * 2 : 0));
-      const lines = ts.wrap ? wrapMeasuredText(c, display, availW, ts.maxLines, ts.ellipsis) : display.split('\n');
+      const lines = ts.wrap ? wrapMeasuredText(wrapCtx, display, availW, ts.maxLines, ts.ellipsis) : display.split('\n');
       const lineStep = ts.fontSize * ts.lineHeight;
       const totalH = lines.length * lineStep;
       c.textAlign = ts.align;
@@ -728,10 +774,10 @@ export function drawVectorFrame(
         // are recognised as identical and their PNG is reused instead of re-encoded (same pixels, less work).
         state.push(-1);
         lines.forEach((line, li) => {
-          const lw = c.measureText(line).width;
+          const lineBase = lineOffsets[li] ?? 0;
+          const lw = lineWidth(line, lineBase, 0, line.length);
           const x0 = ts.align === 'left' ? tx : ts.align === 'right' ? tx - lw : tx - lw / 2;
           const y = startY + li * lineStep;
-          const lineBase = lineOffsets[li] ?? 0;
           for (const u of textUnits(line, A.by)) {
             if (!u.text.trim()) continue;
             const k = ui;
@@ -741,17 +787,29 @@ export function drawVectorFrame(
             const active = !!H && ws !== undefined && we !== undefined && t >= ws && t < Math.max(we, ws + 0.08);
             state.push(pose.o, pose.x, pose.y, pose.s, pose.r, active ? 1 : 0);
             if (pose.o <= 0.001) continue;
-            const uw = c.measureText(u.text).width;
+            const uw = lineWidth(line, lineBase, u.index, u.index + u.text.length);
             const prev = line[u.index - 1];
-            const ux = x0 + (u.index === 0 || prev === undefined || /\s/.test(prev)
+            const ux = x0 + (mixed ? lineWidth(line, lineBase, 0, u.index) : u.index === 0 || prev === undefined || /\s/.test(prev)
               ? c.measureText(line.slice(0, u.index)).width
               : c.measureText(line.slice(0, u.index + u.text.length)).width - uw);
             const unitCol = active && H?.color ? H.color : accentMask[lineBase + u.index];
+            // The active word of a plain colour highlight takes the accent face too; it is centred on its slot so neighbours do not move.
+            const unitAccent = !!accentFontCss && (emphMask[lineBase + u.index] || (active && !!H?.color && !H.box && !H.scale));
+            let dw = uw;
+            if (unitAccent !== emphMask[lineBase + u.index] && accentFontCss) {
+              c.font = unitAccent ? accentFontCss : baseFont;
+              dw = c.measureText(u.text).width;
+              c.font = baseFont;
+            }
             c.save();
+            if (unitAccent && accentFontCss) c.font = accentFontCss;
             c.globalAlpha *= Math.min(1, pose.o);
             c.translate(ux + uw / 2 + pose.x, y + pose.y);
             if (pose.r) c.rotate((pose.r * Math.PI) / 180);
-            const sc = pose.s * (active && H?.scale ? H.scale : 1);
+            // A word set in the other face keeps its slot: if that face is wider, it is scaled down to fit, so it
+            // never runs into the space before or after it.
+            const fit = dw > uw + 0.5 ? uw / dw : 1;
+            const sc = pose.s * (active && H?.scale ? H.scale : 1) * fit;
             if (sc !== 1) c.scale(sc, sc);
             if (active && H?.box) {
               const padX = ts.fontSize * 0.16, padY = ts.fontSize * 0.08, bh2 = ts.fontSize * 1.05 + padY * 2;
@@ -759,39 +817,57 @@ export function drawVectorFrame(
               traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.28);
               c.fill();
             }
+            // Key words on a box of their meaning's colour. Neighbouring boxes overlap across the space between them,
+            // so "two major problems" reads as one box.
+            const boxCol = ts.accentBox ? accentMask[lineBase + u.index] : undefined;
+            if (boxCol) {
+              // No shadow inside a box: a shadowed box shows a seam where it overlaps its neighbour.
+              c.shadowColor = 'rgba(0,0,0,0)';
+              const padX = ts.fontSize * 0.2, padY = ts.fontSize * 0.1, bh2 = ts.fontSize * 1.05 + padY * 2;
+              c.fillStyle = boxCol;
+              traceRound(c, -uw / 2 - padX, -bh2 / 2, uw + padX * 2, bh2, bh2 * 0.24);
+              c.fill();
+              c.fillStyle = hexLum(boxCol) > 0.55 ? '#0B0B0B' : '#FFFFFF';
+              c.fillText(u.text, -dw / 2, 0);
+              c.restore();
+              continue;
+            }
             if (A.by === 'line' && !(active && H?.color) && accentMask.some(Boolean)) {
               // A whole-line unit still honours *accent* markup: paint it as runs of one colour (the unit's first character alone must not decide the line's colour).
               let sx = -uw / 2, a = 0;
               while (a < u.text.length) {
-                const col = accentMask[lineBase + u.index + a];
+                const col = accentMask[lineBase + u.index + a], em = emphMask[lineBase + u.index + a];
                 let b = a + 1;
-                while (b < u.text.length && accentMask[lineBase + u.index + b] === col) b++;
+                while (b < u.text.length && accentMask[lineBase + u.index + b] === col && emphMask[lineBase + u.index + b] === em) b++;
                 const run = u.text.slice(a, b);
+                if (mixed) c.font = em ? accentFontCss! : baseFont;
                 paintText(run, sx, 0, col);
                 sx += c.measureText(run).width;
                 a = b;
               }
-            } else paintText(u.text, -uw / 2, 0, unitCol);
+            } else paintText(u.text, -dw / 2, 0, unitCol);
             c.restore();
           }
         });
       } else if (accentMask.some(Boolean)) {
         c.textAlign = 'left';
         lines.forEach((line, li) => {
-          const lw = c.measureText(line).width;
+          const lineBase = lineOffsets[li] ?? 0;
+          const lw = lineWidth(line, lineBase, 0, line.length);
           const x0 = ts.align === 'left' ? tx : ts.align === 'right' ? tx - lw : tx - lw / 2;
           const y = startY + li * lineStep;
-          const lineBase = lineOffsets[li] ?? 0;
           let segStart = 0;
           while (segStart < line.length) {
-            const col = accentMask[lineBase + segStart];
+            const col = accentMask[lineBase + segStart], em = emphMask[lineBase + segStart];
             let segEnd = segStart + 1;
-            while (segEnd < line.length && accentMask[lineBase + segEnd] === col) segEnd++;
+            while (segEnd < line.length && accentMask[lineBase + segEnd] === col && emphMask[lineBase + segEnd] === em) segEnd++;
             const chunk = line.slice(segStart, segEnd);
-            const sx = x0 + c.measureText(line.slice(0, segStart)).width;
+            const sx = x0 + lineWidth(line, lineBase, 0, segStart);
+            if (mixed) c.font = em ? accentFontCss! : baseFont;
             paintText(chunk, sx, y, col);
             segStart = segEnd;
           }
+          if (mixed) c.font = baseFont;
         });
       } else if (ts.strokeWidth && ts.strokeWidth > 0 && ts.strokeColor) {
         lines.forEach((line, li) => paintText(line, tx, startY + li * lineStep));

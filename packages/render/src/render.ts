@@ -50,7 +50,9 @@ export { publish };
 
 // r2 (Phase 4 Stage 4.0): speed-ramp video map, directional blur, zscale colour conversion,
 // animated mask sequences. Bumped so cached units rendered with the old filters are not reused.
-export const RENDERER_VERSION = 'r2';
+// r3: gated motion blur through overlay (gated tmix dropped frames) and in-stream freeze/hold seeks: units cached
+// by r2 can be short, so they are not reused.
+export const RENDERER_VERSION = 'r3';
 
 export type Quality = 'draft' | 'standard' | 'high';
 
@@ -569,6 +571,11 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
     if (Math.abs(v.dur - expect) > 2 / fps + 0.06 || v.w !== W || v.h !== H || !v.audio) {
       throw new FrameError('E_INTERNAL', `output verification failed: got ${v.dur}s ${v.w}x${v.h} audio=${v.audio}, expected ${r2(expect, 3)}s ${W}x${H}`);
     }
+    // The container takes the longer stream's length: a picture that came out short would pass above and play
+    // ahead of its sound. Check the picture itself.
+    if (v.vdur !== undefined && Math.abs(v.vdur - expect) > 2 / fps + 0.02) {
+      throw new FrameError('E_INTERNAL', `output verification failed: the picture is ${v.vdur}s but the edit is ${r2(expect, 3)}s (it would drift against the sound)`, 'a render unit came out short; re-render, and report the timeline if it repeats');
+    }
     return v;
   };
   if ((await exists(outPath)) && (await fsp.readFile(markerFile, 'utf8').catch(() => '')) === finalKey) {
@@ -657,7 +664,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
         for (const p of units[i]!.clips) {
           const c = p.clip;
           const m = media[c.src];
-          if (!c.stabilize || !m || m.kind !== 'video' || (c.freeze ?? 0) > 0 || vidstabMap.has(c.id)) continue;
+          if (!c.stabilize || !m || m.kind !== 'video' || (c.freeze ?? 0) > 0 || c.hold !== undefined || vidstabMap.has(c.id)) continue;
           const key = hashOf({ v: 1, h: m.hash, in: c.in, out: c.out, sh: c.stabilize.shakiness ?? 5, ac: c.stabilize.accuracy ?? 10 });
           const cachedTrf = project.cachePath('vidstab', `${key}.trf`);
           const relName = `vs-${c.id}.trf`;

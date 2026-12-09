@@ -128,7 +128,8 @@ function fitChain(fit: Clip['fit'], W: number, H: number, cx: number, cy: number
  */
 export function zoomExpr(c: Clip, frames: number, fps: number): string | undefined {
   const parts: string[] = [];
-  const ts = `(${n3(c.in)}+in*${n3(c.speed)}/${fps})`;
+  // perspective counts frames from 1 (`in` is 1 on the first frame).
+  const ts = `(${n3(c.in)}+(in-1)*${n3(c.speed)}/${fps})`;
   for (const z of c.zoom) {
     const amt = z.to - 1;
     if (amt <= 0) continue;
@@ -144,7 +145,7 @@ export function zoomExpr(c: Clip, frames: number, fps: number): string | undefin
   let env = '';
   if (parts.length) env = parts.reduce((a, b) => `max(${a},${b})`);
   const base = c.base !== 1 ? n3(c.base) : '';
-  const push = c.push > 0 ? `(1+${n3(c.push)}*in/${Math.max(1, frames)})` : '';
+  const push = c.push > 0 ? `(1+${n3(c.push)}*(in-1)/${Math.max(1, frames)})` : '';
   if (!env && !base && !push) return undefined;
   return [base, push, env ? `(1+${env})` : ''].filter(Boolean).join('*');
 }
@@ -191,12 +192,16 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     const c = p.clip;
     const m = media[c.src]!;
     const isFreeze = c.freeze !== undefined && c.freeze > 0;
+    // A held picture: one frame (at `hold`) fills the clip while its sound plays normally.
+    const isHold = !isFreeze && c.hold !== undefined && m.kind === 'video';
     const srcDur = isFreeze ? (2 / fps) : (c.speedRamp?.length ? Math.max(0.1, c.out - c.in) : (p.frames / fps) * c.speed);
     if (m.kind === 'image') inputs.push('-loop', '1', '-framerate', String(fps), '-t', n3(srcDur + 0.5), '-i', m.path);
     else if (m.kind === 'audio') inputs.push('-f', 'lavfi', '-t', n3(srcDur + 0.5), '-i', `color=c=${tl.settings.bg.replace('#', '0x')}:s=${W}x${H}:r=${fps}`);
-    else inputs.push('-ss', n3(c.in), '-t', n3(isFreeze ? Math.max(0.2, 2 / fps) : srcDur + 0.5), '-i', m.path);
+    // A single held frame is read from inside the stream: a container can outlast its video by a frame or two, and a
+    // seek past the last frame start decodes nothing (the unit would come out empty).
+    else inputs.push('-ss', n3(isFreeze || isHold ? Math.max(0, Math.min(isHold ? c.hold! : c.in, (m.dur ?? Infinity) - 0.1)) : c.in), '-t', n3(isFreeze || isHold ? Math.max(0.2, 2 / fps) : srcDur + 0.5), '-i', m.path);
     const chain: string[] = ['setpts=PTS-STARTPTS'];
-    if (isFreeze) {
+    if (isFreeze || isHold) {
       chain.push(`trim=end_frame=1`, 'loop=loop=-1:size=1', `setpts=N/(${fps}*TB)`);
     } else {
       if (c.reverse && m.kind === 'video') {
@@ -206,7 +211,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       else if (c.speed !== 1) chain.push(`setpts=PTS/${n3(c.speed)}`);
       chain.push(`fps=${fps}`);
     }
-    if (c.stabilize && m.kind === 'video' && !isFreeze) {
+    if (c.stabilize && m.kind === 'video' && !isFreeze && !isHold) {
       const trf = enc.vidstab?.get(c.id);
       if (trf) {
         const sm = Math.min(40, Math.max(2, Math.round(c.stabilize.smoothing ?? 10)));
@@ -241,7 +246,7 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
     // keyframed camera/transform fx) are applied to the matte so it lines up with the presenter pixel for pixel.
     if (useMattes) {
       const mp = enc.mattes!.get(c.id);
-      if (mp && !isFreeze && m.kind === 'video') {
+      if (mp && !isFreeze && !isHold && m.kind === 'video') {
         inputs.push('-t', n3(srcDur + 0.5), '-i', mp);
         const mc: string[] = ['setpts=PTS-STARTPTS'];
         if (c.reverse) mc.push(`trim=duration=${n3(srcDur)}`, 'reverse', 'setpts=PTS-STARTPTS');

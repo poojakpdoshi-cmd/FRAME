@@ -121,6 +121,9 @@ const staggerSpec = union([
   obj({ each: seconds.default(0.06), from: oneOf(['start', 'end', 'center', 'random'] as const).default('start'), ease: easing }),
 ]);
 
+/** Most text styles one scene may declare. */
+export const SCENE_STYLE_CAP = 24;
+
 const content = {
   safe: obj({ left: inset.default(0), top: inset.default(0), right: inset.default(0), bottom: inset.default(0) }).optional(),
   styles: arr(obj({
@@ -131,7 +134,7 @@ const content = {
     italic: bool().default(false),
     strokeColor: color.optional(),
     strokeWidth: num({ min: 0, max: 24 }).default(0),
-  }), { max: 24 }).optional(),
+  }), { max: SCENE_STYLE_CAP }).optional(),
   groups: arr(obj({
     id, parent: id.optional(), x: offset.default(0), y: offset.default(0),
     s: num({ min: .05, max: 5 }).default(1), r: motion.r.default(0),
@@ -183,6 +186,9 @@ const content = {
       pad: num({ min: 0, max: 120 }).default(16),
       radius: num({ min: 0, max: 200 }).default(14),
       accentColor: color.optional(),
+      /** *Accent* words on a rounded box of the accent colour (white text). */
+      accentBox: bool().optional(),
+      accentFont: str().optional(),
       spans: arr(obj({ text: str({ min: 1, max: 400 }), color: color.optional(), bold: bool().optional(), italic: bool().optional() }), { max: 24 }).optional(),
       gradient: gradient.optional(),
       /** Per character / word / line / spoken animation (kinetic typography). */

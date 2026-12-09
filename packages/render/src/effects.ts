@@ -15,7 +15,7 @@
  */
 import {
   type Clip, type Effect, type FxMask, type Key, type KeyProp, type Ease, type MaskKey,
-  sampleKeys, ease, springHorizon,
+  sampleKeys, ease, springHorizon, isPulse,
 } from '../../core/src/index.ts';
 import { canvasModule } from '../../motion/src/vector.ts';
 import { FrameError } from '../../core/src/errors.ts';
@@ -140,7 +140,8 @@ function combine(parts: (string | undefined)[], op: '*' | '+'): string | undefin
 /** Perspective filter implementing scale `S`, translation (X,Y as frame fractions), rotation R (deg) about the centre. */
 export function transformFilter(fx: Effect[], W: number, H: number, fps: number, bg: string, timeOffset = 0, transparent = false): string | undefined {
   const kfs = transforms(fx);
-  const T = timeOffset ? `(in/${fps}+${n(timeOffset)})` : `(in/${fps})`;
+  // perspective counts frames from 1 (`in` is 1 on the first frame), so frame k shows time (in-1)/fps.
+  const T = timeOffset ? `((in-1)/${fps}+${n(timeOffset)})` : `((in-1)/${fps})`;
   const S = combine(kfs.map((k) => keyExpr(k.keys, 's', T)), '*');
   const X = combine(kfs.map((k) => keyExpr(k.keys, 'x', T)), '+');
   const Y = combine(kfs.map((k) => keyExpr(k.keys, 'y', T)), '+');
@@ -513,7 +514,10 @@ function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string
       const gateExpr = f.gate === false ? undefined : motionActiveEnable(fx, timeOffset);
       if (gateExpr === '0') continue;
       const weights = Array.from({ length: f.frames }, (_, i) => n(Math.pow(f.decay ?? 0.6, f.frames - 1 - i))).join(' ');
-      out.push(`tmix=frames=${f.frames}:weights='${weights}'${gateExpr ? `:enable='${gateExpr}'` : ''}`);
+      const mix = `tmix=frames=${f.frames}:weights='${weights}'`;
+      // tmix with a timeline gate drops frames (it restarts its window: the clip comes out frames-1 short and the
+      // picture slips against the sound). Blur a copy all the way and show it only while the frame moves.
+      out.push(gateExpr ? `split=2[ma${tag}][mb${tag}];[mb${tag}]${mix}[mc${tag}];[ma${tag}][mc${tag}]overlay=format=auto:enable='${gateExpr}'` : mix);
     } else if (f.type === 'persp') {
       out.push(
         `perspective=x0='${n(f.x0 * W)}':y0='${n(f.y0 * H)}':x1='${n(f.x1 * W)}':y1='${n(f.y1 * H)}':x2='${n(f.x2 * W)}':y2='${n(f.y2 * H)}':x3='${n(f.x3 * W)}':y3='${n(f.y3 * H)}':interpolation=cubic`,
@@ -523,6 +527,24 @@ function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string
       out.push(
         `format=yuva420p,split=2[sf${tag}][ss${tag}];[ss${tag}]alphaextract,gblur=sigma=${n(f.blur)}[sa${tag}];color=c=${col}:s=${W}x${H}:r=${fps}:d=${D},format=yuva420p[sc${tag}];[sc${tag}][sa${tag}]alphamerge[sh${tag}];color=c=black@0:s=${W}x${H}:r=${fps}:d=${D},format=yuva420p[sb${tag}];[sb${tag}][sh${tag}]overlay=${Math.round(f.dx)}:${Math.round(f.dy)}:shortest=1,format=yuva420p,colorchannelmixer=aa=${n(f.opacity)}[so${tag}];[so${tag}][sf${tag}]overlay=0:0:shortest=1`,
       );
+    } else if (isPulse(f)) {
+      // Timed accents: each filter runs only inside its window (enable), so the rest of the clip is untouched.
+      // In this unit's own seconds: a pulse that ended before the unit starts is skipped, one that straddles it is cut.
+      const a = Math.max(0, f.at - timeOffset), b = f.at + f.d - timeOffset, m = Math.max(a, f.at + f.d / 2 - timeOffset);
+      if (b <= a) continue;
+      const win = (s: number, e: number) => `enable='between(t,${n(s)},${n(e)})'`;
+      if (f.type === 'rgb' || f.type === 'glitch') {
+        // Chroma planes are half width (4:2:0): a shift of px chroma pixels splits the colours by 2*px.
+        const px = Math.max(1, Math.round((f.amt * W * (f.type === 'glitch' ? 0.02 : 0.012)) / 2)), half = Math.max(1, Math.round(px / 2));
+        out.push(`chromashift=cbh=${-px}:crh=${px}:edge=smear:${win(a, m)}`, `chromashift=cbh=${-half}:crh=${half}:edge=smear:${win(m, b)}`);
+        if (f.type === 'glitch') out.push(`noise=alls=${Math.round(Math.min(60, 28 * f.amt))}:allf=t:${win(a, b)}`);
+      } else if (f.type === 'flash') {
+        out.push(`eq=brightness='${n(Math.min(1, 0.55 * f.amt))}*(1-(t-${n(a)})/${n(f.d)})':eval=frame:${win(a, b)}`);
+      } else {
+        // A focus pull: out of focus, sharpening in three steps.
+        const s = 14 * f.amt, k = f.d / 3;
+        out.push(`gblur=sigma=${n(s)}:${win(a, a + k)}`, `gblur=sigma=${n(s / 2.5)}:${win(a + k, a + 2 * k)}`, `gblur=sigma=${n(s / 7)}:${win(a + 2 * k, b)}`);
+      }
     }
   }
   return out;

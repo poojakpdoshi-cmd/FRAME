@@ -60,13 +60,14 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   plan [--reference v2] [--template reel] [--src v1,v2] [--target 30] [--ratio 9:16] [--title "..."] [--music a1] [--no-sfx] [--no-graphics]
   script <file.txt> [--wpm 150] [--narration a1] [--compile-only | --render [--preview] [--out file.mp4]]
   storyboard <plan.json> [--out file.mp4] [--preview] [--compile-only]
-  edit <op> [<op>...]                ops as strings, e.g. "cut 3.2 4.0" "zoom @phrase to=1.2" "fx panleft c2"  (or --json '[...]')
+  edit <op> [<op>...] [--dry-run]    ops as strings, e.g. "clean" "cut 3.2 4.0" "zoom @phrase to=1.2" (or --json '[...]'); --dry-run reports without saving
   undo [n] | redo [n] | checkout <rev>
   inspect [project|assets|timeline|transcript|silence|speech|diff|log|jobs|scenes] [--asset v1] [--from s] [--to s] [--find q] [--words]
   inspect scenes [--scene id | --spec json]
   inspect footage --asset v1 [--faces] [--ocr] [--temporalText] [--semantic [--gestures]] [--force]   local footage analysis (cached)
   inspect brief --asset v1 [--task informative|sports|cinematic|product|podcast|educational|generic] [--max n]
   inspect qa [--file out.mp4]
+  inspect style --style <id> [--file out.mp4]
   render [--preview] [--range a,b] [--quality draft|standard|high] [--out file.mp4] [--alpha] [--frames n] [--detach]
   status <job> [--cancel] [--wait s] | jobs
   render --scene id [--range localStart,localEnd]
@@ -280,7 +281,7 @@ export async function main(argv: string[]): Promise<number> {
       }
       case 'edit': {
         const ops = args.json ? (JSON.parse(String(args.json)) as unknown[]) : args._;
-        print(await api.edit(ctx, { ops, note: args.note as string }), pretty);
+        print(await api.edit(ctx, { ops, note: args.note as string, ...(args['dry-run'] ? { dryRun: true } : {}) }), pretty);
         return 0;
       }
       case 'undo':
@@ -297,6 +298,7 @@ export async function main(argv: string[]): Promise<number> {
           ...(args._[0] === 'scenes' && { scene: args.scene as string, spec: args.spec === undefined ? undefined : JSON.parse(String(args.spec)) }),
           ...((args._[0] === 'footage' || args._[0] === 'brief') && { task: args.task as string, faces: !!args.faces, ocr: !!args.ocr, temporalText: !!args.temporalText, semantic: !!args.semantic, gestures: !!args.gestures, force: !!args.force, maxSeconds: args.maxSeconds as number }),
           ...(args._[0] === 'qa' && { file: args.file as string, targetLufs: args.targetLufs as number }),
+          ...(args._[0] === 'style' && { style: args.style as string, file: args.file as string }),
           ...(args._[0] === 'review' && { file: args.file as string, maxFrames: args.maxFrames as number, width: args.width as number }),
           ...(args._[0] === 'compare' && { file: args.file as string, against: args.against as string, ...(args.at !== undefined && { at: String(args.at).split(',').map(Number) }) }) }), pretty);
         return 0;
