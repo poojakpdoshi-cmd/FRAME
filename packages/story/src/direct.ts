@@ -12,6 +12,7 @@
  * replaces the previous direction: every op it emits is tagged 'direct' and a `strip direct` goes first.
  */
 import type { Moment, MomentKind } from './moments.ts';
+import { parseKeys, sampleKeys } from '../../core/src/index.ts';
 
 /** Effects the director can compile. `transition:<type>` uses any FRAME transition at a cut. A grammar entry may
  * stack effects on one moment with '+', e.g. 'punch-hard+rgb'. */
@@ -162,15 +163,65 @@ export function planDirection(i: DirectInput): Direction {
   if (skipped.length) notes.push(`not placed: ${skipped.slice(0, 8).join('; ')}${skipped.length > 8 ? ` (+${skipped.length - 8})` : ''}`);
   // The previous direction goes first; transitions go last: they move clip edges, and every other op is anchored to
   // a clip by then.
-  return { ops: [{ op: 'strip', tag: TAG }, ...ops, ...trans], placements, notes };
+  return { ops: [{ op: 'strip', tag: TAG }, ...spill(ops), ...trans], placements, notes };
+
+  /**
+   * An effect that outlasts its shot carries on into the next ones: its curve is cut at the cut and continued,
+   * sampled frame by frame, on the other side, so a short shot never snaps the frame back mid-move.
+   */
+  function spill(list: Record<string, unknown>[]): Record<string, unknown>[] {
+    const STEP = 1 / 30;
+    const at = new Map(i.clips.map((c, k) => [c.id, k]));
+    const blurred = new Map(list.filter((o) => o.kind === 'mblur').map((o) => [o.clip as string, o.frames as number]));
+    const key = (t: number, s: number, x: number, y: number, first: boolean) => {
+      const lim = Math.max(0, (s - 1) / 2), cl = (v: number) => r3(Math.max(-lim, Math.min(lim, v)));
+      return `${r3(t)}:s=${r3(s)},x=${cl(x)},y=${cl(y)}${first ? '' : ',e=linear'}`;
+    };
+    return list.flatMap((o) => {
+      const k = o.op === 'fx' && o.kind === 'kf' && typeof o.keys === 'string' ? at.get(o.clip as string) : undefined;
+      if (k === undefined) return [o];
+      const c = i.clips[k]!;
+      const ks = parseKeys(o.keys);
+      const T = ks[ks.length - 1]!.t;
+      if (ks.length < 2 || T <= c.dur + 1e-3) return [o];
+      const v = (t: number) => [sampleKeys(ks, 's', t), sampleKeys(ks, 'x', t), sampleKeys(ks, 'y', t)] as const;
+      const sampled = (clip: string, from: number, to: number, off: number) => {
+        const pts: string[] = [];
+        for (let t = from; t < to - 1e-6; t += STEP) pts.push(key(t, ...v(t + off), !pts.length));
+        pts.push(key(to, ...v(to + off), !pts.length));
+        return { op: 'fx', kind: 'kf', clip, keys: pts.join(';'), tag: TAG };
+      };
+      // This shot: its own keys up to the cut, then the curve sampled to the cut.
+      const own = ks.filter((q) => q.t < c.dur - 1e-3);
+      const lastOwn = own[own.length - 1]?.t ?? 0;
+      const head = own.map((q, j) => key(q.t, ...v(q.t), !j));
+      const tailPts = sampled(c.id, lastOwn, c.dur, 0).keys.split(';').slice(1).map((p) => (p.includes(',e=') ? p : `${p},e=linear`));
+      const out: Record<string, unknown>[] = [{ ...o, keys: [...head, ...tailPts].join(';') }];
+      // The shots after it, for as long as the curve runs.
+      for (let n = k + 1; n < i.clips.length; n++) {
+        const d = i.clips[n]!;
+        const off = d.start - c.start;
+        if (off >= T - 1e-3) break;
+        out.push(sampled(d.id, 0, Math.min(d.dur, T - off), off));
+        const fr = blurred.get(c.id);
+        if (fr) out.push(blur(d.id, fr));
+      }
+      return out;
+    });
+  }
 
   /** A tagged transform on a clip: keys are [clip-local t, scale, x?, y?, ease?], scaled about the subject's focus. */
   function kf(clip: string, keys: [number, number, number?, number?, string?][]): Record<string, unknown> {
     const f = i.focus ?? { x: 0.5, y: 0.5 };
-    const k = keys.map(([t, s, dx = 0, dy = 0, e], j) => {
+    const pos = keys.map(([, s, dx = 0, dy = 0]) => {
       const lim = (s - 1) / 2, cl = (v: number) => r3(Math.max(-lim, Math.min(lim, v)));
-      const x = cl((f.x - 0.5) * (1 - s) + dx), y = cl((f.y - 0.5) * (1 - s) + dy);
-      return `${r3(t)}:s=${r3(s)}${x ? `,x=${x}` : ''}${y ? `,y=${y}` : ''}${j && e ? `,e=${e}` : ''}`;
+      return [cl((f.x - 0.5) * (1 - s) + dx), cl((f.y - 0.5) * (1 - s) + dy)] as const;
+    });
+    // Each property is keyed on its own: once x or y moves, every key states it, so it comes back to 0 with the scale.
+    const anyX = pos.some(([x]) => x), anyY = pos.some(([, y]) => y);
+    const k = keys.map(([t, s, , , e], j) => {
+      const [x, y] = pos[j]!;
+      return `${r3(t)}:s=${r3(s)}${anyX ? `,x=${x}` : ''}${anyY ? `,y=${y}` : ''}${j && e ? `,e=${e}` : ''}`;
     });
     return { op: 'fx', kind: 'kf', clip, keys: k.join(';'), tag: TAG };
   }

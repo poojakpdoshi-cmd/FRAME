@@ -31,7 +31,7 @@ test('each moment gets an effect from its rule, tagged so a re-run replaces it, 
   assert.ok(d.ops.slice(1).every((o) => o.tag === 'direct'));
   // The hook opens close and pulls back; the whip lands on the incoming shot at its start; both motion-blurred.
   assert.deepEqual(kf(d, 'c1'), ['0.05:s=1.18;0.6:s=1,e=out']);
-  assert.deepEqual(kf(d, 'c2'), ['0:s=1.2,x=0.09;0.18:s=1,e=out']);
+  assert.deepEqual(kf(d, 'c2'), ['0:s=1.2,x=0.09;0.18:s=1,x=0,e=out'], 'x returns to the centre with the scale');
   assert.deepEqual(d.ops.filter((o) => o.kind === 'mblur').map((o) => [o.clip, o.frames]), [['c1', 3], ['c2', 4]]);
   // The punch snaps in, holds and eases back, in clip time.
   assert.deepEqual(kf(d, 'c4'), ['1:s=1;1.12:s=1.1,e=out;1.45:s=1.1,e=linear;1.6:s=1,e=io']);
@@ -112,4 +112,22 @@ test('a stretch with no cut and no effect longer than the style allows gets a sl
   assert.deepEqual(kf(d, 'c4'), ['2.3:s=1;4.8:s=1.06,e=smooth']);
   // Within the limit: nothing added.
   assert.equal(planDirection({ clips, words, grammar, maxStatic: 6, moments: [] }).placements.length, 0);
+});
+
+test('an effect longer than its shot carries on into the next shots instead of snapping back at the cut', async () => {
+  const { parseKeys, sampleKeys } = await import('../../core/src/index.ts');
+  // A 0.24 s opening shot, a 0.15 s held shot, then the take moving on: the hook's pull (0.55 s) spans all three.
+  const clips = [{ id: 'c1', start: 0, dur: 0.24, src: 'v1' }, { id: 'c2', start: 0.24, dur: 0.15, src: 'v1' }, { id: 'c3', start: 0.39, dur: 3, src: 'v1' }];
+  const d = planDirection({ clips, words: [{ w: 'People', s: 0.05, e: 0.2 }, { w: 'are', s: 0.3, e: 0.5 }], moments: [mo('hook', 0.05, 'People', 1)], grammar: { perMin: 30, minGap: 1, rules: [{ on: 'hook', do: ['pull'] }] } });
+  const kfs = d.ops.filter((o) => o.kind === 'kf') as { clip: string; keys: string }[];
+  assert.deepEqual(kfs.map((o) => o.clip), ['c1', 'c2', 'c3']);
+  const val = (clip: string, t: number) => sampleKeys(parseKeys(kfs.find((o) => o.clip === clip)!.keys), 's', t);
+  // Continuous across both cuts (timeline 0.24 and 0.39), and back to 1 when the pull ends (0.6).
+  assert.ok(Math.abs(val('c1', 0.24) - val('c2', 0)) < 0.002, `${val('c1', 0.24)} vs ${val('c2', 0)}`);
+  assert.ok(Math.abs(val('c2', 0.15) - val('c3', 0)) < 0.002, `${val('c2', 0.15)} vs ${val('c3', 0)}`);
+  assert.ok(val('c1', 0.24) > 1.03, 'still pulling at the first cut');
+  assert.equal(val('c3', 0.21), 1);
+  assert.equal(val('c3', 2), 1);
+  // The motion blur goes with the move.
+  assert.deepEqual(d.ops.filter((o) => o.kind === 'mblur').map((o) => o.clip).sort(), ['c1', 'c2', 'c3']);
 });
