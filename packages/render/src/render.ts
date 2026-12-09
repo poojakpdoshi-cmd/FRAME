@@ -50,7 +50,9 @@ export { publish };
 
 // r2 (Phase 4 Stage 4.0): speed-ramp video map, directional blur, zscale colour conversion,
 // animated mask sequences. Bumped so cached units rendered with the old filters are not reused.
-export const RENDERER_VERSION = 'r2';
+// r3: gated motion blur through overlay (gated tmix dropped frames) and in-stream freeze/hold seeks: units cached
+// by r2 can be short, so they are not reused.
+export const RENDERER_VERSION = 'r3';
 
 export type Quality = 'draft' | 'standard' | 'high';
 
