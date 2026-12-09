@@ -109,14 +109,28 @@ export function settleEdges(
     }
     notes.push(`  ${c.id}: "${said}" plays over the first steady frame (${c.src} @ ${r2(at)}s) — ${why}`);
   }
-  // Take ends: trim a silent stretch after the picture starts moving; keep (and say so) when words are still spoken.
+  // Take ends: trim a silent stretch after the picture starts moving. When words are still being said, they play over
+  // the last steady frame (held, pushing in slowly): the viewer never sees the camera being reached for.
   for (let i = 0; i < tl.clips.length; i++) {
     const c = tl.clips[i]!;
     const E = edges[c.src];
     if (!E || E.tailMove <= 0 || c.out <= E.tail + F / 2 || !plain(c)) continue;
     const late = (transcripts[c.src] ?? []).filter((w) => w.e > E.tail + 0.02 && w.s < c.out - 0.02);
     if (late.length) {
-      notes.push(`  ${c.id} ends moving (the camera is being reached for from ${r2(E.tail)}s) — kept: "${late.map((w) => w.w).join(' ')}" is still being said`);
+      const at = Math.max(0, Math.min(E.tail, durOf(c.src) - END) - F);
+      const d = c.out - E.tail;
+      const pushIn = d >= 0.4 ? { push: 0.03 } : {};
+      if (E.tail <= c.in + F) {
+        c.hold = at;
+        if (d >= 0.4 && !c.push) c.push = 0.03;
+      } else {
+        const off = E.tail - c.in;
+        const held = newClip(tl, c.src, E.tail, c.out, { ...look(c), vol: c.vol, mute: c.mute, hold: at, ...pushIn, ...(c.lcut && { lcut: c.lcut }), ...(c.fx && { fx: shiftFx(c.fx, -off) }) });
+        delete c.lcut;
+        c.out = E.tail;
+        tl.clips.splice(++i, 0, held);
+      }
+      notes.push(`  ${c.id}: "${late.map((w) => w.w).join(' ')}" plays over the last steady frame (${c.src} @ ${r2(at)}s) — from ${r2(E.tail)}s the camera is being reached for`);
       continue;
     }
     if (E.tail <= c.in + F) {

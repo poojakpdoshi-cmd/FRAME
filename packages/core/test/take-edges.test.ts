@@ -68,14 +68,22 @@ test('the opening shot holds its first steady frame under its first words, then 
   assert.deepEqual(timelineWords(t, tr).map((w) => w.w), ['People', 'are', 'editing']);
 });
 
-test('a take end that moves: silence is trimmed, words are kept and reported', () => {
+test('a take end that moves: silence is trimmed; words still being said play over the last steady frame', () => {
   const tr = { a: [W('bye', 1, 1.5)], b: [W('this', 1, 1.4), W('video', 1.5, 2.2)] };
   const t = tl(['a', 0, 2.4], ['b', 0, 2.3]);
   const notes = settleEdges(t, tr, { a: edge(0, 0, 1.8, 0.1), b: edge(0, 0, 1.6, 0.1) }, dur);
-  assert.equal(t.clips[0]!.out, 1.8);
-  assert.equal(t.clips[1]!.out, 2.3);
+  const F = 1 / 30;
+  assert.deepEqual(t.clips.map((c) => [c.src, c.in, c.out, c.hold, c.push]), [['a', 0, 1.8, undefined, 0], ['b', 0, 1.6, undefined, 0], ['b', 1.6, 2.3, 1.6 - F, 0.03]]);
   assert.match(notes.join('\n'), /c1 ends at 1.8s: .* \(0.6s cut, no word lost\)/);
-  assert.match(notes.join('\n'), /c2 ends moving .* kept: "video" is still being said/);
+  assert.match(notes.join('\n'), /c2: "video" plays over the last steady frame \(b @ 1.57s\) — from 1.6s the camera is being reached for/);
+  assert.deepEqual(timelineWords(t, tr).map((w) => w.w), ['bye', 'this', 'video']);
+});
+
+test('a take that moves from its first frame to its last holds one steady frame under all of it', () => {
+  const tr = { a: [W('go', 1.1, 1.6)] };
+  const t = tl(['a', 1, 1.8]);
+  settleEdges(t, tr, { a: edge(0, 0, 0.9, 0.1) }, dur);
+  assert.deepEqual(t.clips.map((c) => [c.in, c.out, c.hold, c.push]), [[1, 1.8, 0.9 - 1 / 30, 0.03]], 'the last steady frame, from before the clip');
 });
 
 test('clean applies take edges when the picture was measured, and says when it was not', () => {
