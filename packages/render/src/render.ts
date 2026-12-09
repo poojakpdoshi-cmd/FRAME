@@ -657,7 +657,7 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
         for (const p of units[i]!.clips) {
           const c = p.clip;
           const m = media[c.src];
-          if (!c.stabilize || !m || m.kind !== 'video' || (c.freeze ?? 0) > 0 || vidstabMap.has(c.id)) continue;
+          if (!c.stabilize || !m || m.kind !== 'video' || (c.freeze ?? 0) > 0 || c.hold !== undefined || vidstabMap.has(c.id)) continue;
           const key = hashOf({ v: 1, h: m.hash, in: c.in, out: c.out, sh: c.stabilize.shakiness ?? 5, ac: c.stabilize.accuracy ?? 10 });
           const cachedTrf = project.cachePath('vidstab', `${key}.trf`);
           const relName = `vs-${c.id}.trf`;

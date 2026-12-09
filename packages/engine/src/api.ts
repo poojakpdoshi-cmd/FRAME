@@ -66,12 +66,14 @@ import {
   parseOpString,
   addTransition,
   type Envelope,
+  type TakeEdge,
 } from '../../core/src/index.ts';
 import { findMoments } from '../../story/src/moments.ts';
 import { planDirection } from '../../story/src/direct.ts';
 import { maxCameraScale } from '../../story/src/camera.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { restoreVideo } from '../../media/src/restore.ts';
+import { takeEdges } from '../../media/src/settle.ts';
 import { speechMap, alignAudit } from '../../media/src/speech.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
@@ -685,7 +687,7 @@ async function opContext(p: Project, tl: Timeline) {
   const assets: Record<string, { dur: number; kind: string; path?: string }> = {};
   for (const a of await p.assets()) assets[a.id] = { dur: a.dur, kind: a.kind, path: a.path };
   const transcripts = await transcriptsFor(p, tl.clips.map((c) => c.src));
-  return { assets, transcripts, presets: PRESET_NAMES, sfxKinds: SFX_KINDS, envelopes: undefined as Record<string, Envelope | undefined> | undefined };
+  return { assets, transcripts, presets: PRESET_NAMES, sfxKinds: SFX_KINDS, envelopes: undefined as Record<string, Envelope | undefined> | undefined, edges: undefined as Record<string, TakeEdge | undefined> | undefined };
 }
 
 /** Speech-energy envelopes (10 ms RMS, dBFS) that `clean` reads pauses from; cached by asset hash. */
@@ -701,6 +703,28 @@ async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<s
       ff ??= (await ffmpegInfo()).ffmpeg;
       // No envelope means `clean` falls back to word gaps for this source, and says so.
       e = await pcm(ff, a.path, Math.ceil(a.dur) + 1).then((x) => computeEnvelope(x, SYNC_RATE, 0.01)).catch(() => undefined);
+      if (e) await writeJson(key, e, false);
+    }
+    out[id] = e;
+  }
+  return out;
+}
+
+/**
+ * Where each video source's picture is steady (the recording starting and stopping, read from the picture);
+ * cached by asset hash. A source that cannot be read gets none, and `clean` leaves its ends as the audio has them.
+ */
+async function edgesFor(p: Project, ids: Iterable<string>): Promise<Record<string, TakeEdge | undefined>> {
+  const out: Record<string, TakeEdge | undefined> = {};
+  let ff: string | undefined;
+  for (const id of new Set(ids)) {
+    const a = await p.asset(id).catch(() => undefined);
+    if (!a || a.kind !== 'video' || !(a.dur > 0)) continue;
+    const key = p.cachePath('an', `${a.hash}-edges1.json`);
+    let e = await readJsonOr<TakeEdge | undefined>(key, undefined);
+    if (!e) {
+      ff ??= (await ffmpegInfo()).ffmpeg;
+      e = await takeEdges(ff, a.path, a.dur).catch(() => undefined);
       if (e) await writeJson(key, e, false);
     }
     out[id] = e;
@@ -819,6 +843,9 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
     // `clean` reads pauses from the audio as well as the words: load (or compute once) each source's envelope.
     if (inp.ops!.some((raw) => (typeof raw === 'string' ? /^\s*clean\b/.test(raw) : (raw as { op?: unknown } | null)?.op === 'clean'))) {
       c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
+      // ... and the picture, for the ends of each take (unless every clean says edges=false).
+      const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^s*clean/.test(raw) && !/edges=(false|0|no)/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);
+      if (wantsEdges) c.edges = await edgesFor(p, base.clips.map((x) => x.src));
     }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
     const directNotes: string[] = [];

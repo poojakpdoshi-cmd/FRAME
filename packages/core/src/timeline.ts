@@ -137,6 +137,8 @@ export interface Clip {
   reverse?: boolean;
   /** Freeze-frame duration in seconds (holds frame at `in`, silent audio). */
   freeze?: number;
+  /** Held picture: the frame at this source second fills the whole clip while its own sound plays (in..out). */
+  hold?: number;
   /** Variable speed ramp keyframes (t = source offset from `in`). */
   speedRamp?: SpeedKey[];
   /** Video stabilization parameters. */
@@ -486,12 +488,26 @@ export function timelineWords(tl: Timeline, transcripts: Record<string, Word[] |
     const words = transcripts[p.clip.src];
     if (!words) continue;
     const c = p.clip;
+    // A J-cut plays the clip's sound before its picture (and an L-cut after it): those words are heard too.
+    // Same limits as the mixer: no further back than the source or the timeline allow.
+    const k = placed.indexOf(p);
+    const lead = Math.max(0, Math.min(c.jcut ?? 0, c.in / c.speed, p.start));
+    const nextDur = placed[k + 1]?.dur ?? 0;
+    const trail = Math.max(0, Math.min(c.lcut ?? 0, nextDur));
+    const prev = placed[k - 1]?.clip;
     words.forEach((w, i) => {
       const mid = (w.s + w.e) / 2;
-      if (mid < c.in || mid >= c.out) return;
-      const s = p.start + (Math.max(w.s, c.in) - c.in) / c.speed;
-      const e = p.start + (Math.min(w.e, c.out) - c.in) / c.speed;
-      out.push({ ...w, s, e, src: c.src, i, k: 0 });
+      if (mid >= c.in && mid < c.out) {
+        const s = p.start + (Math.max(w.s, c.in) - c.in) / c.speed;
+        const e = p.start + (Math.min(w.e, c.out) - c.in) / c.speed;
+        out.push({ ...w, s, e, src: c.src, i, k: 0 });
+      } else if (lead > 0 && mid < c.in && mid >= c.in - lead * c.speed && !(prev?.src === c.src && mid >= prev.in && mid < prev.out)) {
+        const s = p.start - (c.in - Math.max(w.s, c.in - lead * c.speed)) / c.speed;
+        out.push({ ...w, s, e: p.start - (c.in - w.e) / c.speed, src: c.src, i, k: 0 });
+      } else if (trail > 0 && mid >= c.out && mid < c.out + trail * c.speed) {
+        const end = p.start + p.dur;
+        out.push({ ...w, s: end + (w.s - c.out) / c.speed, e: end + (Math.min(w.e, c.out + trail * c.speed) - c.out) / c.speed, src: c.src, i, k: 0 });
+      }
     });
   }
   out.sort((a, b) => a.s - b.s);

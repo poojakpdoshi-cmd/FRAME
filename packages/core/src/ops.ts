@@ -34,6 +34,7 @@ import {
 import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
+import { settleEdges, type TakeEdge } from './edges.ts';
 import {
   FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
   parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx, ease,
@@ -47,6 +48,8 @@ export interface OpContext {
   sfxKinds?: string[];
   /** Speech-energy envelopes per source (for `clean`); without one, `clean` falls back to word gaps. */
   envelopes?: Record<string, Envelope | undefined>;
+  /** Where each source's picture is steady (for `clean`): the recording starting and stopping is never shown. */
+  edges?: Record<string, TakeEdge | undefined>;
 }
 
 const anchor = union([num(), str({ min: 1 })]);
@@ -60,7 +63,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
   delete: obj({ op: str(), text: str({ min: 1 }).optional(), fillers: bool().optional(), pad: num({ min: 0, max: 0.5 }).default(0.03) }),
   tighten: obj({ op: str(), max: num({ min: 0.05, max: 5 }).default(0.35), pad: num({ min: 0, max: 0.5 }).default(0.08) }),
-  clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true) }),
+  clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true), edges: bool().default(true) }),
   keep: obj({ op: str(), src: str(), ranges: arr(arr(num(), { min: 2, max: 2 }), { min: 1 }), append: bool().default(false) }),
   add: obj({ op: str(), src: str(), in: num({ min: 0 }).default(0), out: num({ min: 0 }).optional(), index: num({ int: true, min: 0 }).optional() }),
   trim: obj({ op: str(), clip: str(), in: num({ min: 0 }).optional(), out: num({ min: 0 }).optional() }),
@@ -601,7 +604,12 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const shown = list.slice(0, 24).map((x) => `  ${x.src} ${r2(x.s)}-${r2(x.e)} ${x.kind}: ${x.why}`);
       const more = list.length > shown.length ? [`  … ${list.length - shown.length} more`] : [];
       const head = `clean ${list.length} cuts ${r2(secs)}s${kinds ? ` (${kinds})` : ''} basis ${[...bases].join('+') || 'none'}`;
-      return [head, ...shown, ...more].join('\n');
+      // Take edges: the picture of the recording starting/stopping (measured from the video, not the audio).
+      const edgeNotes = op.edges && ctx.edges ? settleEdges(tl, ctx.transcripts, ctx.edges, (s) => ctx.assets[s]?.dur ?? Infinity) : [];
+      const edgeHead = !op.edges ? [] : ctx.edges
+        ? [`take edges: ${edgeNotes.length ? `${edgeNotes.length} changes` : 'nothing shows the camera starting'}`, ...edgeNotes]
+        : ['take edges: not measured (no video analysis in this context)'];
+      return [head, ...shown, ...more, ...edgeHead].join('\n');
     }
     case 'tighten': {
       const max = op.max as number;

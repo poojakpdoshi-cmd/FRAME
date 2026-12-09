@@ -113,7 +113,7 @@ export function samplingFps(seconds: number, nativeFps: number): number {
 
 interface FrameStat { t: number; luma: number; clipLow: number; clipHigh: number; detail: number; diff: number; hist: Float32Array; grid: number[]; thumb?: number[]; t32?: Float32Array }
 
-function stream(bin: string, args: string[], onData: (b: Buffer) => void, signal?: AbortSignal): Promise<void> {
+export function stream(bin: string, args: string[], onData: (b: Buffer) => void, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
     let err = '';

@@ -91,7 +91,7 @@ export async function avFindings(tl: Timeline, words: TlWord[], analyses: Map<st
       const a = a0 + origin, b = b0 + origin;
       const mid = (a + b) / 2, p = placed.find((q) => mid >= q.start && mid < q.start + q.dur);
       if (!p) continue;
-      const intended = (p.clip as { freeze?: unknown }).freeze !== undefined || p.clip.speed < 0.3 || tl.broll.some((x) => { const at = resolveRef(placed, x.ref); return at !== undefined && a >= at && b <= at + x.d; }) || (tl.scenes ?? []).some((x) => typeof x.spec.at === 'number' && a >= x.spec.at && b <= x.spec.at + x.spec.duration);
+      const intended = (p.clip as { freeze?: unknown }).freeze !== undefined || (p.clip as { hold?: unknown }).hold !== undefined || p.clip.speed < 0.3 || tl.broll.some((x) => { const at = resolveRef(placed, x.ref); return at !== undefined && a >= at && b <= at + x.d; }) || (tl.scenes ?? []).some((x) => typeof x.spec.at === 'number' && a >= x.spec.at && b <= x.spec.at + x.spec.duration);
       const an = analyses.get(p.clip.src);
       const src = p.clip.in + (mid - p.start) * p.clip.speed;
       const srcMotion = an?.observed.motion[Math.floor(src / 0.5)];
