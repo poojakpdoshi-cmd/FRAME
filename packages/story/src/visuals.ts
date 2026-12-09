@@ -188,7 +188,9 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       const { kind, why } = classify(tx, hits, si === 0);
       const prev = beats.at(-1);
       const sameSentence = ci > 0;
-      if (prev && ((kind === 'plain' && sameSentence) || (kind === prev.kind && (kind === 'cta' || kind === 'names')))) {
+      // Names that a count's sentence goes on to credit ("39 skills, so Codex or Antigravity can also edit…") are its details.
+      const creditsCount = kind === 'names' && sameSentence && prev?.kind === 'count' && !NEG_RE.test(tx);
+      if (prev && ((kind === 'plain' && sameSentence) || creditsCount || (kind === prev.kind && (kind === 'cta' || kind === 'names')))) {
         prev.k1 = c1; prev.t1 = ws[c1]!.e; prev.text += ` ${ws.slice(c0, c1 + 1).map((w) => w.w).join(' ')}`;
         return;
       }
@@ -219,8 +221,14 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     if (w && w.beats.at(-1) === k - 1) {
       const limit = i.maxSplitRun ?? 14;
       if (b.t1 - w.at <= limit) { w.beats.push(k); return; }
-      // Too long a split: the face comes back for the weaker of the last beat and this one.
+      // Too long a split: the face comes back for the weaker of the last beat and this one, unless both carry the
+      // point (a number, a change, a swap, the call to action): a run of strong panels may go on to 1.8× the limit.
       const p = w.beats.at(-1)!, pb = beats[p]!;
+      if (PRIORITY[pb.kind] >= 4 && PRIORITY[b.kind] >= 4 && b.t1 - w.at <= limit * 1.8) {
+        w.beats.push(k);
+        notes.push(`  ${r3(b.t0)}s split continues past ${limit}s: the ${pb.kind} and the ${b.kind} both carry the point`);
+        return;
+      }
       if (w.beats.length >= 2 && PRIORITY[pb.kind] < PRIORITY[b.kind]) {
         w.beats.pop();
         pb.full = true;
@@ -252,6 +260,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     { id: 'x-big-ok', font: T.fonts.strong, size: 150, color: T.ok },
     { id: 'x-stamp', font: 'heavy', size: 96, color: T.danger, tracking: 0.08 },
     { id: 'x-title', font: T.fonts.mono, size: 34, color: T.muted },
+    { id: 'x-icon', font: T.fonts.mono, size: 44, color: '#FFFFFF' },
   ];
   const styles = (layers: KitLayer[]) => typeScale(sceneStyles(T, layers, EXTRA.filter((s) => layers.some((l) => l.style === s.id))));
   const tOf = (k: number) => ws[k]!.s;
@@ -335,7 +344,22 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       case 'count': {
         const k = findWord(b, /^\d+$/), v = Number(norm(ws[k]!.w));
         const label = ws.slice(k + 1, Math.min(b.k1, k + 2) + 1).map((w) => bare(w.w)).filter((w) => !STOP.has(w.toLowerCase())).join(' ') || 'total';
-        out.push(...countUp('ct', P, { value: v, label, at: Math.max(at, rel(tOf(k)) - 0.5), dur: 0.5 }, T));
+        // Names the sentence credits after the number become its details: a ✓ row each, landing when said, with the brand chip.
+        // A name after "like"/"than"/"as" is the comparison ("…like Claude do"), not one of them.
+        const credited = distinct(hits.filter((h) => h.k > k && !/^(like|than|as|unlike)$/.test(norm(ws[h.k - 1]?.w ?? '')))).filter((n) => n !== brand).slice(0, 3);
+        if (!credited.length) {
+          out.push(...countUp('ct', P, { value: v, label, at: Math.max(at, rel(tOf(k)) - 0.5), dur: 0.5 }, T));
+        } else {
+          out.push(...countUp('ct', { x: 0.25, y: 0.27, w: 0.38, h: 0.27 }, { value: v, label, at: Math.max(at, rel(tOf(k)) - 0.5), dur: 0.5 }, T));
+          const modal = findWord(b, /^(can|could|will|now)$/);
+          const what = modal >= 0 ? ws.slice(modal + 1, b.k1 + 1).map((w) => norm(w.w)).filter((w) => !STOP.has(w) && !nameTok.has(w)).slice(0, 3).join(' ') : '';
+          const firstAt = rel(hits.find((h) => h.name === credited[0])!.t);
+          if (what) { try { out.push(textL('ct-h', { x: 0.69, y: 0.165, w: 0.5, h: 0.024 }, what.toUpperCase(), 'pn-label', fadeIn(Math.max(at, firstAt - 0.3)), 'left')); } catch { /* too long: no header */ } }
+          const rows: KitBox = { x: 0.66, y: r3(0.2 + 0.0375 * credited.length), w: 0.56, h: r3(0.075 * credited.length) };
+          const when = credited.map((n) => rel(hits.find((h) => h.name === n)!.t));
+          out.push(...checklist('ct-ok', rows, credited.map((n, j) => ({ label: n, ok: true, at: when[j]! })), T));
+          if (brand) credited.forEach((_, j) => out.push(...uiBadge(`ct-b${j}`, { x: 0.835, y: r3(rows.y - rows.h / 2 + 0.075 * (j + 0.5)), w: 0.2, h: 0.042 }, `+ ${brand}`, 'ok', T, seq([{ t: 0, o: 0 }], pop(when[j]! + 0.25)))));
+        }
         title = [brand?.toLowerCase(), label].filter(Boolean).join(' · ');
         if (label.split(' ').length <= 2) badge = { text: `${v} ${label.split(' ').at(-1)!.toUpperCase()}`, tone: 'accent' };
         break;
@@ -369,9 +393,19 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     return b.kind === 'cta' ? [...head, ...out] : [...head, ...windowCard('win', CARD, title, Math.max(floor, at - 0.1), badge), ...out];
   };
 
-  // A dark card that slides down with the picture, grid lines after it lands; it slides up with it at the window's end.
-  const backdrop = (enter: boolean): KitLayer[] => panelBackdrop('bd', undefined, T, enter ? [{ t: 0, o: 1, y: -shift }, { t: 0.3, y: 0, e: 'io' }] : [{ t: 0, o: 1 }])
-    .map((l) => (l.id === 'bd' ? { ...l, bleed: true } : { ...l, bleed: true, keys: enter ? [{ t: 0.3, o: 0 }, { t: 0.7, o: 0.4, e: 'out' }] : [{ t: 0, o: 0.4 }] }));
+  // A dark card that slides down with the picture and slides up with it at the window's end (the panels' windows
+  // cover where grid lines would be). Below it the face sits in a rounded card: a dark frame over the bottom half
+  // with a rounded hole, drawn as one path (the hole runs the other way round, so the nonzero fill leaves it open).
+  const FACE = (() => {
+    const W = 1080, H = 960, x0 = 44, x1 = W - 44, y0 = 42, y1 = H - 30, r = 40;
+    const hole = `M ${x0 + r} ${y0} Q ${x0} ${y0} ${x0} ${y0 + r} L ${x0} ${y1 - r} Q ${x0} ${y1} ${x0 + r} ${y1} L ${x1 - r} ${y1} Q ${x1} ${y1} ${x1} ${y1 - r} L ${x1} ${y0 + r} Q ${x1} ${y0} ${x1 - r} ${y0} Z`;
+    return { d: `M 0 0 L ${W} 0 L ${W} ${H} L 0 ${H} Z ${hole}`, view: { w: W, h: H } };
+  })();
+  const backdrop = (enter: boolean): KitLayer[] => [
+    ...panelBackdrop('bd', undefined, T, enter ? [{ t: 0, o: 1, y: -shift }, { t: 0.3, y: 0, e: 'io' }] : [{ t: 0, o: 1 }]).filter((l) => l.id === 'bd').map((l) => ({ ...l, bleed: true })),
+    { id: 'face', kind: 'path', ...FACE, x: 0.5, y: 0.75, w: 1, h: 0.5, fill: T.surface, stroke: 0, bleed: true, overlap: true,
+      keys: enter ? [{ t: 0, o: 0 }, { t: 0.3, o: 1, e: 'io' }] : [{ t: 0, o: 1 }] },
+  ];
 
   let n = 0;
   for (const w of kept) {
@@ -418,6 +452,35 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         notes.push(`  ${at}s full face, hook: title "${title}" (the number the opening line promises)`);
       }
     } else notes.push(`  0s full face, hook: no number in the opening line, no title`);
+  }
+  // The tool the opening line names, as an app card at the top: what is being done in it, then its name when it is
+  // said, a progress line running. It leaves before the hook's title takes the same place.
+  if (hook && hook.kind === 'hook') {
+    const tool = nameHits(ws, hook.k0, hook.k1, names).find((h) => h.name !== brand);
+    if (tool) {
+      let a = -1;
+      for (let k = hook.k0; k < tool.k; k++) { const x = norm(ws[k]!.w); if (/ing$/.test(x) && x.length > 4 && !STOP.has(x) && !/^(using|thing|nothing|something|everything)$/.test(x)) { a = k; break; } }
+      const act = a >= 0 ? ws.slice(a, tool.k).map((w) => bare(w.w)) : [];
+      while (act.length && /^(using|with|in|on|via|through|by|inside)$/i.test(act.at(-1)!)) act.pop();
+      const numK = ws.slice(hook.k0, hook.k1 + 1).findIndex((w) => norm(w.w) in NUM_WORDS || /^\d+$/.test(norm(w.w)));
+      const titleAt = numK >= 0 ? snap(ws[hook.k0 + numK]!.s) : r3(hook.t1 + 0.3);
+      const at = snap(a >= 0 ? ws[a]!.s : tool.t), d = r3(Math.min(titleAt, kept[0]?.at ?? Infinity, i.dur) - at - F);
+      if (d >= 1.2) {
+        const tName = r3(Math.max(0.15, tool.t - at));
+        const out: KitLayer[] = [
+          { id: 'hc', kind: 'rrect', x: 0.5, y: 0.085, w: 0.92, h: 0.105, radius: 28, fill: '#171E2BEB', strokeColor: '#2A3344', strokeWidth: 3, overlap: true, keys: rise(0, 0.3, 0.015) },
+          { id: 'hc-ic', kind: 'rrect', x: 0.115, y: 0.085, w: 0.1, h: 0.056, radius: 18, fill: T.accent, overlap: true, keys: rise(0, 0.3, 0.015) },
+          textL('hc-g', { x: 0.115, y: 0.085, w: 0.08, h: 0.03 }, '>_', 'x-icon', rise(0, 0.3, 0.015)),
+          { id: 'hc-tr', kind: 'rect', x: 0.5, y: 0.13, w: 0.86, h: 0.004, fill: T.line, overlap: true, keys: fadeIn(0.2) },
+          { id: 'hc-bar', kind: 'rect', x: 0.5, y: 0.13, w: 0.86, h: 0.004, fill: T.accent, overlap: true, keys: [{ t: 0, o: 1 }], reveal: { from: 'left', at: 0.2, d: r3(Math.max(0.5, d - 0.4)), e: 'linear' } },
+        ];
+        if (act.length) { try { out.push(textL('hc-l', { x: 0.575, y: 0.063, w: 0.73, h: 0.022 }, act.join(' ').toUpperCase(), 'pn-label', fadeIn(0.1), 'left')); } catch { /* too long for one line: no label */ } }
+        try { out.push(textL('hc-t', { x: 0.575, y: 0.098, w: 0.73, h: 0.045 }, tool.name, 'kit-title', seq([{ t: 0, o: 0 }], pop(tName)), 'left')); } catch { /* left out */ }
+        const layers = out.map((l) => ({ ...l, render: 'canvas', ...(l.keys ? { keys: [...clampKeys(l.keys as KitKey[], d - 0.3), { t: r3(d - 0.25), o: 1 }, { t: r3(d - F), o: 0 }] } : {}) }));
+        ops.push({ op: 'scene', id: `${VISUALS_SCENE_PREFIX}hook-card`, spec: { v: 1, at, duration: d, ratio: '9:16', styles: styles(layers), layers } });
+        notes.push(`  ${at}s full face, hook: ${tool.name} app card${act.length ? ` ("${act.join(' ')}")` : ''} — the tool the opening line names`);
+      }
+    }
   }
   if (reveal && brand && !kept.some((w) => w.beats.includes(beats.indexOf(reveal)))) {
     const at = snap(reveal.t0), end = (() => { const nx = beats[beats.indexOf(reveal) + 1]; return nx ? snap(nx.t0) : i.dur; })(), d = r3(end - at);

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planVisuals, type VWord } from '../src/visuals.ts';
 import { loadStylePack } from '../src/style-pack.ts';
+import { canvasModule } from '../../motion/src/vector.ts';
 
 const pack = loadStylePack('story-explainer');
 const T = pack.look.theme;
@@ -37,30 +38,34 @@ const texts = (s: { spec: { layers: Record<string, unknown>[] } }) => s.spec.lay
 
 test('each beat of the reel gets the kind its words call for', () => {
   const p = plan();
-  assert.deepEqual(p.beats.map((b) => b.kind), ['hook', 'problem', 'lockin', 'names', 'verdict', 'reveal', 'change', 'count', 'names', 'swap', 'cta']);
+  assert.deepEqual(p.beats.map((b) => b.kind), ['hook', 'problem', 'lockin', 'names', 'verdict', 'reveal', 'change', 'count', 'swap', 'cta']);
   assert.equal(p.brand, 'FRAME');
   assert.ok(p.names.includes('Antigravity') && p.names.includes('Codex'));
-  // One sentence with two figures and a list splits into three beats; "Antigravity and Codex" is never cut apart.
+  // One sentence with two figures splits into two beats; the names it then credits are the count's details.
+  // "Antigravity and Codex" is never cut apart.
   assert.match(p.beats[6]!.text, /36%$/);
-  assert.match(p.beats[7]!.text, /^and it has 39 total skills$/);
+  assert.match(p.beats[7]!.text, /^and it has 39 total skills so Codex or Antigravity can also edit videos professionally like Claude do\.$/);
   assert.match(p.beats[4]!.text, /Antigravity and Codex both/);
   // The call to action starts its own beat, with the "just" before it, and runs on into "save this video".
-  assert.match(p.beats[10]!.text, /^just follow me .* save this video\.$/);
+  assert.match(p.beats[9]!.text, /^just follow me .* save this video\.$/);
   assert.deepEqual(p.beats[1]!.chapter, { n: 1, label: 'TOKEN USAGE' });
   assert.deepEqual(p.beats[2]!.chapter, { n: 2, label: 'ONLY CLAUDE' });
 });
 
-test('splits for the panels, full face for the hook, the reveal and a list when a split runs long', () => {
+test('splits for the panels, full face for the hook, the reveal and a weak list when a split runs long', () => {
   const p = plan();
-  assert.equal(p.windows.length, 4);
-  const [w1, w2, w3, w4] = p.windows;
+  assert.equal(p.windows.length, 3);
+  const [w1, w2, w3] = p.windows;
   assert.ok(w1!.at > 5.5 && w1!.at <= 6.0, `first split starts on the first problem, not in the hook (${w1!.at})`);
-  for (const w of p.windows) assert.ok(Math.min(w.until, DUR) - w.at <= pack.layout.maxSplitRun + 0.5, `${w.at}-${w.until} within the run limit`);
-  assert.ok(w2!.at >= 20 && w3!.at >= 36.5 && w4!.at >= 46.8, 'the reveal (27.9-36.6) stays full face');
-  assert.ok(p.beats[3]!.full && p.beats[8]!.full, 'the two name lists give the face back');
+  // The run limit holds unless strong panels follow each other (change, count, swap, call to action): then up to 1.8×.
+  assert.ok(Math.min(w1!.until, DUR) - w1!.at <= pack.layout.maxSplitRun + 0.5 && Math.min(w2!.until, DUR) - w2!.at <= pack.layout.maxSplitRun + 0.5);
+  assert.ok(Math.min(w3!.until, DUR) - w3!.at <= pack.layout.maxSplitRun * 1.8 + 0.5);
+  assert.ok(w2!.at >= 20 && w3!.at >= 36.5, 'the reveal (27.9-36.6) stays full face');
+  assert.ok(p.beats[3]!.full, 'the weak name list gives the face back');
+  assert.deepEqual(w3!.beats.map((k) => p.beats[k]!.kind), ['change', 'count', 'swap', 'cta']);
   const layout = p.ops.filter((o) => o.op === 'layout');
   assert.deepEqual(layout[0], { op: 'layout', kind: 'full', at: 0, until: DUR + 1 });
-  assert.equal(layout.filter((o) => o.kind === 'split').length, 4);
+  assert.equal(layout.filter((o) => o.kind === 'split').length, 3);
   // Switches land a frame before a caption page, never inside one.
   const { pages } = reel();
   for (const w of p.windows) assert.ok(pages.some((s) => s >= w.at && s - w.at < 0.04), `${w.at} sits just before a page`);
@@ -104,7 +109,7 @@ test('panels sit in an app window with a verdict badge; the verdict strikes each
   assert.ok(countBeat.t0 - count.spec.at >= 0 && countBeat.t0 - count.spec.at < 0.04, `count starts on "and" (${count.spec.at} vs ${countBeat.t0})`);
   assert.ok(change.spec.at + change.spec.duration > said('36%'), 'the change panel is on screen when its number is said');
   // A window's first panel waits for the picture to finish sliding down (0.3 s) before anything lands on it.
-  for (const k of ['problem', 'verdict', 'change', 'swap']) {
+  for (const k of ['problem', 'verdict', 'change']) {
     const win = by(k).spec.layers.find((l) => l.id === 'win')!;
     assert.ok((win.keys as { t: number }[])[0]!.t >= 0.3, `${k}: the window waits for the slide`);
   }
@@ -141,6 +146,34 @@ test('captions carry meaning: names blue, problems red, gains green, on a box; s
   const idx = (t: number) => cap.ranges.findIndex((r) => t >= r.from && t < r.to);
   for (const pg of pages) assert.ok(idx(pg - 0.001) === idx(pg) && idx(pg + 0.001) === idx(pg) && idx(pg) >= 0, `page at ${pg}`);
   for (const r of cap.ranges.slice(1)) assert.ok(r.from >= cap.ranges[cap.ranges.indexOf(r) - 1]!.to, 'ranges never overlap');
+});
+
+test('the face sits in a rounded card while split; the hook names its tool on an app card; credited names join the count', () => {
+  const p = plan(), sc = scenes(p), by = (kind: string) => sc.find((s) => s.id.endsWith(`-${kind}`))!;
+  const { words } = reel();
+  const said = (w: string, after = 0) => words.find((x) => x.s > after && x.w.replace(/[.,]$/, '') === w)!.s;
+  // Every split scene frames the bottom half with a hole for the face: dark at the edges, open in the middle.
+  const ctx = canvasModule().createCanvas(1, 1).getContext('2d');
+  for (const s of sc.filter((x) => /^vs-\d/.test(x.id))) {
+    const face = s.spec.layers.find((l) => l.id === 'face')!;
+    assert.ok(face && face.fill && face.stroke === 0, `${s.id} has the face frame`);
+    const path = new (canvasModule().Path2D)(String(face.d));
+    assert.ok(ctx.isPointInPath(path, 10, 480) && ctx.isPointInPath(path, 540, 950), `${s.id}: frame at the edges`);
+    assert.ok(!ctx.isPointInPath(path, 540, 480) && !ctx.isPointInPath(path, 70, 480), `${s.id}: the face shows through`);
+  }
+  // The opening line's tool: what is being done, then its name when said; gone before the hook title.
+  const card = sc.find((s) => s.id.endsWith('hook-card'))!, title = sc.find((s) => s.id.endsWith('hook-title'))!;
+  assert.ok(texts(card).includes('EDITING PROFESSIONAL STYLE VIDEOS') && texts(card).includes('Claude Code'));
+  const nameAt = card.spec.at + (card.spec.layers.find((l) => l.id === 'hc-t')!.keys as { t: number; o?: number }[]).find((k) => (k.o ?? 0) > 0)!.t;
+  assert.ok(Math.abs(nameAt - said('Claude')) < 0.4, `the tool's name lands when said (${nameAt})`);
+  assert.ok(card.spec.at + card.spec.duration <= title.spec.at + 1e-6, 'the card leaves before the title');
+  // "…39 total skills so Codex or Antigravity can also edit videos professionally": ✓ rows with the brand chip.
+  const count = by('count');
+  assert.ok(['39', 'total skills', 'EDIT VIDEOS PROFESSIONALLY', 'Codex', 'Antigravity'].every((x) => texts(count).includes(x)), texts(count).join('|'));
+  assert.equal(texts(count).filter((x) => x === '+ FRAME').length, 2);
+  const rowAt = (id: string) => count.spec.at + (count.spec.layers.find((l) => l.id === id)!.keys as { t: number; o?: number }[]).find((k) => (k.o ?? 0) > 0)!.t;
+  assert.ok(Math.abs(rowAt('ct-ok-mark0') - said('Codex', 40)) < 0.4 && Math.abs(rowAt('ct-ok-mark1') - said('Antigravity', 40)) < 0.4, 'each row lands when its name is said');
+  for (const s of sc) assert.ok(s.spec.layers.length <= 32, `${s.id}: ${s.spec.layers.length} layers`);
 });
 
 test('no words, or words with nothing to show, give a full-face reel', () => {
