@@ -846,7 +846,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
     if (inp.ops!.some((raw) => (typeof raw === 'string' ? /^\s*clean\b/.test(raw) : (raw as { op?: unknown } | null)?.op === 'clean'))) {
       c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
       // ... and the picture, for the ends of each take (unless every clean says edges=false).
-      const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^s*clean/.test(raw) && !/edges=(false|0|no)/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);
+      const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^\s*clean\b/.test(raw) && !/\bedges=(false|0|no)\b/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);
       if (wantsEdges) c.edges = await edgesFor(p, base.clips.map((x) => x.src));
     }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];

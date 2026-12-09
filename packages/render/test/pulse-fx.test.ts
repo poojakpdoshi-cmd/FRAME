@@ -24,3 +24,12 @@ test('transforms read clip time from a 1-based frame counter: frame k shows time
   assert.match(z, /\(2\+\(in-1\)\*1\/30\)/);
   assert.match(z, /\*\(in-1\)\/60\)/);
 });
+
+test('an overlay spanning render units keeps each pulse in its own seconds: none fires again in a later unit', async () => {
+  const { compileOverlayFx } = await import('../src/effects.ts');
+  const fx = [{ type: 'rgb', at: 1, d: 0.3, amt: 1 }, { type: 'flash', at: 1.9, d: 0.2, amt: 1 }] as never;
+  // The second unit starts 2 s into the overlay: the RGB split (1-1.3 s) is over, the flash (1.9-2.1 s) runs 0.1 s more.
+  const f = compileOverlayFx(fx, 1080, 1920, 30, 60, 'b1', 2) ?? '';
+  assert.doesNotMatch(f, /chromashift/);
+  assert.match(f, /eq=brightness=[^:]*:eval=frame:enable='between\(t,0,0\.1\)'/);
+});

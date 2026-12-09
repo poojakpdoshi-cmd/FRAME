@@ -529,7 +529,9 @@ function compileProFx(fx: Effect[], W: number, H: number, fps: number, D: string
       );
     } else if (isPulse(f)) {
       // Timed accents: each filter runs only inside its window (enable), so the rest of the clip is untouched.
-      const a = Math.max(0, f.at - timeOffset), b = a + f.d, m = a + f.d / 2;
+      // In this unit's own seconds: a pulse that ended before the unit starts is skipped, one that straddles it is cut.
+      const a = Math.max(0, f.at - timeOffset), b = f.at + f.d - timeOffset, m = Math.max(a, f.at + f.d / 2 - timeOffset);
+      if (b <= a) continue;
       const win = (s: number, e: number) => `enable='between(t,${n(s)},${n(e)})'`;
       if (f.type === 'rgb' || f.type === 'glitch') {
         // Chroma planes are half width (4:2:0): a shift of px chroma pixels splits the colours by 2*px.
