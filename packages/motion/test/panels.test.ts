@@ -65,13 +65,20 @@ test('panels: compareBars widths follow values', () => {
   assert.ok(Math.abs(w('cb-bar1') / w('cb-bar0') - 0.64) <= 0.01);
 });
 
-test('panels: a 60-character label shrinks to fit; a 200-character label throws E_INPUT with the needed size', () => {
+test('panels: a label just too long for its box shrinks to fit; a 200-character label throws E_INPUT with the needed size', () => {
   const wide = { x: 0.5, y: 0.25, w: 0.9, h: 0.4 };
-  const label60 = 'Monthly cost of running the same long agent loop every day!!';
-  assert.equal(label60.length, 60);
-  const layers = compareBars('cb', wide, [{ label: label60, value: 80 }, { label: 'short', value: 40 }], { at: 0 }, theme);
+  // Font metrics differ by machine (the fallback face on Linux/macOS is narrower), so grow the label a word at a
+  // time until it no longer fits at full size: the first one that overflows must shrink, by no more than 30%.
+  const labelOf = (layers: unknown[]) => (layers as { id: string; style: string }[]).find((l) => l.id === 'cb-label0')!.style;
+  const bars = (label: string) => compareBars('cb', wide, [{ label, value: 80 }, { label: 'short', value: 40 }], { at: 0 }, theme);
+  let label = 'Monthly cost of running the same long agent loop';
+  for (const w of 'every day of every week across the whole team and its budget'.split(' ')) {
+    if (labelOf(bars(label)) !== 'kit-small') break;
+    label += ` ${w}`;
+  }
+  const layers = bars(label);
   compile(layers);
-  const style = (layers as { id: string; style: string }[]).find((l) => l.id === 'cb-label0')!.style;
+  const style = labelOf(layers);
   const sizeOf = (id: string) => (styles as { id: string; size: number }[]).find((s) => s.id === id)!.size;
   const def = sizeOf('kit-small');
   assert.notEqual(style, 'kit-small');
