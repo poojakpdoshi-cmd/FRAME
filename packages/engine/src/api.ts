@@ -63,8 +63,13 @@ import {
   parseAllowedRoots,
   resolveContainedPath,
   computeEnvelope,
+  parseOpString,
+  addTransition,
   type Envelope,
 } from '../../core/src/index.ts';
+import { findMoments } from '../../story/src/moments.ts';
+import { planDirection } from '../../story/src/direct.ts';
+import { maxCameraScale } from '../../story/src/camera.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { restoreVideo } from '../../media/src/restore.ts';
 import { speechMap, alignAudit } from '../../media/src/speech.ts';
@@ -816,6 +821,37 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
     }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
+    const directNotes: string[] = [];
+    // `direct`: find the moments in the cut so far (words + voice level) and place the style's effects on them.
+    const expandDirect = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const pack = loadStylePack(String(o.style));
+      if (!pack.effects) throw new FrameError('E_INPUT', `style pack '${pack.id}' has no effects grammar`, 'add "effects" to its style.json');
+      const draft = applyOps(structuredClone(base), [...sofar, { op: 'strip', tag: 'direct' }], c).tl;
+      const placedD = layout(draft);
+      const srcs = [...new Set(draft.clips.map((x) => x.src))];
+      Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
+      const envs = c.envelopes ?? await envelopesFor(p, srcs);
+      const words = timelineWords(draft, c.transcripts, placedD);
+      const level = (k: number) => {
+        const w = words[k]!, sw = c.transcripts[w.src]?.[w.i], env = envs[w.src];
+        if (!sw || !env) return undefined;
+        const a = Math.max(0, Math.floor(sw.s / env.hop)), b = Math.min(env.db.length, Math.ceil(sw.e / env.hop));
+        return b > a ? Math.max(...env.db.slice(a, b)) : undefined;
+      };
+      const moments = findMoments({ words, level, ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
+      const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+      const maxScale = Math.min(...srcs.map((s) => maxCameraScale(meta.get(s) ?? {}, draft.settings)));
+      const handleDur = (id: string) => (c.assets[id]?.kind === 'image' ? Infinity : c.assets[id]?.dur ?? Infinity);
+      const plan = planDirection({
+        clips: placedD.map((q) => ({ id: q.clip.id, start: q.start, dur: q.dur, src: q.clip.src })),
+        words, moments, maxScale, focus: { x: 0.5, y: 0.42 },
+        grammar: { ...pack.effects, ...(typeof o.perMin === 'number' && { perMin: o.perMin }), ...(typeof o.minGap === 'number' && { minGap: o.minGap }) },
+        transitionFits: (id, type, d) => { const t = structuredClone(draft); const i = t.clips.findIndex((x) => x.id === id); return i > 0 ? addTransition(t, i, type, d, c.transcripts, handleDur) : 0; },
+      });
+      const kinds = Object.entries(moments.reduce<Record<string, number>>((a, m) => ({ ...a, [m.kind]: (a[m.kind] ?? 0) + 1 }), {})).map(([k, n]) => `${k} ${n}`).join(', ');
+      directNotes.push(`direct ${pack.id}: ${plan.placements.length} effects on ${moments.length} moments (${kinds}; max scale ${maxScale})`, ...plan.placements.map((x) => `  ${x.t}s ${x.moment} "${x.word}": ${x.effect} - ${x.why}`), ...plan.notes);
+      return plan.ops;
+    };
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
       const out: unknown[] = [];
       const placedBase = layout(base);
@@ -831,6 +867,8 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         return placedBase[0]?.clip.src;
       })();
       for (const raw of rawList) {
+        const asDirect = typeof raw === 'string' && raw.trim().split(' ')[0] === 'direct' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'direct' ? raw as Record<string, unknown> : undefined;
+        if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
         if (raw && typeof raw === 'object') {
           const o = raw as Record<string, unknown>;
           if (o.op === 'matchcut' && o.mode !== 'legacy' && !o.align && typeof o.fromClip === 'string' && typeof o.toClip === 'string') {
@@ -895,6 +933,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
     const expandedOps = await expandOps(inp.ops!);
     const { tl, notes, created } = applyOps(base, expandedOps, c);
     for (const a of abstainedMatchcuts) notes.push(`matchcut ${a.fromClip}->${a.toClip} abstained: ${a.reason}`);
+    notes.push(...directNotes);
     if (tl.scenes?.length) {
       // Resolve scene cues against the final batch, including clips added by compact string ops.
       const transcripts = await transcriptsFor(p, tl.clips.map((clip) => clip.src));

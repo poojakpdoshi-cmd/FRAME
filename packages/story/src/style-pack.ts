@@ -6,8 +6,10 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { arr, bool, num, obj, oneOf, str, formatIssues, FrameError, type Infer } from '../../core/src/index.ts';
+import { arr, bool, num, obj, oneOf, str, formatIssues, FrameError, TRANSITIONS, type Infer } from '../../core/src/index.ts';
 import type { KitTheme } from '../../motion/src/kit.ts';
+import { MOMENT_KINDS } from './moments.ts';
+import { DIRECT_EFFECTS, type EffectGrammar } from './direct.ts';
 
 export const STYLE_PACK_SCHEMA = 'frame.style-pack/1';
 
@@ -72,14 +74,25 @@ const packSchema = obj({
   pacing: obj({ maxStatic: num({ min: 0.5 }), shot: pair, maxPause: num({ min: 0.1, max: 3 }).optional(), breath: num({ min: 0, max: 0.3 }).optional() }),
   sound: obj({ lufs: num({ min: -40, max: 0 }), sfx: arr(str()), maxSfxPerMin: num({ min: 0 }) }),
   checks: obj({ captionBand: pair }),
+  /** Effect grammar for `direct`: which effect each moment of the speech gets, how often, and how far apart. */
+  effects: obj({
+    jumpCuts: oneOf(['alternate', 'leave'] as const).optional(),
+    tight: num({ min: 1, max: 1.3 }).optional(),
+    perMin: num({ min: 0, max: 60 }),
+    minGap: num({ min: 0.3, max: 10 }),
+    /** Product names and the like: a lower bar for vocal stress. */
+    keyTerms: arr(str({ min: 1 })).optional(),
+    rules: arr(obj({ on: oneOf(MOMENT_KINDS), do: arr(str({ min: 1 }), { min: 1 }), sfx: str({ min: 1 }).optional(), min: num({ min: 0, max: 1 }).optional() }), { min: 1 }),
+  }).optional(),
 });
 
-export type StylePack = Omit<Infer<typeof packSchema>, 'look' | 'layout' | 'pacing' | 'sound' | 'checks'> & {
+export type StylePack = Omit<Infer<typeof packSchema>, 'look' | 'layout' | 'pacing' | 'sound' | 'checks' | 'effects'> & {
   look: { theme: KitTheme; captions: Infer<typeof captionsSchema>; grade?: Infer<typeof gradeSchema> | undefined };
   layout: { hookFull: [number, number]; splitShare: [number, number]; maxSplitRun: number; fullFor: string[] };
   pacing: { maxStatic: number; shot: [number, number]; maxPause?: number | undefined; breath?: number | undefined };
   sound: { lufs: number; sfx: string[]; maxSfxPerMin: number };
   checks: { captionBand: [number, number] };
+  effects?: (EffectGrammar & { keyTerms?: string[] | undefined }) | undefined;
 };
 
 const defaultRoot = (): string => join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'styles');
@@ -103,6 +116,13 @@ function readPack(id: string, root: string): StylePack {
   const p = r.value;
   for (const [k, v] of [['layout.hookFull', p.layout.hookFull], ['layout.splitShare', p.layout.splitShare], ['pacing.shot', p.pacing.shot], ['checks.captionBand', p.checks.captionBand]] as const) {
     if (v[0]! > v[1]!) throw new FrameError('E_INPUT', `style pack '${id}' is invalid: ${k} min is above max`);
+  }
+  for (const r of p.effects?.rules ?? []) {
+    for (const e of r.do) {
+      const ok = (DIRECT_EFFECTS as readonly string[]).includes(e) || (e.startsWith('transition:') && (TRANSITIONS as readonly string[]).includes(e.slice(11)));
+      if (!ok) throw new FrameError('E_INPUT', `style pack '${id}' is invalid: effects rule '${r.on}' has unknown effect '${e}'`, `effects: ${DIRECT_EFFECTS.join(', ')}, transition:<type>`);
+    }
+    if (r.sfx && !p.sound.sfx.includes(r.sfx)) throw new FrameError('E_INPUT', `style pack '${id}' is invalid: effects rule '${r.on}' uses sfx '${r.sfx}', not in sound.sfx`);
   }
   return p as unknown as StylePack;
 }
@@ -128,11 +148,14 @@ export function stylePackPace(p: StylePack): { maxPause: number; breath: number 
 
 /**
  * The ops that put a pack on a timeline: the style's pace (`clean`) first, because cutting shifts every
- * later time, then captions, optional grade and master loudness. Re-applying is safe: `clean` finds nothing
- * left to cut on a timeline it already tightened.
+ * later time, then its effects on the moments of the speech (`direct`, when the pack has a grammar), captions,
+ * optional grade and master loudness. Re-applying is safe: `clean` finds nothing left to cut on a timeline it
+ * already tightened, and `direct` replaces its own previous effects.
  */
 export function stylePackOps(p: StylePack): Record<string, unknown>[] {
-  const ops: Record<string, unknown>[] = [{ op: 'clean', ...stylePackPace(p) }, { op: 'captions', ...p.look.captions }];
+  const ops: Record<string, unknown>[] = [{ op: 'clean', ...stylePackPace(p) }];
+  if (p.effects) ops.push({ op: 'direct', style: p.id });
+  ops.push({ op: 'captions', ...p.look.captions });
   if (p.look.grade) ops.push({ op: 'color', ...p.look.grade });
   ops.push({ op: 'loudness', lufs: p.sound.lufs });
   return ops;

@@ -128,6 +128,8 @@ export interface FxMotionBlur {
   decay?: number;
   /** Gate tmix to active transform velocity intervals when kf keyframes exist (default true). */
   gate?: boolean;
+  /** Owner of a generated effect (e.g. 'direct'), so re-running that op replaces it. */
+  tag?: string;
 }
 
 export interface FxPerspective {

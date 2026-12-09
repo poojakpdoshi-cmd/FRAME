@@ -105,6 +105,14 @@ export function styleCheck(tl: Timeline, pack: StylePack, o: StyleCheckInput = {
     }
   }
 
+  // effects: a style with an effect grammar expects effects on the moments of the speech, placed by `direct` or by
+  // hand. A move is a transform with more than one key (one key is a held framing; layout keys are the split), a
+  // zoom, or a transition.
+  if (pack.effects && placed.length) {
+    const moves = tl.clips.reduce((n, c) => n + (c.fx ?? []).filter((f) => f.type === 'kf' && f.tag !== 'layout' && f.keys.length > 1).length + (c.zoom?.length ?? 0) + (c.trans ? 1 : 0), 0);
+    if (!moves) out.push({ rule: 'effects', value: 0, limit: pack.effects.perMin, at: 0, fix: `direct ${pack.id}` });
+  }
+
   // split-without-panel: split seconds with no backdrop scene (a layer reaching the top edge).
   const covered: [number, number][] = [];
   for (const s of tl.scenes ?? []) {

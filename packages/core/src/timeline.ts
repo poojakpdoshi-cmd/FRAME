@@ -51,6 +51,8 @@ export interface Transition {
   /** Handle footage this transition added to the previous clip's out / this clip's in (s), so it can be reverted. */
   hOut?: number;
   hIn?: number;
+  /** Owner of a generated transition (e.g. 'direct'), so re-running that op replaces it. */
+  tag?: string;
 }
 
 export interface SpeedKey {
@@ -188,6 +190,8 @@ export interface Sfx {
   kind: string;
   ref: TimeRef;
   vol: number;
+  /** Owner of a generated cue (e.g. 'direct'), so re-running that op replaces it. */
+  tag?: string;
 }
 
 export interface Music {

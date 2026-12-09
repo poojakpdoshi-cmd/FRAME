@@ -20,5 +20,17 @@
   "layout": { "hookFull": [2, 5], "splitShare": [0.55, 0.85], "maxSplitRun": 14, "fullFor": ["hook", "punchline", "reveal"] },
   "pacing": { "maxStatic": 4, "shot": [1.5, 6], "maxPause": 0.25, "breath": 0.06 },
   "sound": { "lufs": -14, "sfx": ["pop", "swoosh", "whoosh", "ding", "chime", "click"], "maxSfxPerMin": 14 },
-  "checks": { "captionBand": [0.45, 0.56] }
+  "checks": { "captionBand": [0.45, 0.56] },
+  "effects": {
+    "jumpCuts": "alternate", "tight": 1.07, "perMin": 12, "minGap": 2.5,
+    "rules": [
+      { "on": "hook", "do": ["pull"], "sfx": "swoosh" },
+      { "on": "topic", "do": ["whip", "transition:flash-cut"], "sfx": "whoosh" },
+      { "on": "cta", "do": ["punch"], "sfx": "pop" },
+      { "on": "number", "do": ["punch", "shake"], "sfx": "ding" },
+      { "on": "claim", "do": ["punch-hard", "shake"] },
+      { "on": "contrast", "do": ["push"] },
+      { "on": "stress", "do": ["punch"], "min": 0.5 }
+    ]
+  }
 }

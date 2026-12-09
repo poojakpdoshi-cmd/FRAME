@@ -1,0 +1,212 @@
+/**
+ * Effect direction: which effect goes on which moment, under a style's grammar, with the reason for each.
+ *
+ * Input is the edited timeline (placed clips, timeline words) and the moments found in it (moments.ts). A style's
+ * grammar maps moment kinds to effects in priority order; the director places them greedily (rule priority, then
+ * strength), keeps a minimum gap and a per-minute budget, never repeats the same effect twice in a row, and hides
+ * jump cuts by alternating the framing. Everything compiles to existing ops (fx kf/mblur, transition, sfx), so the
+ * result stays editable and every placement says why it is there.
+ *
+ * No effect may cost a word: a transition overlaps its two shots, so one is placed only at a cut where silent footage
+ * covers it, shortened to fit; motion effects (whip, pull, shake) are clip keyframes and overlap nothing. Re-running
+ * replaces the previous direction: every op it emits is tagged 'direct' and a `strip direct` goes first.
+ */
+import type { Moment, MomentKind } from './moments.ts';
+
+/** Effects the director can compile. `transition:<type>` uses any FRAME transition at a cut. */
+export const DIRECT_EFFECTS = ['punch', 'punch-hard', 'push', 'pull', 'whip', 'shake'] as const;
+export type DirectEffect = (typeof DIRECT_EFFECTS)[number] | `transition:${string}`;
+
+export interface EffectRule {
+  on: MomentKind;
+  /** Effects for this moment kind, in preference order; the rule does not use the same one twice running. */
+  do: DirectEffect[];
+  /** Sound under the effect (an sfx kind). */
+  sfx?: string;
+  /** Only moments at least this strong (0-1). */
+  min?: number;
+}
+export interface EffectGrammar {
+  /** Hide jump cuts by alternating wide and tight framing ('leave' keeps every cut at the same framing). */
+  jumpCuts?: 'alternate' | 'leave';
+  /** The tight framing for alternate jump cuts. */
+  tight?: number;
+  /** Most motivated effects per minute. */
+  perMin: number;
+  /** Seconds between two effects. */
+  minGap: number;
+  /** In priority order: earlier rules win the budget. */
+  rules: EffectRule[];
+}
+export interface DirectClip { id: string; start: number; dur: number; src: string }
+export interface DirectInput {
+  clips: DirectClip[];
+  /** Timeline words, used to measure the silence at a cut. */
+  words: { w: string; s: number; e: number }[];
+  moments: Moment[];
+  grammar: EffectGrammar;
+  /** Largest total scale the source supports (framing x effect). */
+  maxScale?: number;
+  /** Subject focus (frame fractions) for the tight framing. */
+  focus?: { x: number; y: number };
+  /** How long a transition into this clip can be without overlapping a word (the engine pads the cut with silent
+   * source footage). Without it the silence between the timeline words at the cut is the limit. */
+  transitionFits?: (clipId: string, type: string, d: number) => number;
+}
+export interface Placement { t: number; moment: MomentKind; word: string; effect: string; why: string }
+export interface Direction { ops: Record<string, unknown>[]; placements: Placement[]; notes: string[] }
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+/** A cut this close to a moment carries the moment's effect. */
+const CUT_SNAP = 0.35;
+/** Shortest stretch worth its own framing: a flick of tight framing shorter than this reads as a glitch. */
+const MIN_HOLD = 0.8;
+/** Everything the director emits carries this tag, so a re-run replaces it (`strip direct`). */
+const TAG = 'direct';
+/** A move under 0.6 s with motion blur hides upscaling: whips and pulls may go this much past the held-framing limit. */
+const BURST = 1.1;
+
+export function planDirection(i: DirectInput): Direction {
+  const g = i.grammar;
+  const clips = [...i.clips].sort((a, b) => a.start - b.start);
+  const dur = clips.length ? clips.at(-1)!.start + clips.at(-1)!.dur : 0;
+  const maxScale = i.maxScale ?? 1.15;
+  const ops: Record<string, unknown>[] = [], placements: Placement[] = [], notes: string[] = [];
+  if (!clips.length) return { ops, placements, notes };
+  const blurred = new Set<string>();
+  const clipAt = (t: number) => clips.find((c) => t >= c.start - 1e-6 && t < c.start + c.dur) ?? clips.at(-1)!;
+  const cutNear = (t: number) => clips.slice(1).reduce<DirectClip | undefined>((b, c) => (Math.abs(c.start - t) <= CUT_SNAP && (!b || Math.abs(c.start - t) < Math.abs(b.start - t)) ? c : b), undefined);
+  // Silence around a cut: from the last word that ends before it to the first word that starts after it.
+  const silenceAt = (t: number) => {
+    const before = i.words.filter((w) => w.e <= t + 0.02).at(-1)?.e ?? 0;
+    const after = i.words.find((w) => w.s >= t - 0.02)?.s ?? dur;
+    return Math.max(0, after - before);
+  };
+
+  // 1. Jump cuts: alternate wide and tight framing at each cut, unless a stretch is too short to read. Effects are
+  // sized against this framing, so it is decided first.
+  const tight = r3(Math.min(g.tight ?? 1.06, maxScale));
+  const base = new Map<string, number>();
+  let alternated = 0;
+  if (g.jumpCuts === 'alternate' && tight > 1.005) {
+    let cur = 1;
+    clips.forEach((c, k) => {
+      if (k > 0 && c.dur >= MIN_HOLD && clips[k - 1]!.dur >= MIN_HOLD * 0.5) { cur = cur > 1 ? 1 : tight; alternated++; }
+      base.set(c.id, cur);
+      if (cur > 1) ops.push(kf(c.id, [[0, cur]]));
+    });
+    notes.push(`jump cuts: alternated wide/${tight} framing on ${alternated} of ${clips.length - 1} cuts so the speaker does not jump in place`);
+  }
+  const room = (c: DirectClip) => maxScale / (base.get(c.id) ?? 1);
+
+  // 2. Which moments get an effect: rule priority, then strength; only moments some effect of the rule fits; spaced
+  // by minGap; within the per-minute budget.
+  const budget = Math.max(1, Math.floor((g.perMin * dur) / 60));
+  const ruleOf = (m: Moment) => g.rules.findIndex((r) => r.on === m.kind && m.strength >= (r.min ?? 0));
+  const cands = i.moments.map((m) => ({ m, r: ruleOf(m) })).filter((x) => x.r >= 0)
+    .sort((a, b) => a.r - b.r || b.m.strength - a.m.strength || a.m.t - b.m.t);
+  type Fit = { e: DirectEffect; out: Record<string, unknown>[]; how: string };
+  const chosen: { m: Moment; r: number; fits: Fit[] }[] = [];
+  const skipped: string[] = [];
+  for (const c of cands) {
+    if (chosen.length >= budget) { skipped.push(`${c.m.kind} "${c.m.word}"@${c.m.t} (budget ${g.perMin}/min)`); continue; }
+    const near = chosen.find((x) => Math.abs(x.m.t - c.m.t) < g.minGap);
+    if (near) { skipped.push(`${c.m.kind} "${c.m.word}"@${c.m.t} (${r2(Math.abs(near.m.t - c.m.t))}s from ${near.m.kind} "${near.m.word}")`); continue; }
+    const tried = g.rules[c.r]!.do.map((e) => ({ e, got: compile(e, c.m) }));
+    const fits = tried.flatMap((x) => (typeof x.got === 'string' ? [] : [{ e: x.e, ...x.got }]));
+    if (!fits.length) { skipped.push(`${c.m.kind} "${c.m.word}"@${c.m.t} (${tried.map((x) => `${x.e}: ${x.got as string}`).join('; ')})`); continue; }
+    chosen.push({ ...c, fits });
+  }
+  chosen.sort((a, b) => a.m.t - b.m.t);
+
+  // 3. Effects, in time order: the rule's first effect that fits, but not the one this rule used last time (variety)
+  // and not the one just placed (no back-to-back repeats), unless nothing else fits.
+  const ruleLast = new Map<number, string>();
+  const trans: Record<string, unknown>[] = [];
+  let last = '';
+  for (const { m, r, fits } of chosen) {
+    const rule = g.rules[r]!;
+    const pick = fits.find((x) => x.e !== ruleLast.get(r) && x.e !== last) ?? fits.find((x) => x.e !== last) ?? fits[0]!;
+    ruleLast.set(r, pick.e);
+    last = pick.e;
+    for (const o of pick.out) {
+      if (o.kind === 'mblur') { if (blurred.has(String(o.clip))) continue; blurred.add(String(o.clip)); }
+      (o.op === 'transition' ? trans : ops).push(o);
+    }
+    if (rule.sfx) ops.push({ op: 'sfx', kind: rule.sfx, at: r2(Math.max(0, m.t - 0.05)), vol: -16, tag: TAG });
+    placements.push({ t: m.t, moment: m.kind, word: m.word, effect: pick.e + (rule.sfx ? `+${rule.sfx}` : ''), why: `${m.why} -> ${pick.how}` });
+  }
+  if (skipped.length) notes.push(`not placed: ${skipped.slice(0, 8).join('; ')}${skipped.length > 8 ? ` (+${skipped.length - 8})` : ''}`);
+  // The previous direction goes first; transitions go last: they move clip edges, and every other op is anchored to
+  // a clip by then.
+  return { ops: [{ op: 'strip', tag: TAG }, ...ops, ...trans], placements, notes };
+
+  /** A tagged transform on a clip: keys are [clip-local t, scale, x?, y?, ease?], scaled about the subject's focus. */
+  function kf(clip: string, keys: [number, number, number?, number?, string?][]): Record<string, unknown> {
+    const f = i.focus ?? { x: 0.5, y: 0.5 };
+    const k = keys.map(([t, s, dx = 0, dy = 0, e], j) => {
+      const lim = (s - 1) / 2, cl = (v: number) => r3(Math.max(-lim, Math.min(lim, v)));
+      const x = cl((f.x - 0.5) * (1 - s) + dx), y = cl((f.y - 0.5) * (1 - s) + dy);
+      return `${r3(t)}:s=${r3(s)}${x ? `,x=${x}` : ''}${y ? `,y=${y}` : ''}${j && e ? `,e=${e}` : ''}`;
+    });
+    return { op: 'fx', kind: 'kf', clip, keys: k.join(';'), tag: TAG };
+  }
+  function blur(clip: string, frames: number): Record<string, unknown> {
+    return { op: 'fx', kind: 'mblur', clip, frames, tag: TAG };
+  }
+
+  function compile(e: DirectEffect, m: Moment): { out: Record<string, unknown>[]; how: string } | string {
+    const c = clipAt(m.t);
+    const local = r3(Math.max(0, m.t - c.start));
+    const left = c.start + c.dur - m.t;
+    const cap = room(c);
+    if (e === 'punch' || e === 'punch-hard') {
+      // Snap in, hold, ease back: the punch op's shape, as a tagged transform.
+      const to = r3(Math.min(e === 'punch' ? 1.1 : 1.16, cap));
+      if (to < 1.03) return 'no zoom room left at this framing';
+      const d = r2(Math.min(e === 'punch' ? 0.6 : 0.45, Math.max(0.25, left)));
+      const up = Math.min(e === 'punch' ? 0.12 : 0.06, d * 0.25), down = Math.min(0.3, d * 0.25);
+      return { out: [kf(c.id, [[local, 1], [local + up, to, 0, 0, 'out'], [Math.max(local + up + 0.05, local + d - down), to, 0, 0, 'linear'], [local + d, 1, 0, 0, 'io']])], how: `${e === 'punch' ? 'punch-in' : 'hard punch-in'} ${to}x for ${d}s` };
+    }
+    if (e === 'push') {
+      const to = r3(Math.min(1.08, cap));
+      if (to < 1.03) return 'no zoom room left at this framing';
+      if (left < 1) return 'shot ends too soon for a push';
+      const d = r2(Math.min(left, Math.min(3, Math.max(1.2, m.end - m.t))));
+      return { out: [kf(c.id, [[local, 1], [local + d, to, 0, 0, 'smooth']])], how: `slow push to ${to}x over ${d}s` };
+    }
+    if (e === 'pull') {
+      // An entrance: the shot starts close and settles to its framing, so the first frame already moves.
+      const from = r3(Math.min(1.18, cap * BURST));
+      if (from < 1.05) return 'no zoom room for a pull';
+      return { out: [kf(c.id, [[local, from], [local + 0.55, 1, 0, 0, 'out']]), blur(c.id, 3)], how: `opens at ${from}x and pulls back in 0.55s (motion-blurred)` };
+    }
+    if (e === 'whip') {
+      // A whip-in on the incoming shot of a cut: fast slide and zoom settle with motion blur, no audio overlap.
+      const cut = cutNear(m.t);
+      if (!cut) return 'no cut within 0.35s to whip into';
+      const s = r3(Math.min(1.2, room(cut) * BURST));
+      if (s < 1.06) return 'no zoom room for a whip';
+      return { out: [kf(cut.id, [[0, s, ((s - 1) / 2) * 0.9], [0.18, 1, 0, 0, 'out']]), blur(cut.id, 4)], how: `whip-in on the cut at ${r2(cut.start)}s (0.18s, motion-blurred)` };
+    }
+    if (e === 'shake') {
+      // An impact: a short decaying shake at a slight scale so no edge shows.
+      if (left < 0.35) return 'shot ends too soon for a shake';
+      const a = 0.012, s = r3(Math.min(1.04, cap));
+      if (s < 1.03) return 'no zoom room for a shake';
+      const k: [number, number, number, number][] = [[0, 1, 0, 0], [0.04, s, a, -a * 0.7], [0.08, s, -a * 0.8, a * 0.6], [0.13, s, a * 0.5, a * 0.4], [0.19, s, -a * 0.3, -a * 0.25], [0.26, 1, 0, 0]];
+      return { out: [kf(c.id, k.map(([t, sc, x, y]) => [local + t, sc, x, y, 'linear']))], how: 'impact shake 0.26s' };
+    }
+    if (e.startsWith('transition:')) {
+      const cut = cutNear(m.t);
+      if (!cut) return 'no cut within 0.35s for a transition';
+      const type = e.slice(11);
+      const quiet = i.transitionFits ? i.transitionFits(cut.id, type, 0.3) : silenceAt(cut.start) * 0.8;
+      const d = r2(Math.min(0.3, quiet));
+      if (d < 0.15) return `only ${r2(quiet)}s of silent footage at the cut: a transition would blur words`;
+      return { out: [{ op: 'transition', clip: cut.id, type, d, tag: TAG }], how: `${type} transition ${d}s on the cut at ${r2(cut.start)}s (over silent footage)` };
+    }
+    return `unknown effect "${e}"`;
+  }
+}

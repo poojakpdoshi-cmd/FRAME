@@ -74,6 +74,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     ease: oneOf(['linear', 'io', 'out'] as const).optional(),
     feather: num({ min: 0, max: 0.3 }).optional(),
     bumperColor: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(),
+    tag: str({ min: 1 }).optional(),
   }),
   broll: obj({
     op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }), in: num({ min: 0 }).default(0), fit: fit.default('cover'), z: num({ int: true, min: -100, max: 100 }).optional(),
@@ -122,13 +123,18 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
   music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
-  sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12) }),
+  sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12), tag: str({ min: 1 }).optional() }),
+  /** Remove everything an op generated under this tag (clip effects, sfx, transitions), e.g. before `direct` re-runs. */
+  strip: obj({ op: str(), tag: str({ min: 1 }) }),
+  /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
+  direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
   fx: obj({
     op: str(),
     kind: oneOf(FX_KINDS),
     clip: str().optional(),
+    tag: str({ min: 1 }).optional(),
     at: union([num({ min: 0 }), str({ min: 1 })]).default(0),
     d: num({ min: 0.05, max: 600 }).optional(),
     amt: num({ min: -0.9, max: 3 }).optional(),
@@ -252,6 +258,8 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
 /** Positional argument order for the compact string form. */
 const POSITIONAL: Record<string, string[]> = {
   cut: ['from', 'to'],
+  direct: ['style'],
+  strip: ['tag'],
   delete: ['text'],
   zoom: ['at', 'to', 'd'],
   gfx: ['preset', 'at', 'd'],
@@ -399,7 +407,7 @@ export function addTransition(
   d: number,
   transcripts: Record<string, Word[] | undefined>,
   srcDur: (id: string) => number,
-  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string },
+  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string; tag?: string },
 ): number {
   const c = tl.clips[i];
   const prev = tl.clips[i - 1];
@@ -429,6 +437,7 @@ export function addTransition(
     ...(meta?.ease && { ease: meta.ease }),
     ...(meta?.feather !== undefined && { feather: meta.feather }),
     ...(meta?.bumperColor && { bumperColor: meta.bumperColor }),
+    ...(meta?.tag && { tag: meta.tag }),
   };
   return td;
 }
@@ -547,6 +556,21 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         throw new FrameError('E_RANGE', `"${op.text}" matched but no timeline footage was removed`, 'the matched words may be outside every clip range');
       }
       return `delete ${uniq.length}x ${r2(removed)}s`;
+    }
+    case 'direct':
+      throw new FrameError('E_INPUT', 'direct is expanded by the engine (it reads the voice level)', 'run it through edit: "direct story-explainer"');
+    case 'strip': {
+      const tag = op.tag as string;
+      let fx = 0, tr = 0;
+      for (const c of tl.clips) {
+        const keep = (c.fx ?? []).filter((f) => (f as { tag?: string }).tag !== tag);
+        fx += (c.fx?.length ?? 0) - keep.length;
+        if (keep.length) c.fx = keep; else delete c.fx;
+      }
+      for (let i = tl.clips.length - 1; i > 0; i--) if (tl.clips[i]!.trans?.tag === tag) { revertTransition(tl, i); tr++; }
+      const sfx = tl.sfx.length;
+      tl.sfx = tl.sfx.filter((s) => s.tag !== tag);
+      return `strip ${tag}: ${fx} effects, ${sfx - tl.sfx.length} sfx, ${tr} transitions`;
     }
     case 'clean': {
       // Pace intelligence: plan every clip from its own words and audio, then remove the cuts.
@@ -760,6 +784,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
           const d = (op.d as number | undefined) ?? Math.max(0.05, clipDur - at);
           eff = { type: 'kf', keys: presetKeys(kind as (typeof FX_PRESETS)[number], at, d, op.amt as number | undefined, op.e !== undefined ? validateEase(op.e) : undefined) };
         }
+        if (op.tag !== undefined && (eff.type === 'kf' || eff.type === 'mblur')) eff.tag = op.tag as string;
         (c.fx ??= []).push(eff);
       }
       return `fx ${kind} ${targets.length === 1 ? targets[0]!.id : `${targets.length} clips`}`;
@@ -798,6 +823,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         ...(op.ease !== undefined && { ease: op.ease as 'linear' | 'io' | 'out' }),
         ...(op.feather !== undefined && { feather: op.feather as number }),
         ...(op.bumperColor !== undefined && { bumperColor: op.bumperColor as string }),
+        ...(op.tag !== undefined && { tag: op.tag as string }),
       };
       for (const c of targets) {
         const idx = tl.clips.indexOf(c);
@@ -917,7 +943,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       }
       const at = pt(op.at).t;
       const id = nextId(tl, 's');
-      tl.sfx.push({ id, kind: op.kind as string, ref: anchorAt(placed(), at), vol: op.vol as number });
+      tl.sfx.push({ id, kind: op.kind as string, ref: anchorAt(placed(), at), vol: op.vol as number, ...(op.tag !== undefined && { tag: op.tag as string }) });
       created.push(id);
       return `sfx ${id} ${op.kind}@${r2(at)}`;
     }

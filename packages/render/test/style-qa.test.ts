@@ -137,3 +137,12 @@ test('pace: quiet once clean has run, and skipped without transcripts', () => {
   raw.clips.push(newClip(raw, 'v1', 0.1, 2.0));
   assert.equal(styleCheck(raw, pack).findings.find((x) => x.rule === 'pace'), undefined);
 });
+
+test('effects: a cut with no moves at all is flagged with direct as the fix; held framing does not count', () => {
+  let tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 6), newClip(tl, 'v1', 6, 12));
+  tl = applyOps(tl, [{ op: 'fx', kind: 'kf', clip: 'c2', keys: '0:s=1.07', tag: 'direct' }], ctx).tl;
+  assert.deepEqual(styleCheck(tl, pack).findings.find((x) => x.rule === 'effects'), { rule: 'effects', value: 0, limit: 12, at: 0, fix: 'direct story-explainer' });
+  const moved = applyOps(tl, [{ op: 'fx', kind: 'kf', clip: 'c1', keys: '1:s=1;1.1:s=1.1,e=out;1.6:s=1,e=io', tag: 'direct' }], ctx).tl;
+  assert.equal(styleCheck(moved, pack).findings.find((x) => x.rule === 'effects'), undefined);
+});
