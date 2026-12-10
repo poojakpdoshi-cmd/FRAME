@@ -1,5 +1,16 @@
 [
   {
+    "slug": "editors-judgement",
+    "category": "pipeline",
+    "title": "An Editor's Judgement: the Calls Behind Every Cut",
+    "summary": "Story, takes, rhythm, picture, sound, restraint and delivery: measurable habits of a professional editor, what FRAME automates (best take, landing beats, greetings, take levelling, self-check) and what stays the agent's call.",
+    "triggers": ["judgement", "professional editor", "best take", "which take", "retake", "hook", "cold open", "greeting", "let it land", "beat", "rhythm", "level", "levels", "room tone", "blink", "safe zone", "deliver", "delivery", "all-rounder", "raw footage", "takes", "loudness", "louder", "quieter", "different loudness"],
+    "genres": ["vlog", "informative", "educational", "podcast", "product", "commercial", "documentary"],
+    "stages": ["roughcut", "fine", "finish", "inspect", "final"],
+    "beats": ["hook", "cta", "preserve"],
+    "tools": ["video_edit", "video_inspect", "video_render", "video_help"]
+  },
+  {
     "slug": "frame-production",
     "category": "pipeline",
     "title": "FRAME Autonomous Production Pipeline",

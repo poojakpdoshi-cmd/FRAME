@@ -36,11 +36,12 @@ test('ops apply to a fresh timeline', () => {
   // Pace first: cutting shifts every later time, so the cut is settled before anything is placed on it.
   // Then the effects on the moments of the speech, which need the engine (they read the voice level).
   // Last, the panels and layout, read from the finished cut (engine-expanded too).
-  assert.deepEqual(ops.map((o) => o.op), ['clean', 'direct', 'captions', 'color', 'loudness', 'visuals']);
-  assert.deepEqual(ops[0], { op: 'clean', maxPause: 0.25, breath: 0.06 });
-  assert.deepEqual(ops[1], { op: 'direct', style: 'story-explainer' });
-  assert.deepEqual(ops[5], { op: 'visuals', style: 'story-explainer' });
-  const { tl } = applyOps(emptyTimeline('9:16', 10), ops.filter((o) => o.op !== 'direct' && o.op !== 'visuals'), { transcripts: {}, assets: {} });
+  // Every take at one speech level comes right after the cut, before anything is mixed on top.
+  assert.deepEqual(ops.map((o) => o.op), ['clean', 'level', 'direct', 'captions', 'color', 'loudness', 'visuals']);
+  assert.deepEqual(ops[0], { op: 'clean', maxPause: 0.25, breath: 0.06, land: 0.35, greetings: true });
+  assert.deepEqual(ops[2], { op: 'direct', style: 'story-explainer' });
+  assert.deepEqual(ops[6], { op: 'visuals', style: 'story-explainer' });
+  const { tl } = applyOps(emptyTimeline('9:16', 10), ops.filter((o) => o.op !== 'direct' && o.op !== 'visuals' && o.op !== 'level'), { transcripts: {}, assets: {} });
   assert.equal(tl.captions.engine, 'canvas');
   assert.equal(tl.captions.emphasisFont, 'serif-italic');
   assert.equal(tl.loudness, -14);

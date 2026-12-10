@@ -18,8 +18,8 @@ test('phase20 orchestration: skills discovery, audio/visual-plan sections, multi
   try {
     // 1. Selective skill discovery for advanced Phase 18-20 capabilities without inflating skill count
     const manifest = api.loadSkillManifest();
-    // 38 craft/playbook skills + directing-an-edit (the method that routes to them)
-    assert.equal(manifest.length, 39);
+    // 38 craft/playbook skills + directing-an-edit (the method that routes to them) + editors-judgement (the calls behind every cut)
+    assert.equal(manifest.length, 40);
 
     const checks: [string, string[]][] = [
       ['draw animated text behind subject using neural matte segmentation', ['layered-compositions', 'advanced-compositing']],

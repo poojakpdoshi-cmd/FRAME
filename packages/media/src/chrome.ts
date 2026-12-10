@@ -4,7 +4,7 @@
  * Microsoft Edge (preinstalled on Windows). Set FRAME_CHROME to choose a binary.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { FrameError } from '../../core/src/errors.ts';
@@ -39,6 +39,36 @@ export function findChrome(): string | undefined {
 
 type Pending = { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void };
 
+const PROFILE_PREFIX = 'frame-chrome-';
+/** Profiles Chrome still held when the page closed: removed again when this process exits. */
+const leftover = new Set<string>();
+let exitHook = false;
+function removeProfile(dir: string): boolean {
+  try {
+    // On Windows the browser's helper processes hold the profile for a moment after the kill.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/**
+ * Temporary browser profiles from earlier runs that could not be removed (a crash, a kill, files still held):
+ * a day old is long past any render, so they are deleted. Each is about 5 MB and they add up.
+ */
+export function sweepStaleProfiles(tmp = os.tmpdir(), maxAgeMs = 24 * 3600e3, now = Date.now()): number {
+  let n = 0;
+  let names: string[] = [];
+  try { names = readdirSync(tmp).filter((x) => x.startsWith(PROFILE_PREFIX)); } catch { return 0; }
+  for (const name of names) {
+    const dir = path.join(tmp, name);
+    try { if (now - statSync(dir).mtimeMs < maxAgeMs) continue; } catch { continue; }
+    if (removeProfile(dir)) n++;
+  }
+  return n;
+}
+let swept = false;
+
 export class ChromePage {
   private ws!: WebSocket;
   private proc!: ChildProcess;
@@ -59,8 +89,9 @@ export class ChromePage {
     if (opts.signal?.aborted) throw new FrameError('E_CANCELLED', 'browser launch cancelled');
     const bin = findChrome();
     if (!bin) throw new FrameError('E_ENGINE_MISSING', 'no Chromium-based browser found for the web compositor', 'install Chrome/Edge or set FRAME_CHROME; or use captions engine "ass"');
+    if (!swept) { swept = true; sweepStaleProfiles(); }
     const p = new ChromePage();
-    p.userDir = mkdtempSync(path.join(os.tmpdir(), 'frame-chrome-'));
+    p.userDir = mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
     const args = [
       '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${p.userDir}`,
       '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
@@ -193,10 +224,10 @@ export class ChromePage {
     } catch {
       /* ignore */
     }
-    try {
-      if (this.userDir) rmSync(this.userDir, { recursive: true, force: true });
-    } catch {
-      /* chrome may still hold files briefly */
+    if (this.userDir && !removeProfile(this.userDir)) {
+      // Still held: try once more when this process ends (by then the browser is gone).
+      leftover.add(this.userDir);
+      if (!exitHook) { exitHook = true; process.once('exit', () => { for (const d of leftover) removeProfile(d); }); }
     }
   }
 }

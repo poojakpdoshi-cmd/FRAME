@@ -71,8 +71,8 @@ const packSchema = obj({
     fullFor: arr(str()),
   }),
   /** maxPause/breath: how tight the speech is cut (`clean`); a reel is tighter than a vlog or a podcast. */
-  pacing: obj({ maxStatic: num({ min: 0.5 }), shot: pair, maxPause: num({ min: 0.1, max: 3 }).optional(), breath: num({ min: 0, max: 0.3 }).optional() }),
-  sound: obj({ lufs: num({ min: -40, max: 0 }), sfx: arr(str()), maxSfxPerMin: num({ min: 0 }) }),
+  pacing: obj({ maxStatic: num({ min: 0.5 }), shot: pair, maxPause: num({ min: 0.1, max: 3 }).optional(), breath: num({ min: 0, max: 0.3 }).optional(), land: num({ min: 0, max: 1.5 }).optional(), greetings: bool().optional() }),
+  sound: obj({ lufs: num({ min: -40, max: 0 }), sfx: arr(str()), maxSfxPerMin: num({ min: 0 }), level: bool().optional() }),
   /** captionBand: where captions sit. intended: finding codes the style produces on purpose, each with why (the self-check counts them instead of reporting them). */
   checks: obj({ captionBand: pair, intended: record(str({ min: 1 })).optional() }),
   /** Effect grammar for `direct`: which effect each moment of the speech gets, how often, and how far apart. */
@@ -90,8 +90,8 @@ const packSchema = obj({
 export type StylePack = Omit<Infer<typeof packSchema>, 'look' | 'layout' | 'pacing' | 'sound' | 'checks' | 'effects'> & {
   look: { theme: KitTheme; captions: Infer<typeof captionsSchema>; grade?: Infer<typeof gradeSchema> | undefined };
   layout: { hookFull: [number, number]; splitShare: [number, number]; maxSplitRun: number; fullFor: string[] };
-  pacing: { maxStatic: number; shot: [number, number]; maxPause?: number | undefined; breath?: number | undefined };
-  sound: { lufs: number; sfx: string[]; maxSfxPerMin: number };
+  pacing: { maxStatic: number; shot: [number, number]; maxPause?: number | undefined; breath?: number | undefined; land?: number | undefined; greetings?: boolean | undefined };
+  sound: { lufs: number; sfx: string[]; maxSfxPerMin: number; level?: boolean | undefined };
   checks: { captionBand: [number, number]; intended?: Record<string, string> | undefined };
   effects?: (EffectGrammar & { keyTerms?: string[] | undefined }) | undefined;
 };
@@ -142,8 +142,8 @@ export function loadStylePack(id: string, root: string = defaultRoot()): StylePa
 }
 
 /** The pack's pace: how `clean` tightens the speech for this style. */
-export function stylePackPace(p: StylePack): { maxPause: number; breath: number } {
-  return { maxPause: p.pacing.maxPause ?? 0.3, breath: p.pacing.breath ?? 0.06 };
+export function stylePackPace(p: StylePack): { maxPause: number; breath: number; land?: number; greetings?: boolean } {
+  return { maxPause: p.pacing.maxPause ?? 0.3, breath: p.pacing.breath ?? 0.06, ...(p.pacing.land !== undefined && { land: p.pacing.land }), ...(p.pacing.greetings !== undefined && { greetings: p.pacing.greetings }) };
 }
 
 /**
@@ -154,6 +154,8 @@ export function stylePackPace(p: StylePack): { maxPause: number; breath: number 
  */
 export function stylePackOps(p: StylePack): Record<string, unknown>[] {
   const ops: Record<string, unknown>[] = [{ op: 'clean', ...stylePackPace(p) }];
+  // Then every take at one speech level, before anything is mixed on top.
+  if (p.sound.level) ops.push({ op: 'level' });
   if (p.effects) ops.push({ op: 'direct', style: p.id });
   ops.push({ op: 'captions', ...p.look.captions });
   if (p.look.grade) ops.push({ op: 'color', ...p.look.grade });

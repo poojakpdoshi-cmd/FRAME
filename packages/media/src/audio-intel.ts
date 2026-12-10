@@ -498,16 +498,21 @@ export function analyzePcmEvidence(
 
   // Source discontinuities: jumps >= 5 dB between speech-free regions.
   const discontinuities: AudioEvidence['discontinuities'] = [];
-  for (let i = 1; i < speechFreeSpans.length; i++) {
-    const a = speechFreeSpans[i - 1]!, b = speechFreeSpans[i]!;
-    const lv = (s: { t0: number; t1: number }) => {
-      const f0 = Math.max(0, Math.floor(s.t0 / dt)), f1 = Math.min(numFrames - 1, Math.floor(s.t1 / dt));
-      const vals: number[] = [];
-      for (let f = f0; f <= f1; f++) vals.push(rmsDb[f]!);
-      vals.sort((x, y) => x - y);
-      return quantile(vals, 0.5);
-    };
-    const da = lv(a), db = lv(b), delta = Math.abs(db - da);
+  const spanLevel = (s: { t0: number; t1: number }) => {
+    const f0 = Math.max(0, Math.floor(s.t0 / dt)), f1 = Math.min(numFrames - 1, Math.floor(s.t1 / dt));
+    const vals: number[] = [];
+    for (let f = f0; f <= f1; f++) vals.push(rmsDb[f]!);
+    vals.sort((x, y) => x - y);
+    return quantile(vals, 0.5);
+  };
+  // A "speech-free" span within 10 dB of the speech itself is not a noise floor: it is speech the transcript
+  // missed, a sound cue or music. Nor is a gap shorter than 0.3 s between words in a tight cut: it holds the
+  // decay of the last word, and a room is only heard in a pause. Such spans are left out, and the room on
+  // either side of them is compared directly.
+  const floorSpans = speechFreeSpans.map((s) => ({ ...s, db: spanLevel(s) })).filter((s) => !speechFrames.length || (s.db <= speechRmsDb - 10 && s.t1 - s.t0 >= 0.3));
+  for (let i = 1; i < floorSpans.length; i++) {
+    const a = floorSpans[i - 1]!, b = floorSpans[i]!;
+    const da = a.db, db = b.db, delta = Math.abs(db - da);
     if (delta >= 5) discontinuities.push({ t: r2(b.t0), deltaDb: r2(db - da), reason: `noise floor shifted ${r2(da)} -> ${r2(db)} dBFS across cut/gap` });
   }
 

@@ -843,8 +843,8 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         }
       }
     }
-    // `clean` reads pauses from the audio as well as the words: load (or compute once) each source's envelope.
-    if (inp.ops!.some((raw) => (typeof raw === 'string' ? /^\s*clean\b/.test(raw) : (raw as { op?: unknown } | null)?.op === 'clean'))) {
+    // `clean` reads pauses from the audio as well as the words, `level` the speech level of each take: load (or compute once) each source's envelope.
+    if (inp.ops!.some((raw) => (typeof raw === 'string' ? /^\s*(clean|level)\b/.test(raw) : ['clean', 'level'].includes(String((raw as { op?: unknown } | null)?.op))))) {
       c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
       // ... and the picture, for the ends of each take (unless every clean says edges=false).
       const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^\s*clean\b/.test(raw) && !/\bedges=(false|0|no)\b/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);

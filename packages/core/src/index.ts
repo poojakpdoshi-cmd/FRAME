@@ -10,6 +10,7 @@ export * from './scene.ts';
 export * from './security.ts';
 export * from './pace.ts';
 export * from './edges.ts';
+export * from './level.ts';
 
 export type Detail = 'minimal' | 'standard' | 'debug';
 
