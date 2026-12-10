@@ -20,7 +20,21 @@
   "layout": { "hookFull": [2, 5], "splitShare": [0.55, 0.85], "maxSplitRun": 14, "fullFor": ["hook", "punchline", "reveal"] },
   "pacing": { "maxStatic": 4, "shot": [1.5, 6], "maxPause": 0.25, "breath": 0.06 },
   "sound": { "lufs": -14, "sfx": ["pop", "swoosh", "whoosh", "ding", "chime", "click"], "maxSfxPerMin": 14 },
-  "checks": { "captionBand": [0.45, 0.56] },
+  "checks": {
+    "captionBand": [0.45, 0.56],
+    "intended": {
+      "competing-text": "panels sit above the captions on purpose: the split layout reads both",
+      "caption-duplicates-title": "a panel names what is being said, as the reference edit does",
+      "typography-inconsistent": "the pack's type system: ui, strong and mono, with a heavy stamp and a serif emphasis",
+      "repetitive-pattern": "every panel lives in the same app window on purpose",
+      "composition-density": "the hook card and the hook title arrive quickly on purpose",
+      "design-system": "panel colours carry meaning: danger, ok and accent",
+      "repetitive-framing": "a single-camera talking head",
+      "text-too-fast": "panel labels are read along with the speech, not word by word",
+      "cue-over-speech": "the effect grammar puts sound cues on the stressed word",
+      "unmotivated-sfx": "sound cues mark spoken emphasis, not cuts"
+    }
+  },
   "effects": {
     "jumpCuts": "alternate", "tight": 1.07, "perMin": 12, "minGap": 2.5,
     "rules": [

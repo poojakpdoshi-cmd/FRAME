@@ -68,7 +68,8 @@ usage: frame <command> [args] [-p project_dir] [--detail minimal|standard|debug]
   inspect brief --asset v1 [--task informative|sports|cinematic|product|podcast|educational|generic] [--max n]
   inspect qa [--file out.mp4]
   inspect style --style <id> [--file out.mp4]
-  render [--preview] [--range a,b] [--quality draft|standard|high] [--out file.mp4] [--alpha] [--frames n] [--detach]
+  check [--file out.mp4] [--style id] [--fix]   FRAME checks its own edit (finds the newest render itself); --fix makes the fixes a new revision
+  render [--preview] [--range a,b] [--quality draft|standard|high] [--out file.mp4] [--alpha] [--frames n] [--detach] [--check]   --check: check the render, fix what FRAME can and render once more
   status <job> [--cancel] [--wait s] | jobs
   render --scene id [--range localStart,localEnd]
   help [workflow|skills|production|direction|design|motion|ops|anchors|presets|templates|sfx|icons|captions|scene|storyboard] [--need "..."]
@@ -299,6 +300,7 @@ export async function main(argv: string[]): Promise<number> {
           ...((args._[0] === 'footage' || args._[0] === 'brief') && { task: args.task as string, faces: !!args.faces, ocr: !!args.ocr, temporalText: !!args.temporalText, semantic: !!args.semantic, gestures: !!args.gestures, force: !!args.force, maxSeconds: args.maxSeconds as number }),
           ...(args._[0] === 'qa' && { file: args.file as string, targetLufs: args.targetLufs as number }),
           ...(args._[0] === 'style' && { style: args.style as string, file: args.file as string }),
+          ...(args._[0] === 'check' && { style: args.style as string, file: args.file as string, fix: !!args.fix }),
           ...(args._[0] === 'review' && { file: args.file as string, maxFrames: args.maxFrames as number, width: args.width as number }),
           ...(args._[0] === 'compare' && { file: args.file as string, against: args.against as string, ...(args.at !== undefined && { at: String(args.at).split(',').map(Number) }) }) }), pretty);
         return 0;
@@ -318,11 +320,30 @@ export async function main(argv: string[]): Promise<number> {
         if (args.out !== undefined && (typeof args.out !== 'string' || !/\.(mp4|mov|webm)$/i.test(args.out))) {
           throw new FrameError('E_INPUT', '--out must be an .mp4, .mov, or .webm path');
         }
-        const res = await api.render(ctx, { preview: !!args.preview, range, scene: args.scene as string, quality: args.quality as never, out: args.out as string, alpha: !!args.alpha, frames: args.frames as number, rev: args.rev as number | undefined, parallel: args.parallel as number | undefined, encoder: args.encoder as never, wait: 1e9 });
+        const ropts = { preview: !!args.preview, range, scene: args.scene as string, quality: args.quality as never, out: args.out as string, alpha: !!args.alpha, frames: args.frames as number, parallel: args.parallel as number | undefined, encoder: args.encoder as never, wait: 1e9 };
+        const res = await api.render(ctx, { ...ropts, rev: args.rev as number | undefined });
         if (process.stderr.isTTY) process.stderr.write('\n');
+        // --check: FRAME looks at its own render. What it can fix it fixes (a new revision), renders once more and
+        // checks again; it reports what it found and what is left. One extra render at most.
+        if (args.check && res.state === 'done' && !args.preview && !range && !args.scene && !args.alpha) {
+          const first = await api.inspect(ctx, { what: 'check', file: String(res.out) });
+          if (first.verdict !== 'fix' || !Number(first.fixable) || args.rev !== undefined) {
+            print({ ...res, check: first }, pretty);
+            return 0;
+          }
+          const fixed = await api.inspect(ctx, { what: 'check', file: String(res.out), fix: true });
+          const again = await api.render(ctx, ropts);
+          if (process.stderr.isTTY) process.stderr.write('\n');
+          const check = again.state === 'done' ? await api.inspect(ctx, { what: 'check', file: String(again.out) }) : undefined;
+          print({ ...again, check, before: { defects: first.defects, fixed: fixed.fixed } }, pretty);
+          return again.state === 'done' ? 0 : 1;
+        }
         print(res, pretty);
         return res.state === 'done' ? 0 : 1;
       }
+      case 'check':
+        print(await api.inspect(ctx, { what: 'check', style: args.style as string, file: args.file as string, fix: !!args.fix, rev: args.rev as number }), pretty);
+        return 0;
       case 'status':
         print(await api.status(ctx, { job: String(args._[0]), cancel: !!args.cancel, wait: args.wait as number }), pretty);
         return 0;

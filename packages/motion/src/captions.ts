@@ -287,6 +287,19 @@ export function paginate(
     if (/[.!?,;:।]$/.test(w.w) && cur.length >= Math.min(2, c.maxWords)) flush();
   }
   flush();
+  // A page of two or more words on screen for under 0.3 s cannot be read: it joins a neighbour that has the room
+  // (the word limit gives way here; the width limit does not).
+  const fits = (ws: TlWord[]) => {
+    const t = ws.map((x) => displayWord(x.w, cNoFix)).join(' ');
+    return measure && maxWidthPx ? measure(t) <= maxWidthPx * 1.9 : t.length <= maxChars * 2;
+  };
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i]!, next = pages[i + 1], prev = pages[i - 1];
+    const shown = (next ? Math.min(next.s, p.e + 0.6) : p.e + 0.5) - p.s;
+    if (p.words.length < 2 || shown >= 0.3) continue;
+    if (next && fits([...p.words, ...next.words])) { next.words = [...p.words, ...next.words]; next.s = p.s; pages.splice(i--, 1); }
+    else if (prev && fits([...prev.words, ...p.words])) { prev.words = [...prev.words, ...p.words]; prev.e = p.e; pages.splice(i--, 1); }
+  }
   for (let i = 0; i < pages.length; i++) {
     const next = pages[i + 1];
     const p = pages[i]!;

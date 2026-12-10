@@ -84,6 +84,7 @@ import { sentences, speechStats, keywords, searchSentences } from '../../speech/
 import { planTimeline } from '../../story/src/planner.ts';
 import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
+import { judge, settleFindings, type CheckFinding } from '../../render/src/self-check.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
@@ -1266,7 +1267,113 @@ function footageSummary(a: FootageAnalysis, cached: boolean, detail: Ctx['detail
   };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+/** Render + editorial QA of a revision (and, with `file`, of its rendered MP4): what `inspect qa` returns. */
+async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, inp: Parameters<typeof inspect>[1]): Promise<Record<string, unknown> & { findings: unknown[] }> {
+    const tl = await p.timeline(inp.rev);
+    const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
+    const assets = new Map((await p.assets()).map((a) => [a.id, a]));
+    const renderedPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file') : undefined;
+    if (inp.renderedRange && (!renderedPath || inp.renderedRange.length !== 2 || !inp.renderedRange.every(Number.isFinite) || inp.renderedRange[0] < 0 || inp.renderedRange[1] <= inp.renderedRange[0] || inp.renderedRange[1] > duration(tl) + 1 / tl.settings.fps)) throw new FrameError('E_INPUT', 'renderedRange needs the actual increasing timeline span of the supplied file');
+    const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
+    // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
+    const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
+    const extra = footageFindings(tl, analyses, { constraints: inp.constraints as never, genre: inp.genre, goal: inp.goal as never });
+    // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
+    const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
+    const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
+    const assetTerms = new Map<string, string[]>();
+    for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
+    for (const sc of tl.scenes ?? []) for (const l of sc.spec.layers) {
+      if ((l.kind === 'image' || l.kind === 'video') && (l as { asset?: string }).asset) {
+        const id = (l as { asset: string }).asset;
+        const as = assets.get(id);
+        const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path));
+        if (e) assetTerms.set(id, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]);
+      }
+    }
+    const opportunities = inp.opportunities?.map((o) => {
+      const found = o.need?.found;
+      if (!found) return o;
+      const entry = lib.find((e) => e.id === found.asset);
+      const asset = entry && [...assets.values()].find((a) => path.resolve(a.path) === path.resolve(entry.file));
+      return asset ? { ...o, need: { ...o.need!, found: { ...found, asset: asset.id } } } : o;
+    });
+    // Screen recordings are judged as interfaces (their text must be readable), not as footage.
+    const qaAssets = new Map([...assets].map(([id, a]) => [id, { ...a, screen: lib.some((x) => (x.kind === 'screen-recording' || x.provenance === 'screen-capture') && path.resolve(x.file) === path.resolve(a.path)) }]));
+    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+    const findings = [...report.findings, ...extra, ...ed.findings];
+    const objective = report.defects + ed.summary.objective;
+    const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
+    const verifiedReview = await verifyReviewEvidence(p, ctx, inp.reviewEvidence);
+    return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size, ...(inp.genre && { genre: inp.genre }), hasPresenter, externalReviewCompleted: inp.externalReviewCompleted, ...(verifiedReview && { reviewEvidence: verifiedReview }) }) };
+}
+
+/** The newest finished full render of `rev` (not a preview, a range or a scene) whose file is still there. */
+async function lastRender(p: Awaited<ReturnType<typeof openProject>>, rev: number): Promise<string | undefined> {
+  const dir = path.join(p.dir, 'jobs');
+  const jobs = [];
+  for (const f of (await fsp.readdir(dir).catch(() => [])).filter((x) => x.endsWith('.json'))) {
+    const j = await readJob(p, f.slice(0, -5)).catch(() => undefined);
+    if (j && j.kind === 'render' && j.state === 'done' && j.rev === rev && !j.opts.preview && !j.opts.range && !j.opts.scene && !j.opts.alpha) jobs.push(j);
+  }
+  jobs.sort((a, b) => b.started.localeCompare(a.started));
+  for (const j of jobs) {
+    const out = (j.result?.out ?? j.opts.out) as string | undefined;
+    if (out && (await exists(path.resolve(p.root, out)))) return path.resolve(p.root, out);
+  }
+  return undefined;
+}
+
+/** The op that set the edit's style: the newest `visuals`/`direct` op naming a style pack, back through the revisions. */
+async function styleOpOfEdit(p: Awaited<ReturnType<typeof openProject>>, rev?: number): Promise<Record<string, unknown> | undefined> {
+  let r = await p.revision(rev).catch(() => undefined);
+  for (let k = 0; r && k < 500; k++) {
+    for (const raw of [...r.ops].reverse()) {
+      let o: Record<string, unknown> | undefined;
+      try { o = typeof raw === 'string' ? parseOpString(raw) : (raw as Record<string, unknown>); } catch { o = undefined; }
+      if (o && (o.op === 'visuals' || o.op === 'direct') && typeof o.style === 'string') return o;
+    }
+    r = r.parent ? await p.revision(r.parent).catch(() => undefined) : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * FRAME checks its own edit: the QA of the revision (and of its newest render, found by itself), read against what
+ * the edit's style pack does on purpose, plus whether a shot shows the camera starting or stopping. A short verdict;
+ * `fix` applies the fixes FRAME can make itself as a new revision (render it, then check again).
+ */
+async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, inp: Parameters<typeof inspect>[1]): Promise<Record<string, unknown>> {
+  const head = (await p.revision()).rev;
+  const rev = inp.rev ?? head;
+  const tl = await p.timeline(rev);
+  const found = inp.file ? undefined : await lastRender(p, rev);
+  const qa = await qaInspect(ctx, p, { ...inp, what: 'qa', rev, ...(found && { file: found }) });
+  const styleOp = await styleOpOfEdit(p, rev);
+  const style = inp.style ?? (styleOp?.style as string | undefined);
+  let pack: ReturnType<typeof loadStylePack> | undefined;
+  try { pack = style ? loadStylePack(style) : undefined; } catch { pack = undefined; }
+  const edges = await edgesFor(p, tl.clips.map((c) => c.src));
+  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges)];
+  // A defect inside a panel FRAME planned (`visuals`) is fixed by planning the panels again with the same op:
+  // the planner fits and colours them for this machine and these words.
+  const vis = styleOp?.op === 'visuals' ? styleOp : undefined;
+  if (vis) for (const f of findings) if (f.severity === 'defect' && !f.fixOps?.length && new RegExp(`scene ${VISUALS_SCENE_PREFIX}`).test(f.msg)) f.fixOps = [vis];
+  const v = judge(findings, tl, { intended: pack?.checks.intended });
+  const rendered = inp.file ?? (found ? path.relative(p.root, found).replace(/\\/g, '/') : undefined);
+  const out: Record<string, unknown> = { rev, rendered: rendered ?? null, style: pack?.id ?? null, ...v };
+  if (!rendered) out.note = 'no render of this revision found: the timeline was checked, not the picture and sound (render it, then check again)';
+  if (!inp.fix) {
+    if (v.fixable) out.hint = `check {fix:true} makes the ${v.fixable} fixable one(s) a new revision`;
+    return out;
+  }
+  if (rev !== head) throw new FrameError('E_STATE', `check fix works on the head revision (${head}), not ${rev}`, 'checkout the revision first');
+  if (!v.fixOps.length) return { ...out, fixed: null };
+  const applied = await edit(ctx, { ops: v.fixOps });
+  return { ...out, fixed: { rev: applied.rev, ops: v.fixOps }, hint: 'render the new revision, then check it' };
+}
+
+export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fix?: boolean; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -1559,45 +1666,10 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; as
       const r = styleCheck(tl, pack, { lufs, transcripts: await transcriptsFor(p, srcs), envelopes: await envelopesFor(p, srcs) });
       return { ok: r.ok ? 1 : 0, style: pack.id, findings: r.findings };
     }
-    case 'qa': {
-      const tl = await p.timeline(inp.rev);
-      const words = timelineWords(tl, await transcriptsFor(p, tl.clips.map((c) => c.src)));
-      const assets = new Map((await p.assets()).map((a) => [a.id, a]));
-      const renderedPath = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file') : undefined;
-      if (inp.renderedRange && (!renderedPath || inp.renderedRange.length !== 2 || !inp.renderedRange.every(Number.isFinite) || inp.renderedRange[0] < 0 || inp.renderedRange[1] <= inp.renderedRange[0] || inp.renderedRange[1] > duration(tl) + 1 / tl.settings.fps)) throw new FrameError('E_INPUT', 'renderedRange needs the actual increasing timeline span of the supplied file');
-      const report = await runInspector(tl, words, { renderedPath, renderedRange: inp.renderedRange, targetLufs: inp.targetLufs, assets });
-      // Footage-aware advisories from cached analyses (inspect {what:"footage"} creates them).
-      const analyses = await cachedFootage(p, tl.clips.map((c) => c.src));
-      const extra = footageFindings(tl, analyses, { constraints: inp.constraints as never, genre: inp.genre, goal: inp.goal as never });
-      // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
-      const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
-      const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
-      const assetTerms = new Map<string, string[]>();
-      for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
-      for (const sc of tl.scenes ?? []) for (const l of sc.spec.layers) {
-        if ((l.kind === 'image' || l.kind === 'video') && (l as { asset?: string }).asset) {
-          const id = (l as { asset: string }).asset;
-          const as = assets.get(id);
-          const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path));
-          if (e) assetTerms.set(id, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]);
-        }
-      }
-      const opportunities = inp.opportunities?.map((o) => {
-        const found = o.need?.found;
-        if (!found) return o;
-        const entry = lib.find((e) => e.id === found.asset);
-        const asset = entry && [...assets.values()].find((a) => path.resolve(a.path) === path.resolve(entry.file));
-        return asset ? { ...o, need: { ...o.need!, found: { ...found, asset: asset.id } } } : o;
-      });
-      // Screen recordings are judged as interfaces (their text must be readable), not as footage.
-      const qaAssets = new Map([...assets].map(([id, a]) => [id, { ...a, screen: lib.some((x) => (x.kind === 'screen-recording' || x.provenance === 'screen-capture') && path.resolve(x.file) === path.resolve(a.path)) }]));
-      const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
-      const findings = [...report.findings, ...extra, ...ed.findings];
-      const objective = report.defects + ed.summary.objective;
-      const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
-      const verifiedReview = await verifyReviewEvidence(p, ctx, inp.reviewEvidence);
-      return { ...report, findings, defects: objective, advisories: report.advisories + extra.length + ed.summary.advisory + ed.summary.preference, ok: objective === 0 ? 1 : 0, editorial: ed.summary, critique: creativeCritique(findings, { rendered: !!renderedPath, range: inp.renderedRange, sources: new Set(tl.clips.map((c) => c.src)).size, analysed: analyses.size, ...(inp.genre && { genre: inp.genre }), hasPresenter, externalReviewCompleted: inp.externalReviewCompleted, ...(verifiedReview && { reviewEvidence: verifiedReview }) }) };
-    }
+    case 'qa':
+      return qaInspect(ctx, p, inp);
+    case 'check':
+      return selfCheckInspect(ctx, p, inp);
     case 'review': {
       const tl = await p.timeline(inp.rev);
       const placed = layout(tl);

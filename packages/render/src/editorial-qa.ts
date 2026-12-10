@@ -75,9 +75,14 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
   const spoken = (t0: number, t1: number) => words.filter((w) => w.e >= t0 && w.s <= t1).map((w) => norm(w.w)).join(' ');
 
   // ---- cuts that clip words (objective): a clip edge inside a source word (source transcripts needed)
+  // The sound's own edges: a J-cut plays the clip's sound before its picture (an L-cut after it), so a word that
+  // starts before the picture's in point is still heard whole. A muted clip (a held frame) has no words to cut.
   for (const p of placed) {
     const src = o.sources?.[p.clip.src] ?? [];
-    for (const [edge, t, tlT] of [['in', p.clip.in, p.start], ['out', p.clip.out, p.start + p.dur]] as const) {
+    if (p.clip.mute) continue;
+    const sp = p.clip.speed || 1;
+    const aIn = Math.max(0, p.clip.in - (p.clip.jcut ?? 0) * sp), aOut = p.clip.out + (p.clip.lcut ?? 0) * sp;
+    for (const [edge, t, tlT] of [['in', aIn, p.start], ['out', aOut, p.start + p.dur]] as const) {
       const w = src.find((x) => t > x.s + 0.04 && t < x.e - 0.04);
       if (w) add({ code: 'clipped-word', class: 'objective', msg: `clip ${p.clip.id} ${edge} point ${r2(t)} s cuts through "${w.w}" (${r2(w.s)}–${r2(w.e)} s)`, evidence: [`source word ${r2(w.s)}–${r2(w.e)} s; cut at ${r2(t)} s`], at: [r2(Math.max(0, tlT - 0.5)), r2(tlT + 0.5)], fixOps: [{ op: 'trim', clip: p.clip.id, [edge]: r2(edge === 'in' ? Math.max(0, w.s - 0.05) : w.e + 0.05) }], detail: { clip: p.clip.id, edge } });
     }
