@@ -18,8 +18,8 @@
     "grade": { "contrast": 1.05, "saturation": 1.05, "temp": 6800 }
   },
   "layout": { "hookFull": [2, 5], "splitShare": [0.55, 0.85], "maxSplitRun": 14, "fullFor": ["hook", "punchline", "reveal"] },
-  "pacing": { "maxStatic": 4, "shot": [1.5, 6], "maxPause": 0.25, "breath": 0.06 },
-  "sound": { "lufs": -14, "sfx": ["pop", "swoosh", "whoosh", "ding", "chime", "click"], "maxSfxPerMin": 14 },
+  "pacing": { "maxStatic": 4, "shot": [1.5, 6], "maxPause": 0.25, "breath": 0.06, "land": 0.35, "greetings": true },
+  "sound": { "lufs": -14, "sfx": ["pop", "swoosh", "whoosh", "ding", "chime", "click"], "maxSfxPerMin": 14, "level": true },
   "checks": {
     "captionBand": [0.45, 0.56],
     "intended": {

@@ -101,7 +101,7 @@ export function styleCheck(tl: Timeline, pack: StylePack, o: StyleCheckInput = {
       }
     }
     if (secs >= 0.1 - EPS) {
-      out.push({ rule: 'pace', value: r2(secs), limit: pace.maxPause, at: r2(worstAt), fix: `clean maxPause=${pace.maxPause} breath=${pace.breath}` });
+      out.push({ rule: 'pace', value: r2(secs), limit: pace.maxPause, at: r2(worstAt), fix: `clean maxPause=${pace.maxPause} breath=${pace.breath}${pace.land !== undefined ? ` land=${pace.land}` : ''}${pace.greetings ? ' greetings=true' : ''}` });
     }
   }
 

@@ -125,7 +125,7 @@ test('pace: a long pause left in the cut is flagged with clean as the fix', () =
   assert.equal(f.limit, 0.25);
   assert.ok(f.value >= 0.8, `removable seconds ${f.value}`);
   assert.equal(f.at, 0.46);
-  assert.equal(f.fix, 'clean maxPause=0.25 breath=0.06');
+  assert.equal(f.fix, 'clean maxPause=0.25 breath=0.06 land=0.35 greetings=true');
 });
 
 test('pace: quiet once clean has run, and skipped without transcripts', () => {

@@ -35,6 +35,7 @@ import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
 import { settleEdges, type TakeEdge } from './edges.ts';
+import { levelTakes } from './level.ts';
 import {
   FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
   parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx, ease,
@@ -63,7 +64,8 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
   delete: obj({ op: str(), text: str({ min: 1 }).optional(), fillers: bool().optional(), pad: num({ min: 0, max: 0.5 }).default(0.03) }),
   tighten: obj({ op: str(), max: num({ min: 0.05, max: 5 }).default(0.35), pad: num({ min: 0, max: 0.5 }).default(0.08) }),
-  clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true), edges: bool().default(true) }),
+  level: obj({ op: str(), min: num({ min: 0, max: 6 }).default(1), max: num({ min: 0, max: 12 }).default(6) }),
+  clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true), edges: bool().default(true), land: num({ min: 0, max: 1.5 }).optional(), greetings: bool().default(false) }),
   keep: obj({ op: str(), src: str(), ranges: arr(arr(num(), { min: 2, max: 2 }), { min: 1 }), append: bool().default(false) }),
   add: obj({ op: str(), src: str(), in: num({ min: 0 }).default(0), out: num({ min: 0 }).optional(), index: num({ int: true, min: 0 }).optional() }),
   trim: obj({ op: str(), clip: str(), in: num({ min: 0 }).optional(), out: num({ min: 0 }).optional() }),
@@ -589,9 +591,22 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       tl.sfx = tl.sfx.filter((s) => s.tag !== tag);
       return `strip ${tag}: ${fx} effects, ${sfx - tl.sfx.length} sfx, ${tr} transitions`;
     }
+    case 'level': {
+      // Dialogue levelling: clip gain so every take sits at the same speech level before the mix.
+      const live = tl.clips.filter((c) => !c.mute && ctx.assets[c.src]?.kind !== 'image');
+      const takes = levelTakes(live.map((c) => ({ src: c.src, in: c.in, out: c.out })), ctx.transcripts, ctx.envelopes ?? {}, { min: op.min as number, max: op.max as number });
+      if (!takes.length) return ctx.envelopes ? 'level: fewer than two takes with enough speech to compare' : 'level: not measured (no audio envelopes in this context)';
+      for (const c of live) {
+        const t = takes.find((x) => x.src === c.src);
+        if (t) c.vol = Math.round(10 ** (t.gainDb / 20) * 1000) / 1000;
+      }
+      const moved = takes.filter((t) => t.gainDb);
+      const spread = Math.max(...takes.map((t) => t.level)) - Math.min(...takes.map((t) => t.level));
+      return `level ${takes.length} takes (speech spread ${r2(spread)} dB): ${moved.length ? moved.map((t) => `${t.src} ${t.gainDb > 0 ? '+' : ''}${t.gainDb} dB`).join(', ') : 'all within 1 dB, left alone'}`;
+    }
     case 'clean': {
       // Pace intelligence: plan every clip from its own words and audio, then remove the cuts.
-      const o = { maxPause: op.maxPause as number, breath: op.breath as number, retakes: op.retakes as boolean, fillers: op.fillers as boolean, stutters: op.stutters as boolean, ends: op.ends as boolean };
+      const o = { maxPause: op.maxPause as number, breath: op.breath as number, retakes: op.retakes as boolean, fillers: op.fillers as boolean, stutters: op.stutters as boolean, ends: op.ends as boolean, greetings: op.greetings as boolean, ...(typeof op.land === 'number' && { land: op.land }) };
       const cuts = new Map<string, { src: string } & PaceCut>();
       const bases = new Set<string>();
       for (const c of tl.clips) {
