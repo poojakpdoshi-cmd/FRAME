@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { arr, bool, num, obj, oneOf, str, formatIssues, FrameError, TRANSITIONS, type Infer } from '../../core/src/index.ts';
+import { arr, bool, num, obj, oneOf, record, str, formatIssues, FrameError, TRANSITIONS, type Infer } from '../../core/src/index.ts';
 import type { KitTheme } from '../../motion/src/kit.ts';
 import { MOMENT_KINDS } from './moments.ts';
 import { DIRECT_EFFECTS, isDirectEntry, type EffectGrammar } from './direct.ts';
@@ -73,7 +73,8 @@ const packSchema = obj({
   /** maxPause/breath: how tight the speech is cut (`clean`); a reel is tighter than a vlog or a podcast. */
   pacing: obj({ maxStatic: num({ min: 0.5 }), shot: pair, maxPause: num({ min: 0.1, max: 3 }).optional(), breath: num({ min: 0, max: 0.3 }).optional() }),
   sound: obj({ lufs: num({ min: -40, max: 0 }), sfx: arr(str()), maxSfxPerMin: num({ min: 0 }) }),
-  checks: obj({ captionBand: pair }),
+  /** captionBand: where captions sit. intended: finding codes the style produces on purpose, each with why (the self-check counts them instead of reporting them). */
+  checks: obj({ captionBand: pair, intended: record(str({ min: 1 })).optional() }),
   /** Effect grammar for `direct`: which effect each moment of the speech gets, how often, and how far apart. */
   effects: obj({
     jumpCuts: oneOf(['alternate', 'leave'] as const).optional(),
@@ -91,7 +92,7 @@ export type StylePack = Omit<Infer<typeof packSchema>, 'look' | 'layout' | 'paci
   layout: { hookFull: [number, number]; splitShare: [number, number]; maxSplitRun: number; fullFor: string[] };
   pacing: { maxStatic: number; shot: [number, number]; maxPause?: number | undefined; breath?: number | undefined };
   sound: { lufs: number; sfx: string[]; maxSfxPerMin: number };
-  checks: { captionBand: [number, number] };
+  checks: { captionBand: [number, number]; intended?: Record<string, string> | undefined };
   effects?: (EffectGrammar & { keyTerms?: string[] | undefined }) | undefined;
 };
 

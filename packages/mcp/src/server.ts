@@ -32,7 +32,7 @@ const INSTRUCTIONS =
   '3 build: video_plan {script|storyboard|intent} or video_edit {ops}. ' +
   '4 look: video_render {preview:true} -> video_inspect {what:"review"} and LOOK at the sheet; answer its questions. ' +
   '5 revise the timeline with video_edit, re-render, video_inspect {what:"compare"} at the same moments; repeat until every answer is yes. ' +
-  '6 video_render {} for the final. ' +
+  '6 video_render {} for the final, then video_inspect {what:"check"}: if its verdict is fix, {what:"check", fix:true}, render again and check once more. ' +
   'QA findings prove the file is sound, not that the edit is good. video_plan {mode:"produce"} is an automatic draft from genre defaults: use it for a fast first pass only, never as the finished edit. ' +
   'Refer to media by asset id; never paste transcripts. Prompt "edit-video" gives this loop for any request.';
 

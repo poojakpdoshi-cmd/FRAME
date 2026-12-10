@@ -85,10 +85,27 @@ export function contentBox(box: KitBox): KitBox {
   return { x: box.x, y: box.y + bar / 2, w: box.w * 0.9, h: box.h - bar - box.h * 0.08 };
 }
 
+/** WCAG relative luminance of a #RRGGBB colour (0 black … 1 white). */
+export function luminance(hex: string): number {
+  const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
+}
+/** `fill` darkened just enough for white text to read on it (3.2:1, the large-text minimum with a margin); a bright
+ *  green or yellow button becomes a deeper shade of itself. Fills white already reads on are kept. */
+export function underWhite(fill: string): string {
+  if (!/^#[0-9a-fA-F]{6}$/.test(fill)) return fill;
+  const rgb = [1, 3, 5].map((i) => parseInt(fill.slice(i, i + 2), 16));
+  for (let k = 1; k > 0.2; k -= 0.04) {
+    const hex = `#${rgb.map((c) => Math.round(c * k).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+    if (1.05 / (luminance(hex) + 0.05) >= 3.2) return k === 1 ? fill : hex;
+  }
+  return fill;
+}
+
 export function uiButton(id: string, box: KitBox, label: string, t: KitTheme, o: { fill?: string; keys?: KitKey[]; labelKeys?: KitKey[] } = {}): KitLayer[] {
   const keys = o.keys ?? pop(0);
   return [
-    L({ id, kind: 'rrect', ...box, radius: Math.min(80, box.h * 1000 * 0.5), fill: o.fill ?? t.accent, keys }),
+    L({ id, kind: 'rrect', ...box, radius: Math.min(80, box.h * 1000 * 0.5), fill: underWhite(o.fill ?? t.accent), keys }),
     L({ id: `${id}-label`, kind: 'text', render: 'canvas', style: 'kit-button', text: label, x: box.x, y: box.y, w: box.w * 0.9, h: box.h * 0.7, keys: o.labelKeys ?? keys }),
   ];
 }
