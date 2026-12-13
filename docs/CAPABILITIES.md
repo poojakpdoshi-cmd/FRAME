@@ -19,6 +19,8 @@ on real footage. Measurements: `docs/phase-6` … `docs/phase-10`.
 | Motion graphics (stats, lists, titles), SFX on graphic entrances | tested | relevance checked only against spoken words |
 | Supporting visuals (library b-roll) | heuristic | tag/term matching; no visual relevance model |
 | Inspector: objective / advisory / preference findings | tested | does not judge creative quality |
+| Self-check verdict (`check`) | tested | 5/5 shipped faults caught, 0/6 false alarms ([eval](BENCHMARKS.md#5-self-check-evaluation)); corpus written by FRAME's authors, timeline level |
+| Spread (interpolated) word timing detection | verified (small set) | 0/114 measured whisper.cpp words flagged, 114/114 spread words caught (6 real takes) |
 | Verified corrections and creative revisions | tested | bounded; previews; best revision kept |
 | Colour looks, background changes | off unless authorized | enforced by the correction engine |
 | Hardware encoders | experimental | opt-in; not tested on GPUs |

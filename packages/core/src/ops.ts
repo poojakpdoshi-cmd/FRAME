@@ -130,7 +130,8 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
   sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12), tag: str({ min: 1 }).optional() }),
   /** Remove everything an op generated under this tag (clip effects, sfx, transitions), e.g. before `direct` re-runs. */
-  strip: obj({ op: str(), tag: str({ min: 1 }) }),
+  /** Remove what an op generated (by its tag); with `clip` and/or `kind`, only those effects of that tag. */
+  strip: obj({ op: str(), tag: str({ min: 1 }), clip: str().optional(), kind: str().optional() }),
   /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
   direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
   /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
@@ -578,12 +579,17 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');
     case 'strip': {
       const tag = op.tag as string;
+      const only = op.clip as string | undefined, kind = op.kind as string | undefined;
+      if (only) findClip(tl, only);
       let fx = 0, tr = 0;
       for (const c of tl.clips) {
-        const keep = (c.fx ?? []).filter((f) => (f as { tag?: string }).tag !== tag);
+        if (only && c.id !== only) continue;
+        const keep = (c.fx ?? []).filter((f) => (f as { tag?: string }).tag !== tag || (kind !== undefined && f.type !== kind));
         fx += (c.fx?.length ?? 0) - keep.length;
         if (keep.length) c.fx = keep; else delete c.fx;
       }
+      // Narrowed to a clip or an effect kind, the strip removes effects only.
+      if (only || kind) return `strip ${tag}${only ? ` on ${only}` : ''}${kind ? ` (${kind})` : ''}: ${fx} effects`;
       for (let i = tl.clips.length - 1; i > 0; i--) if (tl.clips[i]!.trans?.tag === tag) { revertTransition(tl, i); tr++; }
       const sfx = tl.sfx.length;
       tl.sfx = tl.sfx.filter((s) => s.tag !== tag);

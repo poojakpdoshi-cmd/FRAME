@@ -34,6 +34,20 @@ test('strip removes only what was made under its tag, and gives transition handl
   assert.deepEqual(back.clips.map((c) => [c.in, c.out]), before.clips.map((c) => [c.in, c.out]));
 });
 
+test('a strip narrowed to a clip and a kind removes only those effects of the tag (the self-check fix for a blurred face)', () => {
+  const tagged = [
+    { op: 'fx', kind: 'focus', clip: 'c1', at: 0.4, d: 0.45, tag: 'direct' }, { op: 'fx', kind: 'rgb', clip: 'c1', at: 1, d: 0.3, tag: 'direct' },
+    { op: 'fx', kind: 'focus', clip: 'c2', at: 0.2, d: 0.45, tag: 'direct' }, { op: 'sfx', kind: 'whoosh', at: 1, tag: 'direct' },
+  ];
+  const { tl } = applyOps(tl2(), tagged, ctx);
+  const s = applyOps(tl, [{ op: 'strip', tag: 'direct', clip: 'c1', kind: 'focus' }], ctx);
+  assert.equal(s.notes[0], 'strip direct on c1 (focus): 1 effects');
+  assert.deepEqual(s.tl.clips[0]!.fx!.map((f) => f.type), ['rgb']);
+  assert.deepEqual(s.tl.clips[1]!.fx!.map((f) => f.type), ['focus'], 'the other clip keeps its focus pull');
+  assert.equal(s.tl.sfx.length, 1, 'a narrowed strip leaves sound effects alone');
+  assert.throws(() => applyOps(tl, [{ op: 'strip', tag: 'direct', clip: 'c9' }], ctx));
+});
+
 test('direct is expanded by the engine, not applied by core', () => {
   assert.throws(() => applyOps(tl2(), ['direct story-explainer'], ctx), /expanded by the engine/);
 });

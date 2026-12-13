@@ -1280,7 +1280,11 @@ async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, i
     const extra = footageFindings(tl, analyses, { constraints: inp.constraints as never, genre: inp.genre, goal: inp.goal as never });
     // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
     const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
-    const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
+    // A stored transcript whose word times were spread over segments says so: the checks must know without being told.
+    let approx = false;
+    for (const id of new Set(tl.clips.map((c) => c.src))) if ((await loadTranscript(p, await p.asset(id)).catch(() => undefined))?.approx) approx = true;
+    const transcript = inp.transcript ?? (approx ? { approx: true } : undefined);
+    const lib =(tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
     const assetTerms = new Map<string, string[]>();
     for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
     for (const sc of tl.scenes ?? []) for (const l of sc.spec.layers) {
@@ -1300,7 +1304,7 @@ async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, i
     });
     // Screen recordings are judged as interfaces (their text must be readable), not as footage.
     const qaAssets = new Map([...assets].map(([id, a]) => [id, { ...a, screen: lib.some((x) => (x.kind === 'screen-recording' || x.provenance === 'screen-capture') && path.resolve(x.file) === path.resolve(a.path)) }]));
-    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
     const findings = [...report.findings, ...extra, ...ed.findings];
     const objective = report.defects + ed.summary.objective;
     const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
