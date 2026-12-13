@@ -16,6 +16,7 @@ import { footageFindings } from '../../packages/render/src/footage-qa.ts';
 import { editorialFindings, type EditorialOptions } from '../../packages/render/src/editorial-qa.ts';
 import { judge, settleFindings, type CheckFinding, type Verdict } from '../../packages/render/src/self-check.ts';
 import type { FootageAnalysis } from '../../packages/media/src/footage.ts';
+import { quietAt, type Envelope } from '../../packages/core/src/pace.ts';
 
 export interface Built {
   tl: Timeline;
@@ -23,6 +24,8 @@ export interface Built {
   analyses?: Map<string, FootageAnalysis>;
   edges?: Record<string, TakeEdge | undefined>;
   transcript?: EditorialOptions['transcript'];
+  /** Measured audio level per source (10 ms frames), as `clean` reads it; without one only word times are used. */
+  env?: Record<string, Envelope>;
 }
 
 export interface Case {
@@ -64,6 +67,13 @@ const TALK: [string, number, number][] = [
   ['then', 10.31, 10.5], ['it', 10.53, 10.6], ['cuts', 10.64, 10.98], ['where', 11.02, 11.24], ['an', 11.28, 11.36],
   ['editor', 11.4, 11.83], ['would.', 11.88, 12.41],
 ];
+
+/** The voice as a level meter hears it: loud (-20 dB) where the words really sound, room tone (-70 dB) elsewhere. */
+function voiceEnvelope(sound: [number, number][], dur = 15): Envelope {
+  const hop = 0.01;
+  return { hop, db: Array.from({ length: Math.round(dur / hop) }, (_, k) => (sound.some(([a, b]) => k * hop >= a && k * hop < b) ? -20 : -70)) };
+}
+const TALK_SOUND = TALK.map(([, s, e]) => [s, e] as [number, number]);
 
 /** A presenter in the middle of the frame, found with high confidence (what `inspect footage` caches). */
 function presenterAnalysis(src: string): FootageAnalysis {
@@ -138,7 +148,8 @@ export const CASES: Case[] = [
     build: () => {
       const tl = emptyTimeline('9:16', 30);
       tl.clips.push(newClip(tl, 'v1', 0, 7.3), newClip(tl, 'v1', 9.2, 12.6));
-      return { tl, sources: { v1: measured(TALK) } };
+      // The level meter agrees: the voice is sounding at 9.2 s ("footage").
+      return { tl, sources: { v1: measured(TALK) }, env: { v1: voiceEnvelope(TALK_SOUND) } };
     },
   },
 
@@ -193,6 +204,19 @@ export const CASES: Case[] = [
     },
   },
   {
+    id: 'cut-in-silence-after-a-stretched-word',
+    origin: 'blind test 2026-12-13: whisper.cpp stretched "Multiverse." to the next word (14.05–15.19 s) while the voice stopped at 14.86 s; clean cut in the silence and the check called it clipped',
+    expect: null,
+    build: () => {
+      const tl = emptyTimeline('9:16', 30);
+      // The recogniser ran "tools." on to the next word's start; the voice stops at 3.12 s. Clean cuts the pause at 3.40 s.
+      const words = measured(TALK);
+      words[8]!.e = 3.7;
+      tl.clips.push(newClip(tl, 'v1', 0, 3.4), newClip(tl, 'v1', 3.62, 12.6));
+      return { tl, sources: { v1: words }, env: { v1: voiceEnvelope(TALK_SOUND) } };
+    },
+  },
+  {
     id: 'measured-timing-with-even-words',
     origin: 'a word-timestamp recogniser that happens to give a few words the same length must not read as spread timing',
     expect: null,
@@ -215,7 +239,8 @@ export async function runCase(c: Case): Promise<CaseResult> {
     const words = timelineWords(b.tl, b.sources);
     const report = await runInspector(b.tl, words, {});
     const extra = footageFindings(b.tl, analyses, {});
-    const ed = await editorialFindings(b.tl, words, analyses, { sources: b.sources, ...(b.transcript && { transcript: b.transcript }) });
+    const env = b.env;
+    const ed = await editorialFindings(b.tl, words, analyses, { sources: b.sources, ...(b.transcript && { transcript: b.transcript }), ...(env && { quietAt: (src: string, t: number, edge: 'in' | 'out') => !!env[src] && quietAt(env[src]!, t, edge === 'out' ? 0.02 : 0.05, edge === 'out' ? 0.05 : 0.02) }) });
     const findings = [...report.findings, ...extra, ...ed.findings, ...settleFindings(b.tl, b.edges ?? {})] as CheckFinding[];
     const v = judge(findings, b.tl);
     const defects = v.defects.map((d) => d.code);

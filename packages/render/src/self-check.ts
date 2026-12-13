@@ -71,6 +71,30 @@ export function settleFindings(tl: Timeline, edges: Record<string, TakeEdge | un
   return out;
 }
 
+/** A shot shorter than this flashes past: no one reads it as a shot. */
+export const FLASH_SHOT = 0.4;
+/** Talk with no word for this long, inside the edit (not its ends), is dead air a cut should have taken out. */
+export const DEAD_AIR = 0.8;
+
+/**
+ * The rhythm of the cut: a shot too short to see (a sliver of a take left between two cuts) is a defect; a stretch
+ * with no word, inside the edit, is an advisory (a pause can be meant). `words` are timeline words in order.
+ */
+export function cutFindings(tl: Timeline, words: { w: string; s: number; e: number }[]): CheckFinding[] {
+  const out: CheckFinding[] = [];
+  const placed = layout(tl);
+  for (const p of placed) {
+    const c = p.clip as typeof p.clip & { hold?: number; freeze?: number };
+    if (c.hold !== undefined || c.freeze) continue;
+    if (p.dur < FLASH_SHOT - 1e-6 && placed.length > 1) out.push({ code: 'flash-shot', severity: 'defect', msg: `${c.id} plays ${r2(p.dur)} s of ${c.src} (${r2(c.in)}–${r2(c.out)} s): a shot this short flashes past; join it to a neighbour or cut it`, at: [r2(p.start), r2(p.start + p.dur)] });
+  }
+  for (let k = 1; k < words.length; k++) {
+    const a = words[k - 1]!, b = words[k]!;
+    if (b.s - a.e >= DEAD_AIR) out.push({ code: 'dead-air', severity: 'advisory', msg: `${r2(b.s - a.e)} s with no word between "${a.w}" and "${b.w}"`, at: [r2(a.e), r2(b.s)] });
+  }
+  return out;
+}
+
 /** Advisories that measure nothing on their own (shown last). */
 const LOW = new Set(['contrast-not-measured']);
 

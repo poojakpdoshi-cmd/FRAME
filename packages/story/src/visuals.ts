@@ -16,7 +16,7 @@
  * pack); the result is ordinary ops (layout, scene, captions, sfx) plus a note per decision.
  */
 import { panelBackdrop, panelText, chapterStrip, compareBars, beforeAfter, countUp, checklist, socialCta, sceneStyles } from '../../motion/src/panels.ts';
-import { fadeIn, pop, rise, seq, uiBadge, uiCursor, type KitBox, type KitKey, type KitLayer, type KitTheme, type KitTone } from '../../motion/src/kit.ts';
+import { fadeIn, pop, rise, seq, uiBadge, uiButton, uiCursor, type KitBox, type KitKey, type KitLayer, type KitTheme, type KitTone } from '../../motion/src/kit.ts';
 import { productNames } from './understanding.ts';
 
 export interface VWord { w: string; s: number; e: number }
@@ -40,14 +40,45 @@ export interface VisualsInput {
   shift?: number;
   /** Caption fonts, so key words keep the caption face on their box. */
   captionFont?: string;
+  /** Pictures of the product the talk is about (screenshots of the site or app, imported as image assets). With them,
+   *  the reveal and the talk about the product show the product itself, not a drawn panel. */
+  screens?: VScreen[];
+  /** The product's address: the browser bar's title, and the result when the speaker says to search for it. */
+  site?: { domain: string; title?: string };
+  /** The presenter's head (centre and height, frame fractions), measured: a split frames the face from it. */
+  head?: { x: number; y: number; h: number };
+  /** Caption height in full face (frame heights, 0.66 by default): above the head or on the chest when the face sits low. */
+  captionY?: number;
+  /** The captions' words per page before the visuals op (it raises it to CAPTION_WORDS). */
+  captionWords?: number;
 }
-export type BeatKind = 'hook' | 'cta' | 'reveal' | 'change' | 'count' | 'swap' | 'lockin' | 'names' | 'verdict' | 'problem' | 'plain';
-export const SPLIT_KINDS: readonly BeatKind[] = ['cta', 'change', 'count', 'swap', 'lockin', 'names', 'verdict', 'problem'];
+/** A product picture: its asset, the words that call for it ("ask", "listen"), and the part to show. */
+export interface VScreen {
+  asset: string; cue?: string[]; /** The part to show: its centre (x, y) and size, fractions of the picture, as a scene image crop. */
+  crop?: { x: number; y: number; w: number; h: number };
+  /** Where a cursor clicks on the picture (its fractions) when a cue word is said, and the picture's width/height. */
+  point?: [number, number]; aspect?: number;
+  /** The CSS width the page was captured at (390 for a phone): the self-check reads its text at that size. */
+  page?: number;
+}
+export type BeatKind = 'hook' | 'cta' | 'reveal' | 'product' | 'change' | 'count' | 'swap' | 'lockin' | 'names' | 'verdict' | 'problem' | 'plain';
+export const SPLIT_KINDS: readonly BeatKind[] = ['cta', 'product', 'change', 'count', 'swap', 'lockin', 'names', 'verdict', 'problem'];
 /** Which beat keeps its panel when a split runs too long: a figure or a call to action over a list of names. */
-const PRIORITY: Record<BeatKind, number> = { cta: 5, change: 5, count: 4, swap: 4, lockin: 4, verdict: 3, problem: 3, names: 1, hook: 0, reveal: 0, plain: 0 };
-export interface Beat { kind: BeatKind; t0: number; t1: number; k0: number; k1: number; text: string; why: string; chapter?: { n: number; label: string }; full?: boolean }
-export interface VWindow { at: number; until: number; shift: number; beats: number[] }
+const PRIORITY: Record<BeatKind, number> = { cta: 5, product: 4, change: 5, count: 4, swap: 4, lockin: 4, verdict: 3, problem: 3, names: 1, hook: 0, reveal: 0, plain: 0 };
+export interface Beat { kind: BeatKind; t0: number; t1: number; k0: number; k1: number; text: string; why: string; chapter?: { n: number; label: string }; full?: boolean;
+  /** A product beat: which screen it shows, and whether it acts out a search for the product. */
+  screen?: number; search?: boolean }
+/** In a split, the head's height and centre (frame fractions) in the lower card. */
+const HEAD_H = 0.3, HEAD_Y = 0.72;
+export interface VWindow { at: number; until: number; shift: number; zoom?: number; beats: number[] }
 export interface VisualsPlan { beats: Beat[]; windows: VWindow[]; ops: Record<string, unknown>[]; notes: string[]; names: string[]; brand?: string }
+
+/** Captions under panels: whole phrases of at least this many words, each page shown at once (no word fading in,
+ *  no grey words waiting their turn): one- and two-word pages flicker. */
+export const CAPTION_WORDS = 4;
+export const captionPaging = (cur?: number) => ({ maxWords: Math.max(CAPTION_WORDS, cur ?? 0), motion: 'phrase' as const });
+type Crop = { x: number; y: number; w: number; h: number };
+type Pan = { x?: number; y?: number; at: number; d: number; e: string };
 
 export const VISUALS_TAG = 'visuals';
 export const VISUALS_SCENE_PREFIX = 'vs-';
@@ -60,12 +91,16 @@ const STOP = new Set('the a an and or but so to of in on at it is are was were b
 const NUM_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const ORDINAL: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, another: 0, next: 0, last: 0 };
 
-const CTA_RE = /\b(follow (me|us|for|along)|subscribe|comment\b|save (this|it)|share (this|it|you|the)|link in|like and)/;
-const REVEAL_RE = /\bi (developed|built|made|created|launched|designed|wrote)\b|\bintroducing\b|\bmeet\b/;
+const CTA_RE = /\b(follow (me|us|for|along)|subscribe|comments?\b|save (this|it)|share (this|it|you|the)|link in|like and)/;
+const REVEAL_RE = /\bi(?: have|'ve)? (developed|built|made|created|launched|designed|wrote)\b|\bintroducing\b|\bmeet\b/;
 const SWAP_RE = /\b(not necessary|no need|don't need|do not need|instead of|not only|no longer|without)\b/;
 const UP_RE = /\b(increase|increases|boost|boosts|raise|raises|grow|grows|improve|improves|more)\b/;
 const DOWN_RE = /\b(decrease|decreases|reduce|reduces|cut|cuts|lower|lowers|drop|drops|save|saves|less)\b/;
 const NEG_RE = /\b(too much|too many|trash|worse|worst|broken|broke|wrong|expensive|waste|wasted|bad|terrible|useless|lock-?in|problem|problems)\b/;
+/** Talk about the product itself: "my website", "you can also listen…", "search on Google". */
+const PRODUCT_RE = /\b(my|our|this) (website|site|app|tool|product|platform|extension)\b|\b(website|webapp)\b|\byou can(?:'t|not)? (?:also |just |even |now )?(see|listen|ask|search|read|use|try|find|get|watch|chat|track)\b|\bsearch\b|\bnew (articles|features?|updates)\b/;
+const SEARCH_RE = /\bsearch\b/;
+const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const POS_RE = /\b(can|now|easily|works)\b/;
 const NEG_WORDS = ['problem', 'problems', 'trash', 'worse', 'worst', 'broken', 'wrong', 'expensive', 'waste', 'useless', 'terrible'];
 const GAIN_WORDS = ['decrease', 'reduce', 'free', 'faster', 'cheaper', 'save'];
@@ -83,6 +118,12 @@ function nameHits(ws: VWord[], k0: number, k1: number, names: string[]): NameHit
       if (k + n.parts.length - 1 > k1) continue;
       if (n.parts.every((p, j) => !used.has(k + j) && norm(ws[k + j]!.w) === p)) {
         n.parts.forEach((_, j) => used.add(k + j));
+        out.push({ name: n.name, k, t: ws[k]!.s });
+        break;
+      }
+      // A one-word name said as two ("Open AI" for OpenAI).
+      if (n.parts.length === 1 && k + 1 <= k1 && !used.has(k) && !used.has(k + 1) && norm(ws[k]!.w) + norm(ws[k + 1]!.w) === n.parts[0]) {
+        used.add(k); used.add(k + 1);
         out.push({ name: n.name, k, t: ws[k]!.s });
         break;
       }
@@ -175,7 +216,9 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   const ws = i.words, T = i.theme, fps = i.fps ?? 30, F = 1 / fps, shift = i.shift ?? 0.3;
   const notes: string[] = [];
   if (!ws.length) return { beats: [], windows: [], ops: [], notes: ['visuals: no words'], names: [] };
-  const names = i.names?.length ? i.names : productNames(ws as never);
+  // The brand is a name too: without it "AI Multiverse." split its sentence at the capital and no reveal found it.
+  const listed = i.names?.length ? i.names : productNames(ws as never);
+  const names = i.brand && !listed.some((n) => n.toLowerCase() === i.brand!.toLowerCase()) ? [...listed, i.brand] : listed;
   const nameTok = new Set(names.flatMap((n) => n.split(/\s+/).map(norm)));
   const text = (a: number, b: number) => ws.slice(a, b + 1).map((w) => norm(w.w)).join(' ');
 
@@ -207,6 +250,60 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   const brand = i.brand ?? (reveal ? distinct(nameHits(ws, reveal.k0, reveal.k1, names)).at(-1) : undefined) ?? (commentK >= 0 ? bare(ws[commentK + 1]!.w) : undefined);
   const others = distinct(nameHits(ws, 0, ws.length - 1, names)).filter((n) => n !== brand);
 
+  // The product on screen. With pictures of it, the reveal and the talk about it show the product itself, not a drawn
+  // panel. After the reveal the talk is about the product (a demo), so plain lines there show it too; a short aside
+  // ("Thank you.") stays on the face, and a figure, a swap or the call to action keeps its own panel.
+  if (i.screens?.length) {
+    const sc = i.screens, used = new Set<number>();
+    const pick = (b: Beat, prev: Beat | undefined): number => {
+      const t = text(b.k0, b.k1);
+      let best = -1, score = 0;
+      sc.forEach((x, j) => { const n = (x.cue ?? []).filter((c) => new RegExp(`(^| )${escRe(c.toLowerCase())}`).test(t)).length; if (n > score) { score = n; best = j; } });
+      if (best >= 0) return best;
+      if (prev?.kind === 'product' && prev.screen !== undefined) return prev.screen;
+      const fresh = sc.findIndex((_, j) => !used.has(j));
+      return fresh >= 0 ? fresh : 0;
+    };
+    let demo = false;
+    const out: Beat[] = [];
+    beats.forEach((b, k) => {
+      const tx = text(b.k0, b.k1), said = PRODUCT_RE.exec(tx)?.[0] ?? (brand && nameHits(ws, b.k0, b.k1, [brand]).length ? brand : undefined);
+      if (k === 0 || !['reveal', 'plain', 'names'].includes(b.kind) || (b.kind !== 'reveal' && !said && !(demo && b.k1 - b.k0 >= 3))) { out.push(b); return; }
+      const why = b.kind === 'reveal' ? `the reveal shows ${brand ?? 'the product'} itself` : said ? `talk about the product ("${said}")` : 'the demo goes on after the reveal';
+      demo = true;
+      // Plain clauses were joined into one beat; each clause gets the picture its words call for
+      // ("…new articles | and … the AI news here, | but you can also listen … ask questions" → articles, then the assistant).
+      clauseSpans(ws, b.k0, b.k1, nameTok).forEach(([c0, c1], j) => {
+        const part: Beat = { ...b, kind: 'product', why, k0: c0, k1: c1, t0: ws[c0]!.s, t1: ws[c1]!.e, text: ws.slice(c0, c1 + 1).map((w) => w.w).join(' ') };
+        if (j) delete part.chapter;
+        if (i.site && SEARCH_RE.test(text(c0, c1))) part.search = true;
+        part.screen = pick(part, out.at(-1));
+        used.add(part.screen);
+        out.push(part);
+      });
+    });
+    beats.splice(0, beats.length, ...out);
+    // Neighbouring product beats with the same picture are one beat.
+    for (let k = beats.length - 1; k > 0; k--) {
+      const a = beats[k - 1]!, b = beats[k]!;
+      if (a.kind === 'product' && b.kind === 'product' && a.screen === b.screen && !a.search && !b.search) {
+        a.k1 = b.k1; a.t1 = b.t1; a.text += ` ${b.text}`;
+        beats.splice(k, 1);
+      }
+    }
+  }
+
+  // A short aside between two split beats ("Thank you.") stays in the split with the beat before it: a second of
+  // full face between two panels reads as a glitch, not a beat.
+  for (let k = beats.length - 2; k > 0; k--) {
+    const a = beats[k - 1]!, b = beats[k]!, c = beats[k + 1]!;
+    if (b.kind === 'plain' && b.k1 - b.k0 <= 2 && b.t1 - b.t0 < 1.5 && SPLIT_KINDS.includes(a.kind) && SPLIT_KINDS.includes(c.kind)) {
+      notes.push(`  ${r3(b.t0)}s "${b.text}" stays in the split: a short aside between two panels`);
+      a.k1 = b.k1; a.t1 = b.t1; a.text += ` ${b.text}`;
+      beats.splice(k, 1);
+    }
+  }
+
   // Windows: runs of split beats. Switches land a frame before the caption page that holds the beat's first word.
   const pages = [...(i.pageStarts ?? [])].sort((a, b) => a - b);
   const snap = (t: number) => {
@@ -214,6 +311,15 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     return r3(Math.max(0, Math.floor((p - 0.005) * fps) / fps));
   };
   const hookEnd = Math.max(i.hookFull ?? 2, beats[0]?.t1 ?? 0);
+  // The picture in a split: slid down so the face sits in the lower card. With the head measured, it is scaled so the
+  // head fills HEAD_H of the frame's height, centred at HEAD_Y: without that, a head framed for the full
+  // frame lands low and small in the card, its chin cut by the card's edge.
+  const pic = (() => {
+    if (!i.head) return { shift };
+    const zoom = r3(Math.min(1.6, Math.max(1, HEAD_H / i.head.h)));
+    return { shift: r3(Math.min(0.4, Math.max(0, HEAD_Y - (0.5 + zoom * (i.head.y - 0.5))))), ...(zoom > 1.01 && { zoom }) };
+  })();
+  if (i.head) notes.push(`  split framing: head at y ${i.head.y} (${i.head.h} tall) → picture ×${pic.zoom ?? 1}, down ${pic.shift}`);
   const windows: VWindow[] = [];
   beats.forEach((b, k) => {
     if (!SPLIT_KINDS.includes(b.kind) || b.t0 < hookEnd - 0.05) return;
@@ -222,9 +328,9 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       const limit = i.maxSplitRun ?? 14;
       if (b.t1 - w.at <= limit) { w.beats.push(k); return; }
       // Too long a split: the face comes back for the weaker of the last beat and this one, unless both carry the
-      // point (a number, a change, a swap, the call to action): a run of strong panels may go on to 1.8× the limit.
+      // point (a number, a change, a swap, the call to action): a run of strong panels may go on to 1.8× the limit (2.2× for the product itself on screen).
       const p = w.beats.at(-1)!, pb = beats[p]!;
-      if (PRIORITY[pb.kind] >= 4 && PRIORITY[b.kind] >= 4 && b.t1 - w.at <= limit * 1.8) {
+      if (PRIORITY[pb.kind] >= 4 && PRIORITY[b.kind] >= 4 && b.t1 - w.at <= limit * (pb.kind === 'product' && (b.kind === 'product' || b.kind === 'cta') ? 2.2 : 1.8)) {
         w.beats.push(k);
         notes.push(`  ${r3(b.t0)}s split continues past ${limit}s: the ${pb.kind} and the ${b.kind} both carry the point`);
         return;
@@ -233,12 +339,12 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         w.beats.pop();
         pb.full = true;
         notes.push(`  ${r3(pb.t0)}s full face, ${pb.kind}: the split would run past ${limit}s, and this beat says less than the ${b.kind} after it`);
-        windows.push({ at: snap(b.t0), until: 0, shift, beats: [k] });
+        windows.push({ at: snap(b.t0), until: 0, ...pic, beats: [k] });
       } else {
         b.full = true;
         notes.push(`  ${r3(b.t0)}s full face, ${b.kind}: the split has run ${r3(b.t0 - w.at)}s (limit ${limit}s), so the face comes back`);
       }
-    } else windows.push({ at: snap(b.t0), until: 0, shift, beats: [k] });
+    } else windows.push({ at: snap(b.t0), until: 0, ...pic, beats: [k] });
   });
   for (const w of windows) {
     const next = beats[w.beats.at(-1)! + 1];
@@ -254,20 +360,51 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   const ops: Record<string, unknown>[] = [];
   const P: KitBox = { x: 0.5, y: 0.275, w: 0.84, h: 0.29 }, STRIP: KitBox = { x: 0.5, y: 0.045, w: 0.9, h: 0.04 };
   const CARD: KitBox = { x: 0.5, y: 0.262, w: 0.94, h: 0.37 };
+  /** The picture area of the app window, under its title bar. */
+  const PIC: KitBox = (() => { const top = CARD.y - CARD.h / 2 + 0.05, h = r3(CARD.h - 0.05 - 0.014); return { x: 0.5, y: r3(top + h / 2 + 0.002), w: r3(CARD.w - 0.024), h }; })();
+  const clampN = (v: number, a: number, b: number) => r3(Math.min(b, Math.max(a, v)));
+  /** Where point p of a screen lands in a box showing crop c of it (cover fit); undefined when it is cut off. */
+  const placeOn = (sc: VScreen, c: Crop, box: KitBox, p: [number, number]): [number, number] | undefined => {
+    if (!sc.aspect) return undefined;
+    const A = (sc.aspect * c.w) / c.h, B = (box.w * 1080) / (box.h * 1920);
+    const cx0 = Math.max(0, Math.min(1 - c.w, c.x - c.w / 2)), cy0 = Math.max(0, Math.min(1 - c.h, c.y - c.h / 2));
+    let u = (p[0] - cx0) / c.w, v = (p[1] - cy0) / c.h;
+    if (A > B) u = (u - 0.5) * (A / B) + 0.5; else v = (v - 0.5) * (B / A) + 0.5;
+    return u > 0.04 && u < 0.96 && v > 0.06 && v < 0.94 ? [r3(box.x - box.w / 2 + u * box.w), r3(box.y - box.h / 2 + v * box.h)] : undefined;
+  };
+  /** A screen in a box from t0 to t1. A page left still for many seconds reads as a freeze-frame, so on a long beat it
+   *  scrolls down, as a screen recording would; where the cursor must click is scrolled into view first. Returns the
+   *  layer, where the click lands and when the scroll lets it, and the picture as it ends (for the next beat to cross from). */
+  const shot = (id: string, sc: VScreen, box: KitBox, t0: number, t1: number, keys: KitKey[], click: boolean) => {
+    const c = sc.crop, full: Crop = { x: 0.5, y: 0.5, w: 1, h: 1 };
+    let pan: Pan | undefined, endC = c, ready = t0;
+    const p = click ? sc.point : undefined;
+    if (c && p && !placeOn(sc, c, box, p)) {
+      const c2 = { ...c, x: placeOn(sc, { ...c, y: p[1] }, box, p) ? c.x : clampN(p[0], c.w / 2, 1 - c.w / 2), y: clampN(p[1] - 0.12 * c.h, c.h / 2, 1 - c.h / 2) };
+      if (placeOn(sc, c2, box, p)) { pan = { ...(c2.x !== c.x && { x: c2.x }), y: c2.y, at: r3(t0 + 0.4), d: 0.9, e: 'io' }; endC = c2; ready = r3(t0 + 1.3); }
+    } else if (c && !p && c.h <= 0.7) {
+      const span = r3(t1 - t0 - 1.4), dy = Math.min(1 - c.h / 2 - c.y, 0.12 * span);
+      if (span >= 1.5 && dy >= 0.04) { pan = { y: r3(c.y + dy), at: r3(t0 + 0.8), d: span, e: 'io' }; endC = { ...c, y: r3(c.y + dy) }; }
+    }
+    const layer: KitLayer = { id, kind: 'image', asset: sc.asset, ...box, fit: 'cover', radius: 20, ...(c && { crop: c }), ...(pan && { pan }), ...(sc.page && { page: sc.page }), overlap: true, keys };
+    return { layer, point: p ? placeOn(sc, endC ?? full, box, p) : undefined, ready, end: { ...layer, ...(endC && { crop: endC }), pan: undefined } as KitLayer };
+  };
   const EXTRA: Record<string, unknown>[] = [
     { id: 'x-serif', font: 'serif-italic', size: 84, color: T.ink },
     { id: 'x-big-danger', font: T.fonts.strong, size: 140, color: T.danger },
     { id: 'x-big-ok', font: T.fonts.strong, size: 150, color: T.ok },
     { id: 'x-stamp', font: 'heavy', size: 96, color: T.danger, tracking: 0.08 },
-    { id: 'x-title', font: T.fonts.mono, size: 34, color: T.muted },
+    { id: 'x-title', font: T.fonts.mono, size: 34, color: '#B4BDCB' },
     { id: 'x-icon', font: T.fonts.mono, size: 44, color: '#FFFFFF' },
+    { id: 'x-q', font: 'heavy', size: 120, color: '#FFFFFF' },
   ];
   const styles = (layers: KitLayer[]) => typeScale(sceneStyles(T, layers, EXTRA.filter((s) => layers.some((l) => l.style === s.id))));
   const tOf = (k: number) => ws[k]!.s;
   const findWord = (b: Beat, re: RegExp) => { for (let k = b.k0; k <= b.k1; k++) if (re.test(norm(ws[k]!.w))) return k; return -1; };
 
   // `enter`: the first scene of a window, where the picture is still sliding down for 0.3 s: nothing lands on it before then.
-  const panelFor = (b: Beat, rel: (t: number) => number, enter = false): KitLayer[] => {
+  // Inside a window (not `enter`) the app window is already up: it stays, and the picture crosses from `prev`, the one the beat before ended on.
+  const panelFor = (b: Beat, rel: (t: number) => number, enter = false, d = Infinity, prev?: KitLayer): KitLayer[] => {
     const floor = enter ? 0.35 : 0;
     const hits = nameHits(ws, b.k0, b.k1, names), nm = distinct(hits), tx = text(b.k0, b.k1).split(' ');
     const head: KitLayer[] = [], out: KitLayer[] = [];
@@ -376,22 +513,55 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         break;
       }
       case 'cta': {
-        const saveK = findWord(b, /^save$/), cK = findWord(b, /^comment$/);
-        const comment = cK >= 0 && cK < b.k1 ? bare(ws[cK + 1]!.w) : (brand ?? 'Nice!');
+        const saveK = findWord(b, /^save$/), cK = findWord(b, /^comments?$/);
+        // "comment AI" → the word; "tell me in the comments what else you can add" → the question asked, not "what".
+        const after = cK >= 0 ? ws.slice(cK + 1, b.k1 + 1).map((w) => bare(w.w)) : [];
+        const asked = /^(what|which|how|why|where|who)$/i.test(after[0] ?? '') ? after.slice(0, 5) : [];
+        while (asked.length > 2 && STOP.has(asked.at(-1)!.toLowerCase())) asked.pop();
+        const comment = asked.length >= 2 ? `${cap(asked.join(' ').toLowerCase())}?` : after[0] && !STOP.has(after[0].toLowerCase()) ? after[0] : (brand ?? 'Nice!');
         const adj = reveal ? ADJ_BADGES.filter(([re]) => re.test(reveal.text.toLowerCase())).map(([, l]) => l) : [];
         const tagline = adj.length ? adj.join(' · ') : 'Follow for more';
         const end = rel(b.t1);
         const saveAt = saveK >= 0 ? rel(tOf(saveK)) : end - 0.6;
+        if (i.screens?.length) {
+          const first = beats.find((x) => x.kind === 'product' && !x.search) ?? beats.find((x) => x.kind === 'product');
+          out.push(...commentCta(i.screens[first?.screen ?? 0]!, comment, enter ? at : 0, cK >= 0 ? rel(tOf(cK)) : at + 0.3, Math.min(d, end + 1.2), enter));
+          title = i.site?.domain ?? brand?.toLowerCase() ?? '';
+          break;
+        }
         const box: KitBox = { x: 0.5, y: 0.26, w: 0.88, h: 0.34 };
         out.push(...socialCta('cta', box, { brand: brand ?? 'Follow', tagline, comment, at, saveAt }, T));
         const bw = box.w * 0.44, sx = r3(box.x + bw / 2 + 0.01), sy = r3(box.y - box.h / 2 + box.h * 0.88);
         if (saveAt - 0.8 > at + 0.6) out.push(...uiCursor('cur', [0.86, 0.3], [sx + 0.11, sy + 0.018], saveAt - 0.8, saveAt - 0.05, T, { size: 0.045 }));
         break;
       }
+      case 'product': {
+        const sc = i.screens![b.screen ?? 0]!;
+        title = i.site?.domain ?? brand?.toLowerCase() ?? '';
+        // "…you can search on Google": the picture gives way to the search when the word is said.
+        const sK = b.search ? findWord(b, SEARCH_RE) : -1, tS = sK >= 0 ? rel(tOf(sK)) : -1;
+        const img = tS > at + 0.8 || sK < 0;
+        if (img) {
+          const t0 = enter ? at : 0;
+          const sh = shot('pr-img', sc, PIC, t0, sK >= 0 ? tS - 0.2 : d, enter ? rise(t0, 0.4, 0.01) : fadeIn(0, 0.3), true);
+          if (sK >= 0) sh.layer.keys = seq(sh.layer.keys as KitKey[], [{ t: r3(tS - 0.2), o: 1 }, { t: r3(tS + 0.05), o: 0 }]);
+          out.push(sh.layer);
+          // A cursor clicks what the speaker talks about ("ask questions" → the question box), when the cue word is said.
+          if (sh.point) {
+            const cueK = (sc.cue ?? []).map((x) => findWord(b, new RegExp(`^${escRe(x.toLowerCase().split(' ')[0]!)}`))).filter((k) => k >= 0).sort((a, z) => a - z)[0];
+            const t1 = r3(Math.max(at + 0.9, sh.ready + 0.6, cueK !== undefined ? rel(tOf(cueK)) : at + 1.2));
+            out.push(...uiCursor('pr-cur', [0.9, 0.44], sh.point, r3(t1 - 0.6), t1, T, { size: 0.045, ...(sK >= 0 && { out: r3(tS - 0.3) }) }));
+          }
+        }
+        if (sK >= 0) out.push(...searchPanel(b, rel, img ? tS : at, sc, d));
+        break;
+      }
       default: break;
     }
-    // The call to action is its own card; everything else sits in an app window.
-    return b.kind === 'cta' ? [...head, ...out] : [...head, ...windowCard('win', CARD, title, Math.max(floor, at - 0.1), badge), ...out];
+    // The picture the beat before ended on fades under this beat's own.
+    const under: KitLayer[] = !enter && prev ? [{ ...prev, id: 'prev-img', keys: [{ t: 0, o: 1 }, { t: 0.32, o: 1 }, { t: 0.34, o: 0 }] }] : [];
+    // The call to action without pictures of the product is its own card; everything else sits in an app window.
+    return b.kind === 'cta' && !i.screens?.length ? [...head, ...out] : [...head, ...windowCard('win', CARD, title, Math.max(floor, at - 0.1), badge, !enter), ...under, ...out];
   };
 
   // A dark card that slides down with the picture and slides up with it at the window's end (the panels' windows
@@ -409,7 +579,16 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   ];
 
   let n = 0;
+  /** The picture a beat's panel ends on: its last product image still up at the end, where its scroll stopped. */
+  const endPic = (layers: KitLayer[]): KitLayer | undefined => {
+    const im = layers.filter((l) => l.kind === 'image' && /^(pr-img|sr-home|cta-img)$/.test(String(l.id)) && ((l.keys as KitKey[] | undefined)?.filter((k) => k.o !== undefined).at(-1)?.o ?? 1) > 0).at(-1);
+    if (!im) return undefined;
+    const c = im.crop as Crop | undefined, pn = im.pan as Pan | undefined;
+    const { pan: _p, keys: _k, ...rest } = im;
+    return { ...rest, ...(c && pn && { crop: { ...c, x: pn.x ?? c.x, y: pn.y ?? c.y } }) } as KitLayer;
+  };
   for (const w of kept) {
+    let prevPic: KitLayer | undefined;
     // Inside a window the captions stay put, so a panel changes on its beat's first word, not on a caption page that may start earlier.
     const starts = w.beats.map((k, j) => (j === 0 ? w.at : r3(Math.max(0, Math.floor((beats[k]!.t0 - 0.005) * fps) / fps))));
     w.beats.forEach((k, j) => {
@@ -418,7 +597,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       if (d < 0.3) return;
       const rel = (t: number) => r3(t - s0);
       let panel: KitLayer[] = [];
-      try { panel = panelFor(b, rel, j === 0); } catch (e) { notes.push(`  ${r3(s0)}s ${b.kind}: no panel (${(e as Error).message.slice(0, 120)})`); }
+      try { panel = panelFor(b, rel, j === 0, d, prevPic); prevPic = endPic(panel); } catch (e) { notes.push(`  ${r3(s0)}s ${b.kind}: no panel (${(e as Error).message.slice(0, 120)})`); }
       let layers = [...backdrop(j === 0), ...panel];
       const last = j === w.beats.length - 1 && w.until <= i.dur;
       if (last) layers = exit(layers, d, shift, F);
@@ -457,8 +636,10 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   // The tool the opening line names, as an app card at the top: what is being done in it, then its name when it is
   // said, a progress line running. It leaves before the hook's title takes the same place.
   if (hook && hook.kind === 'hook') {
-    const tool = nameHits(ws, hook.k0, hook.k1, names).find((h) => h.name !== brand);
-    if (tool) {
+    const hookHits = nameHits(ws, hook.k0, hook.k1, names).filter((h) => h.name !== brand);
+    const tool = hookHits[0], tools = distinct(hookHits);
+    if (tools.length >= 2) ops.push(...hookStack(hook, hookHits.filter((h, j) => hookHits.findIndex((x) => x.name === h.name) === j)));
+    else if (tool) {
       let a = -1;
       for (let k = hook.k0; k < tool.k; k++) { const x = norm(ws[k]!.w); if (/ing$/.test(x) && x.length > 4 && !STOP.has(x) && !/^(using|thing|nothing|something|everything)$/.test(x)) { a = k; break; } }
       const act = a >= 0 ? ws.slice(a, tool.k).map((w) => bare(w.w)) : [];
@@ -503,7 +684,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   for (const b of beats) if (!SPLIT_KINDS.includes(b.kind) && b.kind !== 'hook' && b.kind !== 'reveal') notes.push(`  ${r3(b.t0)}s full face, ${b.kind}: ${b.why} — "${b.text.slice(0, 50)}"`);
 
   // ---------------------------------------------------------------- layout, captions, sound
-  ops.unshift({ op: 'layout', kind: 'full', at: 0, until: r3(i.dur + 1) }, ...kept.map((w) => ({ op: 'layout', kind: 'split', at: w.at, until: w.until, shift: w.shift, ease: 0.3 })));
+  ops.unshift({ op: 'layout', kind: 'full', at: 0, until: r3(i.dur + 1) }, ...kept.map((w) => ({ op: 'layout', kind: 'split', at: w.at, until: w.until, shift: w.shift, ...(w.zoom && { zoom: w.zoom }), ease: 0.3 })));
   ops.push(captionOp(ws, names, kept, pages, T, i));
   for (const w of kept) ops.push({ op: 'sfx', kind: 'whoosh', at: w.at, tag: VISUALS_TAG });
   for (const b of beats) {
@@ -554,10 +735,104 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     }
     return max;
   }
+  /** The opening names several tools ("OpenAI has a new model… Google has a new tool…"): an alert card for each,
+   *  landing when it is said, with what is new; on the question after it ("But who tracks them?") a "?" lands over them. */
+  function hookStack(hook: Beat, hits: NameHit[]): Record<string, unknown>[] {
+    const list = hits.slice(0, 4);
+    const at = snap(list[0]!.t), next = beats[1];
+    const asks = next && next.kind === 'plain' && /\?$/.test(next.text.trim()) ? next : undefined;
+    const end = Math.min(i.dur, kept[0]?.at ?? Infinity, (asks ? asks.t1 : hook.t1) + 0.5);
+    const d = r3(end - at - F);
+    if (d < 1.2) return [];
+    // Below the top 12% (the app's own bar sits there), large enough to read, clear of the head.
+    const rowH = 0.07, step = 0.08, top = 0.15;
+    const NEWS = /^(project|repo|release|update|paper|launch|feature|model|tool)s?$/;
+    const layers: KitLayer[] = [];
+    list.forEach((h, j) => {
+      const y = r3(top + step * j), t = r3(Math.max(0.05, h.t - at - 0.05));
+      // What is new: "has a new model" → NEW MODEL; else the noun near the name ("some project comes up on GitHub") → PROJECT.
+      const seg = ws.slice(h.k + 1, list[j + 1]?.k ?? hook.k1 + 1).map((w) => norm(w.w));
+      const nw = seg.indexOf('new');
+      const near = ws.slice(Math.max(list[j - 1] ? list[j - 1]!.k + 1 : hook.k0, h.k - 6), h.k).map((w) => norm(w.w));
+      const what = nw >= 0 && seg[nw + 1] ? `new ${seg[nw + 1]}` : (seg.find((w) => NEWS.test(w)) ?? near.find((w) => NEWS.test(w)) ?? '');
+      const k = rise(t, 0.3, 0.02);
+      layers.push({ id: `hs${j}`, kind: 'rrect', x: 0.5, y, w: 0.92, h: rowH, radius: 26, fill: '#171E2BEB', strokeColor: '#2A3344', strokeWidth: 3, overlap: true, keys: k });
+      layers.push({ id: `hs${j}-ic`, kind: 'rrect', x: 0.11, y, w: 0.09, h: 0.05, radius: 14, fill: T.accent, overlap: true, keys: k });
+      try { layers.push(textL(`hs${j}-g`, { x: 0.11, y, w: 0.07, h: 0.03 }, h.name.charAt(0).toUpperCase(), 'x-icon', k)); } catch { /* no glyph */ }
+      try { layers.push(textL(`hs${j}-n`, { x: 0.41, y, w: 0.44, h: 0.042 }, h.name, 'kit-title', k, 'left')); } catch { /* too long: a card without its name */ }
+      if (what) { try { layers.push(textL(`hs${j}-w`, { x: 0.8, y, w: 0.24, h: 0.026 }, what.toUpperCase(), 'pn-label', rise(r3(t + 0.15), 0.3, 0.02))); } catch { /* left out */ } }
+    });
+    if (asks) {
+      const tq = r3(asks.t0 - at), qy = r3(top + (step * (list.length - 1)) / 2);
+      // A question mark lands over the cards. They stay as they are: faded, their labels would sink into the face behind them.
+      const q = seq([{ t: 0, o: 0 }], pop(r3(tq + 0.15), 0.3));
+      layers.push({ id: 'hs-q-bg', kind: 'ellipse', x: 0.5, y: qy, w: 0.2, h: r3((0.2 * 9) / 16), fill: T.danger, overlap: true, keys: q });
+      try { layers.push(textL('hs-q', { x: 0.5, y: qy, w: 0.14, h: 0.08 }, '?', 'x-q', q)); } catch { /* left out */ }
+    }
+    const out = layers.map((l) => {
+      const ks = l.keys as KitKey[];
+      // They leave together, quickly and upwards, as the split comes in: a slow fade washes them out over the face.
+      return { ...l, render: 'canvas', keys: [...clampKeys(ks, d - 0.2), { t: r3(d - 0.18), o: r3(valueAt(ks, 'o', d - 0.2) ?? 1), y: 0 }, { t: r3(d - F), o: 0, y: -0.04, e: 'in' }] };
+    });
+    notes.push(`  ${at}s full face, hook: ${list.length} alert cards (${list.map((h) => h.name).join(', ')}), each when it is said${asks ? `; a "?" lands over them on "${asks.text}"` : ''}`);
+    return [{ op: 'scene', id: `${VISUALS_SCENE_PREFIX}hook-stack`, spec: { v: 1, at, duration: d, ratio: '9:16', styles: styles(out), layers: out } }];
+  }
+  /** A search for the product: its name typed into a search bar as it is said, then its result with a picture of it, clicked. */
+  function searchPanel(b: Beat, rel: (t: number) => number, t0: number, sc: VScreen, d = Infinity): KitLayer[] {
+    const site = i.site!, q = brand ?? site.domain;
+    const hit = brand ? nameHits(ws, b.k0, b.k1, [brand]).find((x) => rel(x.t) >= t0 - 0.05) : undefined;
+    const tQ = r3(Math.max(t0 + 0.4, hit ? rel(hit.t) - 0.1 : t0 + 0.6)), typeD = r3(Math.min(0.8, 0.05 * q.length)), tR = r3(tQ + typeD + 0.35);
+    const bar: KitBox = { x: 0.5, y: 0.175, w: 0.86, h: 0.064 }, card: KitBox = { x: 0.5, y: 0.33, w: 0.86, h: 0.2 };
+    const out: KitLayer[] = [
+      { id: 'sr-bar', kind: 'rrect', ...bar, radius: 60, fill: '#0F1520', strokeColor: '#3A4458', strokeWidth: 3, overlap: true, keys: rise(t0, 0.3, 0.01) },
+      { id: 'sr-ic', kind: 'icon', name: 'search', fill: T.muted, x: r3(bar.x - bar.w / 2 + 0.055), y: bar.y, w: 0.04, h: r3(0.04 * 9 / 16), overlap: true, keys: rise(t0, 0.3, 0.01) },
+      { ...textL('sr-q', { x: r3(bar.x + 0.04), y: bar.y, w: r3(bar.w - 0.18), h: 0.03 }, q, 'kit-body', fadeIn(tQ, 0.04), 'left'), reveal: { from: 'left', at: tQ, d: typeD, e: 'linear' } },
+      { id: 'sr-card', kind: 'rrect', ...card, radius: 26, fill: T.surface, strokeColor: T.line, strokeWidth: 2, overlap: true, keys: rise(tR, 0.35, 0.015) },
+      { id: 'sr-th', kind: 'image', asset: sc.asset, x: r3(card.x + card.w / 2 - 0.15), y: card.y, w: 0.26, h: 0.16, fit: 'cover', radius: 16, ...(sc.crop && { crop: sc.crop }), glance: true, overlap: true, keys: rise(r3(tR + 0.1), 0.35, 0.015) },
+    ];
+    const col = (y: number, hh: number): KitBox => ({ x: r3(card.x - card.w / 2 + 0.03 + 0.25), y, w: 0.5, h: hh });
+    const [head, sub] = (site.title ?? q).split(/\s+[–—|-]\s+/);
+    for (const [id, box, t, st] of [['sr-dom', col(0.27, 0.024), site.domain, 'x-title'], ['sr-t', col(0.32, 0.04), head ?? q, 'kit-body'], ['sr-s', col(0.375, 0.03), sub ?? '', 'kit-small']] as const) {
+      if (!t) continue;
+      try { out.push(textL(id, box, t, st, rise(r3(tR + 0.05), 0.35, 0.015), 'left')); } catch { /* too long for the column: left out */ }
+    }
+    out.push(...uiCursor('sr-cur', [0.9, 0.45], [0.3, 0.325], r3(tR + 0.45), r3(tR + 1.05), T, { size: 0.045 }));
+    // The click opens the site: its page comes up in the window (a search that never lands reads as unfinished).
+    const tO = r3(tR + 1.2);
+    if (d - tO >= 0.8) {
+      // The search under it is gone once the page is up (hidden text is still text to the checks).
+      const gone = r3(tO + 0.4);
+      return [...out.map((l) => ({ ...l, end: gone })), shot('sr-home', sc, PIC, tO, d, rise(tO, 0.35, 0.01), false).layer];
+    }
+    return out;
+  }
+  /** The call to action under the product: its page on top, the question asked typed as a comment when "comments" is
+   *  said, then posted (the cursor clicks Post, which turns to Posted). Up from the first frame: no empty card. */
+  function commentCta(sc: VScreen, comment: string, t0: number, tSaid: number, d: number, enter: boolean): KitLayer[] {
+    const tC = r3(Math.max(tSaid, t0 + (enter ? 0.4 : 0.15)));
+    const pic: KitBox = { x: 0.5, y: 0.2, w: PIC.w, h: 0.13 };
+    const field: KitBox = { x: 0.5, y: 0.315, w: 0.87, h: 0.064 }, fl = field.x - field.w / 2;
+    const typeD = r3(Math.min(1.2, 0.035 * comment.length)), tP = r3(Math.min(d - 0.7, Math.max(tC + typeD + 0.7, tC + 1.2)));
+    const k0 = enter ? rise(t0, 0.35, 0.01) : [{ t: 0, o: 1 }];
+    const out: KitLayer[] = [
+      { ...shot('cta-img', sc, pic, t0, d, enter ? rise(t0, 0.4, 0.01) : fadeIn(0, 0.3), false).layer, radius: 16 },
+      { id: 'cta-field', kind: 'rrect', ...field, radius: 40, fill: '#0F1520', strokeColor: '#3A4458', strokeWidth: 3, overlap: true, keys: k0 },
+      { id: 'cta-av', kind: 'ellipse', x: r3(fl + 0.05), y: field.y, w: 0.05, h: r3((0.05 * 9) / 16), fill: T.accent, overlap: true, keys: k0 },
+    ];
+    if (tC >= 0.5) try { out.push(textL('cta-ph', { x: r3(fl + 0.09 + 0.3), y: field.y, w: 0.6, h: 0.026 }, 'Add a comment…', 'pn-label', seq(k0, [{ t: r3(tC - 0.05), o: 1 }, { t: r3(tC + 0.05), o: 0 }]), 'left')); } catch { /* left out */ }
+    try { out.push({ ...textL('cta-c', { x: r3(fl + 0.09 + 0.36), y: field.y, w: 0.72, h: 0.032 }, comment, 'kit-body', fadeIn(tC, 0.04), 'left'), reveal: { from: 'left', at: tC, d: typeD, e: 'linear' } }); } catch { /* too long for the field: left out */ }
+    const btn: KitBox = { x: 0.76, y: 0.398, w: 0.26, h: 0.05 };
+    try { out.push(textL('cta-dom', { x: 0.33, y: btn.y, w: 0.5, h: 0.026 }, i.site?.domain ?? brand ?? '', 'x-title', k0, 'left')); } catch { /* left out */ }
+    out.push(...uiButton('cta-post', btn, 'Post', T, { keys: seq(k0, [{ t: tP, o: 1 }, { t: r3(tP + 0.12), o: 0 }]) }));
+    out.push(...uiButton('cta-posted', btn, 'Posted', T, { fill: T.ok, keys: seq([{ t: 0, o: 0 }], pop(tP, 0.28)) }));
+    if (tP - 0.7 > tC) out.push(...uiCursor('cta-cur', [0.9, 0.3], [r3(btn.x + 0.03), r3(btn.y + 0.012)], r3(tP - 0.6), r3(tP - 0.02), T, { size: 0.045 }));
+    return out;
+  }
   /** An app window as in a screen recording: three dots, a mono title, a status badge on the right. */
-  function windowCard(id: string, box: KitBox, title: string, at: number, badge?: { text: string; tone: KitTone }): KitLayer[] {
+  function windowCard(id: string, box: KitBox, title: string, at: number, badge?: { text: string; tone: KitTone }, still = false): KitLayer[] {
     const top = box.y - box.h / 2, left = box.x - box.w / 2, right = box.x + box.w / 2, bar = 0.05, cy = r3(top + bar / 2);
-    const keys = fadeIn(Math.max(0, at), 0.25);
+    // Already up (a later beat in the same window): it stays, no fade.
+    const keys = still ? [{ t: 0, o: 1 }] : fadeIn(Math.max(0, at), 0.25);
     const bw = badge ? badgeW(badge.text, badge.tone, 0.04, r3(Math.min(0.34, 0.06 + 0.024 * badge.text.length)), 0.42) : 0;
     const tw = r3(box.w - 0.16 - bw - 0.04);
     const out: KitLayer[] = [
@@ -675,7 +950,7 @@ function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[
     const pw = ws.filter((w) => w.s >= p - 0.01 && w.s < to);
     const tn = pw.map((w) => tone(w.w) ?? (norm(w.w) in NUM_WORDS && emph.has(bare(w.w)) ? 'danger' : undefined)).find(Boolean) as KitTone | undefined;
     const split = inSplit(p + 0.02);
-    const y = split ? 0.475 : 0.66, accent = T[tn ?? 'accent'], stroke = split ? 0 : 0.06;
+    const y = split ? 0.475 : (i.captionY ?? 0.66), accent = T[tn ?? 'accent'], stroke = split ? 0 : 0.06;
     // A page takes the first range holding its start, and the rendered start can sit a millisecond either side of
     // the planned one: ranges end 20 ms before the next page, where the next range already begins, so they never touch.
     const end = r3(to - 0.02);
@@ -684,8 +959,8 @@ function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[
     else ranges.push({ from: r3(Math.max(0, p - 0.02)), to: end, y, accent, stroke });
   });
   return {
-    op: 'captions', highlight: 'none', emphasis: true, emphasisBox: true, emphasisWords: [...emph],
-    ...(i.captionFont && { emphasisFont: i.captionFont }), shadow: true, y: 0.66, stroke: 0.06,
+    op: 'captions', ...captionPaging(i.captionWords), highlight: 'none', emphasis: true, emphasisBox: true, emphasisWords: [...emph],
+    ...(i.captionFont && { emphasisFont: i.captionFont }), shadow: true, y: i.captionY ?? 0.66, stroke: 0.06,
     ranges: ranges.slice(0, 32),
   };
 }

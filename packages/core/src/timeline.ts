@@ -250,8 +250,9 @@ export interface Captions {
 
 export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean }
 
-/** `shift` is the picture's downward offset as a fraction of frame height; `ease` the ramp length in seconds. */
-export interface LayoutWindow { at: number; until: number; kind: 'split'; shift: number; ease: number }
+/** `shift` is the picture's downward offset as a fraction of frame height; `ease` the ramp length in seconds; `zoom`
+ *  the picture's scale in the window (about the frame's centre, before the shift), so the face fills the lower half. */
+export interface LayoutWindow { at: number; until: number; kind: 'split'; shift: number; ease: number; zoom?: number }
 
 export interface Timeline {
   v: 1;
@@ -496,10 +497,14 @@ export function timelineWords(tl: Timeline, transcripts: Record<string, Word[] |
     const lead = Math.max(0, Math.min(c.jcut ?? 0, c.in / c.speed, p.start));
     const nextDur = placed[k + 1]?.dur ?? 0;
     const trail = Math.max(0, Math.min(c.lcut ?? 0, nextDur));
-    const prev = placed[k - 1]?.clip;
+    const prev = placed[k - 1]?.clip, next = placed[k + 1]?.clip;
     words.forEach((w, i) => {
       const mid = (w.s + w.e) / 2;
-      if (mid >= c.in && mid < c.out) {
+      // A take's last word is often stretched over the silence after it ("agents." heard 11.24-11.40, timed to
+      // 12.0): cut in that silence, its middle falls outside, yet it is heard. A word that starts a beat before the
+      // clip's end counts, unless the next clip carries its middle.
+      const tail = w.s >= c.in && c.out - w.s >= 0.15 && !(next?.src === c.src && mid >= next.in && mid < next.out);
+      if ((mid >= c.in && mid < c.out) || tail) {
         const s = p.start + (Math.max(w.s, c.in) - c.in) / c.speed;
         const e = p.start + (Math.min(w.e, c.out) - c.in) / c.speed;
         out.push({ ...w, s, e, src: c.src, i, k: 0 });

@@ -135,7 +135,15 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
   direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
   /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
-  visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional() }),
+  visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional(),
+    /** Pictures of the product (imported image assets): the reveal and the talk about the product show them. */
+    screens: arr(obj({ asset: str({ min: 1 }), cue: arr(str({ min: 1 }), { max: 12 }).optional(),
+      crop: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional(),
+      point: arr(num({ min: 0, max: 1 }), { min: 2, max: 2 }).optional(),
+      page: num({ min: 200, max: 4000 }).optional() }), { max: 8 }).optional(),
+    site: obj({ domain: str({ min: 1, max: 80 }), title: str({ min: 1, max: 120 }).optional() }).optional(),
+    /** Full-face caption height (frame heights): where the face is not. */
+    captionY: num({ min: 0.2, max: 0.85 }).optional() }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
   fx: obj({
@@ -214,7 +222,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   reframe: obj({ op: str(), clip: str().optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), keys: any().optional(), follow: any().optional() }),
   stabilize: obj({ op: str(), clip: str().optional(), smoothing: num({ int: true, min: 1, max: 60 }).default(10), shakiness: num({ int: true, min: 1, max: 10 }).default(5), accuracy: num({ int: true, min: 1, max: 15 }).default(10), off: bool().default(false) }),
   splitscreen: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), layout: oneOf(['2h', '2v', '2x2', '3v'] as const).default('2h'), gap: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(2) }),
-  layout: obj({ op: str(), kind: oneOf(['split', 'full'] as const), at: num({ min: 0 }), until: num({ min: 0 }), shift: num({ min: 0.1, max: 0.4 }).default(0.25), ease: num({ min: 0, max: 1 }).default(0.3) }),
+  layout: obj({ op: str(), kind: oneOf(['split', 'full'] as const), at: num({ min: 0 }), until: num({ min: 0 }), shift: num({ min: 0, max: 0.4 }).default(0.25), ease: num({ min: 0, max: 1 }).default(0.3), zoom: num({ min: 1, max: 2 }).optional() }),
   pip: obj({ op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }).default(4), in: num({ min: 0 }).default(0), pos: oneOf(['br', 'bl', 'tr', 'tl'] as const).default('br'), scale: num({ min: 0.1, max: 0.8 }).default(0.3), feather: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(4) }),
   parallax: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), drift: num({ min: 0.01, max: 0.3 }).default(0.08), z: num({ int: true, min: -100, max: 100 }).default(2) }),
   color: obj({
@@ -484,14 +492,17 @@ function rebuildLayoutFx(tl: Timeline): void {
   const eps = 1 / tl.settings.fps;
   const wins = (tl.layout ?? []).map((w) => ({ ...w, ramp: Math.max(Math.min(w.ease, (w.until - w.at) / 2), eps) }));
   const inside = (t: number) => wins.find((w) => t > w.at && t < w.until);
-  const yAt = (t: number) => { const w = inside(t); return w ? w.shift * ease('io', Math.min(1, (t - w.at) / w.ramp, (w.until - t) / w.ramp)) : 0; };
+  const pAt = (t: number) => { const w = inside(t); return w ? ease('io', Math.min(1, (t - w.at) / w.ramp, (w.until - t) / w.ramp)) : 0; };
+  const yAt = (t: number) => (inside(t)?.shift ?? 0) * pAt(t);
+  const sAt = (t: number) => 1 + ((inside(t)?.zoom ?? 1) - 1) * pAt(t);
+  const zooms = wins.some((w) => (w.zoom ?? 1) > 1);
   for (const p of layout(tl)) {
     const c = p.clip;
     const rest = (c.fx ?? []).filter((f) => !(f.type === 'kf' && f.tag === 'layout'));
     const t0 = p.start, t1 = p.start + p.dur;
     const keys: Key[] = [];
     const push = (t: number, e?: Ease) => {
-      const k: Key = { t: r3(t - t0), y: r3(yAt(t)), ...(e && { e }) };
+      const k: Key = { t: r3(t - t0), y: r3(yAt(t)), ...(zooms && { s: r3(sAt(t)) }), ...(e && { e }) };
       if (!keys.length || k.t > keys[keys.length - 1]!.t) keys.push(k);
     };
     if (inside(t0)) push(t0);
@@ -1202,7 +1213,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         if (w.at < at) kept.push({ ...w, until: at });
         if (w.until > until) kept.push({ ...w, at: until });
       }
-      if (op.kind === 'split') kept.push({ at, until, kind: 'split', shift: op.shift as number, ease: op.ease as number });
+      if (op.kind === 'split') kept.push({ at, until, kind: 'split', shift: op.shift as number, ease: op.ease as number, ...(typeof op.zoom === 'number' && op.zoom > 1 && { zoom: op.zoom }) });
       kept.sort((a, b) => a.at - b.at);
       if (kept.length) tl.layout = kept;
       else delete tl.layout;

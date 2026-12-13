@@ -131,3 +131,26 @@ test('computeEnvelope measures RMS level per hop', () => {
   const lv = envelopeLevels(e);
   assert.ok(lv.speech > lv.thr && lv.thr > lv.noise);
 });
+
+test('a take ends at its last word: sound without words after it is cut, not kept as flashes', () => {
+  // "…all over the world." ends 1.6 s; a dropped line 2.2-3.3 s and the phone tapped to stop at 3.85-4.1 s.
+  const words = [W('the', 1.0, 1.2), W('world.', 1.2, 1.6)];
+  const e = env(4.3, [[1.0, 1.6, -10], [2.2, 3.3, -14], [3.85, 4.1, -12]]);
+  const plan = planPace(words, [0.9, 4.3], e, opts);
+  const tail = plan.cuts.find((c) => c.kind === 'tail')!;
+  assert.ok(tail.s < 1.8 && tail.e === 4.3, JSON.stringify(plan.cuts));
+  assert.match(tail.why, /take ends after "world\."/);
+});
+
+test('no piece under half a second is left between two cuts', () => {
+  // A take opens on a short word ("Here,") between dead air and a pause: the pause is given back, not the word cut.
+  const words = [W('Here,', 0.23, 0.36), W('there', 0.68, 0.9), W('are', 0.9, 1.2), W('new', 1.2, 1.5)];
+  const e = env(1.6, [[0.2, 0.37, -10], [0.68, 1.5, -10]]);
+  const plan = planPace(words, [0, 1.6], e, opts);
+  const kept: [number, number][] = [];
+  let t = 0;
+  for (const c of plan.cuts) { if (c.s > t) kept.push([t, c.s]); t = c.e; }
+  if (t < 1.6) kept.push([t, 1.6]);
+  for (const [s, k] of kept) assert.ok(k - s >= 0.5 || s === 0 || k === 1.6, `kept ${s}-${k}`);
+  assert.ok(!plan.cuts.some((c) => c.kind === 'pause' && c.s < 0.68 && c.e > 0.36), 'the pause after "Here," stays');
+});

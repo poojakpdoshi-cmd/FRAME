@@ -3,7 +3,7 @@
   "caught": 5,
   "faults": 5,
   "falseAlarms": 0,
-  "clean": 6,
+  "clean": 7,
   "results": [
     {
       "id": "camera-start-at-take-join",
@@ -80,6 +80,13 @@
     },
     {
       "id": "masked-privacy-blur",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "cut-in-silence-after-a-stretched-word",
       "expect": null,
       "verdict": "ready",
       "defects": [],

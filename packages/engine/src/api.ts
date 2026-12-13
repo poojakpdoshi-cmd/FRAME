@@ -63,6 +63,7 @@ import {
   parseAllowedRoots,
   resolveContainedPath,
   computeEnvelope,
+  quietAt,
   parseOpString,
   addTransition,
   type Envelope,
@@ -74,6 +75,7 @@ import { maxCameraScale } from '../../story/src/camera.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { restoreVideo } from '../../media/src/restore.ts';
 import { takeEdges } from '../../media/src/settle.ts';
+import { presenterHead, type HeadBox } from '../../media/src/subject.ts';
 import { speechMap, alignAudit } from '../../media/src/speech.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
@@ -84,7 +86,7 @@ import { sentences, speechStats, keywords, searchSentences } from '../../speech/
 import { planTimeline } from '../../story/src/planner.ts';
 import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
-import { judge, settleFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { judge, settleFindings, cutFindings, type CheckFinding } from '../../render/src/self-check.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
@@ -100,7 +102,7 @@ import { discoverFontFamilies, FONT_ROLES, FONT_STACKS } from '../../motion/src/
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
 import { applyCaptionFixes, captionScenes } from '../../motion/src/captions.ts';
-import { planVisuals, VISUALS_SCENE_PREFIX, VISUALS_TAG } from '../../story/src/visuals.ts';
+import { planVisuals, captionPaging, VISUALS_SCENE_PREFIX, VISUALS_TAG, type VScreen } from '../../story/src/visuals.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
@@ -694,6 +696,25 @@ async function opContext(p: Project, tl: Timeline) {
 }
 
 /** Speech-energy envelopes (10 ms RMS, dBFS) that `clean` reads pauses from; cached by asset hash. */
+/** The presenter's head in each video (cached per media): where a split frames the face. `null`: none found. */
+async function headsFor(p: Project, ids: Iterable<string>): Promise<Record<string, HeadBox | undefined>> {
+  const out: Record<string, HeadBox | undefined> = {};
+  let ff: string | undefined;
+  for (const id of new Set(ids)) {
+    const a = await p.asset(id).catch(() => undefined);
+    if (!a || a.kind !== 'video' || !a.w || !a.h) continue;
+    const key = p.cachePath('an', `${a.hash}-head1.json`);
+    let h = await readJsonOr<HeadBox | null | undefined>(key, undefined);
+    if (h === undefined) {
+      ff ??= (await ffmpegInfo()).ffmpeg;
+      h = (await presenterHead(ff, a.path, a.dur, a.w, a.h).catch(() => undefined)) ?? null;
+      await writeJson(key, h, false);
+    }
+    out[id] = h ?? undefined;
+  }
+  return out;
+}
+
 async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
   const out: Record<string, Envelope | undefined> = {};
   let ff: string | undefined;
@@ -883,6 +904,15 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       return plan.ops;
     };
     // `visuals`: read what is said in the cut so far and decide the panels, the split/full layout and the captions.
+    // Product pictures must be imported images; their width/height place a cursor on them.
+    const screensOf = async (list: VScreen[]): Promise<VScreen[]> => {
+      const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+      return list.map((s) => {
+        const m = meta.get(s.asset);
+        if (!m || m.kind !== 'image') throw new FrameError('E_INPUT', `visuals: screen ${s.asset} is not an imported image`, 'frame import <screenshot.png>, then name its id (i1…) in screens');
+        return { ...s, ...(m.w && m.h && { aspect: m.w / m.h }) };
+      });
+    };
     const expandVisuals = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
       const pack = loadStylePack(String(o.style));
       const draft = applyOps(structuredClone(base), sofar, c).tl;
@@ -891,13 +921,28 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
       const words = timelineWords(draft, c.transcripts, placedV);
       const dur = duration(draft);
+      // The visuals set the captions' paging (whole phrases): the splits land on the pages as they will be.
+      const capWords = draft.captions.maxWords;
+      Object.assign(draft.captions, captionPaging(capWords));
       const pages = captionScenes(draft, words, dur)
         .flatMap((sc) => (sc.spec.layers as unknown as { start?: number }[]).map((l) => Math.round((Number(sc.spec.at) + (l.start ?? 0)) * 1000) / 1000))
         .sort((a, b) => a - b);
+      // One framing for every split: the head where the takes, weighted by how long each plays, put it.
+      const heads = await headsFor(p, srcs);
+      const head = (() => {
+        let wsum = 0, x = 0, y = 0, h = 0;
+        for (const q of placedV) { const b = heads[q.clip.src]; if (b) { wsum += q.dur; x += b.x * q.dur; y += b.y * q.dur; h += b.h * q.dur; } }
+        return wsum >= dur * 0.5 ? { x: Math.round((x / wsum) * 1000) / 1000, y: Math.round((y / wsum) * 1000) / 1000, h: Math.round((h / wsum) * 1000) / 1000 } : undefined;
+      })();
       const plan = planVisuals({
+        ...(head && { head }),
         words: applyCaptionFixes(words, draft.captions.fix), dur, theme: pack.look.theme, pageStarts: pages,
         hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: draft.captions.font ?? pack.look.captions.font,
         ...(Array.isArray(o.names) && { names: o.names as string[] }), ...(typeof o.brand === 'string' && { brand: o.brand }),
+        ...(Array.isArray(o.screens) && { screens: await screensOf(o.screens as VScreen[]) }),
+        ...(o.site && typeof o.site === 'object' ? { site: o.site as { domain: string; title?: string } } : {}),
+        ...(typeof o.captionY === 'number' && { captionY: o.captionY }),
+        ...(typeof capWords === 'number' && { captionWords: capWords }),
       });
       directNotes.push(...plan.notes.map((x, k) => (k ? x : `${x} (${pack.id})`)));
       // Re-runnable: what an earlier `visuals` added goes first.
@@ -1284,6 +1329,10 @@ async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, i
     let approx = false;
     for (const id of new Set(tl.clips.map((c) => c.src))) if ((await loadTranscript(p, await p.asset(id)).catch(() => undefined))?.approx) approx = true;
     const transcript = inp.transcript ?? (approx ? { approx: true } : undefined);
+    // The measured voice (the envelopes `clean` cut by): a cut in silence clips nothing, even inside a stretched word time.
+    const envs = await envelopesFor(p, tl.clips.map((c) => c.src));
+    // The side a cut removes must be silent; the kept side may still be decaying (20 ms).
+    const silentAt = (src: string, t: number, edge: 'in' | 'out') => !!envs[src] && quietAt(envs[src]!, t, edge === 'out' ? 0.02 : 0.05, edge === 'out' ? 0.05 : 0.02);
     const lib =(tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
     const assetTerms = new Map<string, string[]>();
     for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
@@ -1304,7 +1353,7 @@ async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, i
     });
     // Screen recordings are judged as interfaces (their text must be readable), not as footage.
     const qaAssets = new Map([...assets].map(([id, a]) => [id, { ...a, screen: lib.some((x) => (x.kind === 'screen-recording' || x.provenance === 'screen-capture') && path.resolve(x.file) === path.resolve(a.path)) }]));
-    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript, opportunities, sources, quietAt: silentAt, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
     const findings = [...report.findings, ...extra, ...ed.findings];
     const objective = report.defects + ed.summary.objective;
     const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
@@ -1342,6 +1391,35 @@ async function styleOpOfEdit(p: Awaited<ReturnType<typeof openProject>>, rev?: n
   return undefined;
 }
 
+/** The `visuals` op with each screen that reads too small (an `unreadable-screenshot` defect) cropped to what reads. */
+export function tightenScreens(vis: Record<string, unknown>, findings: { code: string; severity: string; detail?: unknown }[]): Record<string, unknown> {
+  if (!Array.isArray(vis.screens)) return vis;
+  const keepOf = new Map<string, number>();
+  for (const f of findings) {
+    const dt = f.detail as { asset?: string; keep?: number } | undefined;
+    if (f.severity !== 'defect' || f.code !== 'unreadable-screenshot' || !dt?.asset || typeof dt.keep !== 'number' || dt.keep >= 1) continue;
+    keepOf.set(dt.asset, Math.min(keepOf.get(dt.asset) ?? 1, dt.keep));
+  }
+  if (!keepOf.size) return vis;
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  const screens = (vis.screens as { asset: string; crop?: { x: number; y: number; w: number; h: number }; point?: [number, number] }[]).map((s) => {
+    const keep = keepOf.get(s.asset);
+    if (keep === undefined) return s;
+    const c = s.crop ?? { x: 0.5, y: 0.5, w: 1, h: 1 };
+    const k = Math.max(0.05, keep * 0.95); // a little under: the estimate is a guess, not a measurement
+    const w = c.w * k, h = c.h * k;
+    // Around what the cursor clicks when it is inside the region shown now, else the region's centre.
+    const inside = s.point && Math.abs(s.point[0] - c.x) <= c.w / 2 && Math.abs(s.point[1] - c.y) <= c.h / 2;
+    const [px, py] = inside ? s.point! : [c.x, c.y];
+    const clamp = (v: number, half: number, lo: number, hi: number) => Math.min(hi - half, Math.max(lo + half, v));
+    // Inside the region shown now (and the picture).
+    const x = clamp(px, w / 2, Math.max(0, c.x - c.w / 2), Math.min(1, c.x + c.w / 2));
+    const y = clamp(py, h / 2, Math.max(0, c.y - c.h / 2), Math.min(1, c.y + c.h / 2));
+    return { ...s, crop: { x: r3(x), y: r3(y), w: r3(w), h: r3(h) } };
+  });
+  return { ...vis, screens };
+}
+
 /**
  * FRAME checks its own edit: the QA of the revision (and of its newest render, found by itself), read against what
  * the edit's style pack does on purpose, plus whether a shot shows the camera starting or stopping. A short verdict;
@@ -1358,10 +1436,14 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   let pack: ReturnType<typeof loadStylePack> | undefined;
   try { pack = style ? loadStylePack(style) : undefined; } catch { pack = undefined; }
   const edges = await edgesFor(p, tl.clips.map((c) => c.src));
-  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges)];
+  const placedC = layout(tl);
+  const cutWords = timelineWords(tl, await transcriptsFor(p, [...new Set(tl.clips.map((c) => c.src))]), placedC);
+  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords)];
   // A defect inside a panel FRAME planned (`visuals`) is fixed by planning the panels again with the same op:
   // the planner fits and colours them for this machine and these words.
-  const vis = styleOp?.op === 'visuals' ? styleOp : undefined;
+  // A product screenshot too small to read is planned again showing less of it: its crop narrowed to what reads on a
+  // phone, around the point the cursor clicks (else its centre).
+  const vis = styleOp?.op === 'visuals' ? tightenScreens(styleOp, findings) : undefined;
   if (vis) for (const f of findings) if (f.severity === 'defect' && !f.fixOps?.length && new RegExp(`scene ${VISUALS_SCENE_PREFIX}`).test(f.msg)) f.fixOps = [vis];
   const v = judge(findings, tl, { intended: pack?.checks.intended });
   const rendered = inp.file ?? (found ? path.relative(p.root, found).replace(/\\/g, '/') : undefined);

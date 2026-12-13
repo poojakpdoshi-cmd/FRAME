@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyTimeline, newClip, type TlWord } from '../../core/src/index.ts';
-import { judge, settleFindings, CLEAN_EDGES_OP, type CheckFinding } from '../src/self-check.ts';
+import { judge, settleFindings, cutFindings, CLEAN_EDGES_OP, type CheckFinding } from '../src/self-check.ts';
 import { editorialFindings } from '../src/editorial-qa.ts';
 import { paginate } from '../../motion/src/captions.ts';
 import { underWhite, luminance } from '../../motion/src/kit.ts';
@@ -77,4 +77,34 @@ test('a button too bright for white text is darkened just enough; others keep th
   assert.notEqual(d, '#2BD576');
   assert.ok(contrastWithWhite(d) >= 3.2 && contrastWithWhite(d) < 4, `${d}: ${contrastWithWhite(d).toFixed(2)}:1`);
   for (const ok of ['#4C8DFF', '#FF4D4D', '#121722']) assert.equal(underWhite(ok), ok);
+});
+
+test('a shot too short to see is a defect; a long stretch with no word is an advisory', () => {
+  const tl = emptyTimeline('9:16', 30);
+  tl.clips.push(newClip(tl, 'v1', 0, 5), newClip(tl, 'v1', 6, 6.3), newClip(tl, 'v2', 0, 4));
+  const words = [{ w: 'one', s: 0.2, e: 0.5 }, { w: 'two', s: 0.7, e: 1 }, { w: 'three', s: 2.2, e: 2.5 }, { w: 'four', s: 2.6, e: 2.9 }];
+  const out = cutFindings(tl, words);
+  const flash = out.filter((f) => f.code === 'flash-shot');
+  assert.equal(flash.length, 1);
+  assert.equal(flash[0]!.severity, 'defect');
+  assert.deepEqual(flash[0]!.at, [5, 5.3]);
+  const air = out.filter((f) => f.code === 'dead-air');
+  assert.deepEqual(air.map((f) => f.at), [[1, 2.2]]);
+  assert.equal(air[0]!.severity, 'advisory');
+  // One shot alone is the whole edit, however short.
+  const one = emptyTimeline('9:16', 30);
+  one.clips.push(newClip(one, 'v1', 0, 0.3));
+  assert.equal(cutFindings(one, []).length, 0);
+});
+
+test('a flashing page too wide to join a neighbour whole takes the last words of the page before it', () => {
+  const tl = emptyTimeline('9:16', 30);
+  const c = { ...tl.captions, maxWords: 4 };
+  // "comes up on GitHub." is said in a quarter second after a pause, right before the question.
+  const say: [string, number, number][] = [['or', 8, 8.2], ['some', 8.22, 8.4], ['kamaal', 8.42, 8.65], ['project', 8.7, 8.9], ['comes', 9.29, 9.35], ['up', 9.36, 9.4], ['on', 9.41, 9.45], ['GitHub.', 9.46, 9.53], ['But', 9.56, 9.7], ['who', 9.72, 9.9], ['tracks', 9.92, 10.2], ['them?', 10.22, 10.5]];
+  const words = say.map(([w, s, e], i) => ({ w, s, e, src: 'v1', i, k: 0 })) as TlWord[];
+  const pages = paginate(words, c, 14);
+  for (const pg of pages) assert.ok(pg.words.length < 2 || pg.e - pg.s >= 0.3, `"${pg.words.map((w) => w.w).join(' ')}" for ${(pg.e - pg.s).toFixed(2)} s`);
+  assert.ok(pages.some((pg) => pg.words.map((w) => w.w).join(' ') === 'project comes up on GitHub.'), pages.map((pg) => pg.words.map((w) => w.w).join(' ')).join(' | '));
+  assert.deepEqual(pages.flatMap((pg) => pg.words.map((w) => w.w)), say.map(([w]) => w));
 });

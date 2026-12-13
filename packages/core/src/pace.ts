@@ -49,6 +49,10 @@ const BRIDGE = 0.04;
 /** Audio is used only when speech stands this far above the noise floor (dB). */
 const MIN_CONTRAST = 15;
 const MIN_CUT = 0.05;
+/** The shortest piece of a take left between two cuts. */
+const MIN_KEEP = 0.5;
+/** The shortest quiet that ends (or starts) a take. */
+const END_GAP = 0.15;
 
 /** RMS level per hop (dBFS), from mono samples (float -1..1 or 16-bit PCM). */
 export function computeEnvelope(x: Float32Array | Int16Array, sampleRate: number, hop = 0.01): Envelope {
@@ -73,6 +77,19 @@ export function envelopeLevels(env: Envelope, from = 0, to = Infinity): Levels {
   const noise = q(0.1), speech = q(0.9);
   const thr = Math.min(speech - 15, Math.max(noise + 10, speech - 26));
   return { noise, speech, thr, contrast: speech - noise };
+}
+
+/**
+ * True when the audio is below the take's speech threshold from `before` seconds before `t` to `after` seconds after
+ * it: a cut there splices silence, whatever the transcript says. For an out point the side that is cut away (after)
+ * is what must be silent; a word decaying 30 ms before the cut is heard whole. Recognisers often stretch a word's end to the next word's start
+ * (whisper.cpp "Multiverse." 14.05–15.19 s while the voice stops at 14.86 s), so word times alone over-report clipping.
+ */
+export function quietAt(env: Envelope, t: number, before = 0.05, after = 0.05, levels: Levels = envelopeLevels(env)): boolean {
+  const k0 = Math.max(0, Math.floor((t - before) / env.hop)), k1 = Math.ceil((t + after) / env.hop);
+  if (k0 >= env.db.length) return true;
+  for (let k = k0; k < Math.min(k1, env.db.length); k++) if (env.db[k]! >= levels.thr) return false;
+  return true;
 }
 
 /** Quiet runs inside [a, b), with blips up to BRIDGE merged. Frames past the end of the audio count as quiet. */
@@ -234,6 +251,21 @@ export function planPace(words: Word[], range: [number, number], env: Envelope |
         }
       }
     }
+    // Before the take's first word and after its last, a sound that is not a word is the take starting or ending:
+    // a line begun and dropped, the phone picked up to stop. The first quiet after the last word ends the take,
+    // the last quiet before the first word starts it, however loud what lies beyond.
+    if (ends && ws.length) {
+      const pieces = quietRuns(env, a, b, lv.thr).flatMap((run) => subtract(run, guards));
+      // A dip inside the last word (a stop consonant: the d of "world") is no end: the quiet must last a beat.
+      const tail = pieces.find(([s, e]) => s >= lastOnset && e - s >= END_GAP);
+      if (tail && tail[1] < b - env.hop / 2 - 1e-9) {
+        add(quietest(env, tail[0] + 0.01, Math.min(tail[1], tail[0] + 2 * breath), tail[0] + breath), b, 'tail', `the take ends after "${before(tail[0]) ?? 'speech'}": ${r3(b - tail[0])}s of sound without words cut`);
+      }
+      const head = [...pieces].reverse().find(([s, e]) => e <= firstOnset + 1e-9 && e - s >= END_GAP);
+      if (head && head[0] > a + env.hop / 2 + 1e-9) {
+        add(a, quietest(env, Math.max(head[0], head[1] - 2 * breath), head[1], head[1] - breath), 'head', `the take starts before "${after(head[1]) ?? 'speech'}": ${r3(head[1] - a)}s of sound without words cut`);
+      }
+    }
   } else {
     for (let k = 1; k < ws.length; k++) {
       const p = ws[k - 1]!, n = ws[k]!;
@@ -265,6 +297,28 @@ export function planPace(words: Word[], range: [number, number], env: Envelope |
       cuts.push({ ...c });
       best = c.e - c.s;
     }
+  }
+  // No piece shorter than MIN_KEEP is left between two cuts: a third of a second of picture reads as a glitch.
+  // A piece with nothing said goes (at the clip's edge too, itself a cut to another take); a piece with a word in it
+  // keeps it by giving back the shorter pause cut beside it.
+  for (let guard = 0; guard < 100; guard++) {
+    let changed = false;
+    for (let k = 0; k <= cuts.length && !changed; k++) {
+      const prev = cuts[k - 1], next = cuts[k];
+      const ks = prev ? prev.e : a, ke = next ? next.s : b;
+      if (ke - ks >= MIN_KEEP || ke - ks <= 0 || (!prev && !next)) continue;
+      const spoken = ws.some((w) => w.s >= ks - 1e-6 && w.s < ke);
+      if (!spoken) {
+        if (prev && next) { prev.e = next.e; prev.why = `${prev.why}; ${r3(ke - ks)}s without words between cuts`; cuts.splice(k, 1); }
+        else if (prev) prev.e = b;
+        else next!.s = a;
+        changed = true;
+      } else if (prev && next) {
+        const back = [prev, next].filter((c): c is PaceCut => !!c && c.kind === 'pause').sort((x, y) => (x.e - x.s) - (y.e - y.s))[0];
+        if (back) { cuts.splice(cuts.indexOf(back), 1); changed = true; }
+      }
+    }
+    if (!changed) break;
   }
   return { cuts, basis: audio ? 'audio' : 'words', ...(lv && { levels: lv }) };
 }

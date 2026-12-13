@@ -198,3 +198,161 @@ test('no words, or words with nothing to show, give a full-face reel', () => {
   assert.equal(p.windows.length, 0);
   assert.deepEqual(p.ops.filter((o) => o.op === 'layout'), [{ op: 'layout', kind: 'full', at: 0, until: 6 }]);
 });
+
+// ---------------------------------------------------------------- a product reel: the product itself on screen
+const PRODUCT: [number, string][] = [
+  [0.0, 'Open AI has a new model and sometimes Anthropic has a new model or Google has a new tool or some project comes up on GitHub.'],
+  [9.6, 'But who tracks them?'],
+  [11.3, "That's why I have made AI Multiverse."],
+  [14.4, 'You will get AI all over the world.'],
+  [18.3, "There are new articles and even one more interesting thing, you can't just see the AI news here, but you can also listen to it and ask questions to agents."],
+  [29.3, 'This is my website, you can search on Google, AI Multiverse, AI news, you will get it from there.'],
+  [36.1, 'Thank you.'],
+  [37.2, 'Use it once and tell me in the comments what else you can add in it.'],
+];
+const PDUR = 41.8;
+function productReel(o: Partial<Parameters<typeof planVisuals>[0]> = {}) {
+  const words: VWord[] = [], pages: number[] = [];
+  PRODUCT.forEach(([t0, s], i) => {
+    const toks = s.split(' '), end = (PRODUCT[i + 1]?.[0] ?? PDUR) - 0.1, d = (end - t0) / toks.length;
+    toks.forEach((w, k) => { words.push({ w, s: +(t0 + k * d).toFixed(3), e: +(t0 + (k + 0.85) * d).toFixed(3) }); if (k % 3 === 0) pages.push(words.at(-1)!.s); });
+  });
+  return planVisuals({ words, dur: PDUR, theme: T, pageStarts: pages, hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, captionFont: 'semibold',
+    names: ['OpenAI', 'Anthropic', 'Google', 'GitHub'], brand: 'AI Multiverse', ...o });
+}
+const SCREENS = [
+  { asset: 'i1', cue: ['made', 'world', 'website'], page: 390 },
+  { asset: 'i2', cue: ['articles', 'news'], crop: { x: 0.52, y: 0.26, w: 0.34, h: 0.36 } },
+  { asset: 'i3', cue: ['listen', 'ask', 'questions', 'agents'], crop: { x: 0.5, y: 0.345, w: 0.62, h: 0.56 }, point: [0.627, 0.13] as [number, number], aspect: 1.6 },
+];
+
+test('a product reel shows the product: its pictures on the reveal and the talk about it, each where its words call for it', () => {
+  const p = productReel({ screens: SCREENS, site: { domain: 'aimultiverse.co.in', title: 'The AI Multiverse – Latest AI News, Research & Tools' } });
+  const prod = p.beats.filter((b) => b.kind === 'product');
+  // The reveal, the articles, the assistant, the search: four pictures in the order the speaker gets to them.
+  assert.deepEqual(prod.slice(0, 4).map((b) => b.screen), [0, 1, 2, 0]);
+  assert.ok(prod[0]!.text.startsWith("That's why"), 'the reveal itself shows the product');
+  assert.ok(/listen/.test(prod[2]!.text) && /website/.test(prod[3]!.text) && prod[3]!.search);
+  // No drawn panel stands in for the product: each product scene holds its picture.
+  const sc = scenes(p).filter((s) => /-product$/.test(s.id));
+  assert.ok(sc.length >= 4);
+  for (const s of sc) assert.ok(s.spec.layers.some((l) => l.kind === 'image' && /^i\d$/.test(String(l.asset))), s.id);
+  assert.equal((sc[1]!.spec.layers.find((l) => l.id === 'pr-img')!.crop as { x: number }).x, 0.52, 'the crop is passed on');
+  // The assistant's picture gets a cursor that clicks when "listen" is said; the search types the product's name.
+  const ask = sc[2]!;
+  const cur = ask.spec.layers.find((l) => l.id === 'pr-cur-ring')!;
+  assert.ok(cur, 'a cursor on the assistant');
+  const search = sc[3]!;
+  assert.ok(texts(search).includes('AI Multiverse') && texts(search).includes('aimultiverse.co.in'));
+  assert.ok(search.spec.layers.some((l) => l.id === 'sr-q' && l.reveal), 'the name is typed');
+  // The capture's page width goes with its picture; the result's thumbnail is a glance, not read.
+  assert.equal(sc[0]!.spec.layers.find((l) => l.id === 'pr-img')!.page, 390);
+  assert.equal(search.spec.layers.find((l) => l.id === 'sr-th')!.glance, true);
+  // The aside between two pictures stays in the split; the call to action asks what the speaker asked.
+  assert.ok(!p.beats.some((b) => b.text === 'Thank you.'), 'no full-face second between two panels');
+  assert.ok(p.beats.find((b) => b.search)!.text.endsWith('Thank you.'));
+  const cta = scenes(p).find((s) => /-cta$/.test(s.id))!;
+  assert.ok(texts(cta).includes('What else you can add?'), texts(cta).join(' | '));
+});
+
+test('without pictures of the product nothing changes: no product beats', () => {
+  const p = productReel();
+  assert.ok(!p.beats.some((b) => b.kind === 'product'));
+  assert.ok(p.beats.some((b) => b.kind === 'reveal'));
+});
+
+test('a hook that names several tools gets an alert card for each, when it is said, under a "?" on the question', () => {
+  const p = productReel({ screens: SCREENS });
+  const st = scenes(p).find((s) => s.id === 'vs-hook-stack')!;
+  assert.ok(st, p.notes.join('\n'));
+  // "Open AI" said as two words is still OpenAI.
+  assert.deepEqual(texts(st).filter((t) => ['OpenAI', 'Anthropic', 'Google', 'GitHub'].includes(t)), ['OpenAI', 'Anthropic', 'Google', 'GitHub']);
+  assert.ok(texts(st).includes('NEW MODEL') && texts(st).includes('NEW TOOL') && texts(st).includes('PROJECT'));
+  assert.ok(texts(st).includes('?'));
+  // Each card lands on its name.
+  const at = st.spec.at, card = (j: number) => st.spec.layers.find((l) => l.id === `hs${j}`)!;
+  const gh = p.beats[0]!.text.split(' ').indexOf('GitHub.');
+  assert.ok(gh > 0);
+  for (let j = 0; j < 4; j++) assert.equal((card(j).keys as { o?: number }[])[0]!.o, 0);
+  assert.ok(((card(3).keys as { t: number }[])[0]!.t + at) > ((card(0).keys as { t: number }[])[0]!.t + at) + 5);
+  assert.ok(!scenes(p).some((s) => s.id === 'vs-hook-card'), 'one tool card would name only the first of them');
+});
+
+test('full-face captions sit where the face is not', () => {
+  const p = productReel({ captionY: 0.74 });
+  const cap = p.ops.find((o) => o.op === 'captions') as { y: number; ranges: { y: number }[] };
+  assert.equal(cap.y, 0.74);
+  assert.ok(cap.ranges.some((r) => r.y === 0.74));
+});
+
+test('inside a window the app window stays up and each picture crosses from the one before: no empty frame', () => {
+  const p = productReel({ screens: SCREENS, site: { domain: 'aimultiverse.co.in' } });
+  const sc = scenes(p).filter((s) => /-(product|cta)$/.test(s.id));
+  const opacity0 = (l: Record<string, unknown>) => ((l.keys as { t: number; o?: number }[] | undefined) ?? [{ t: 0, o: 1 }]).find((k) => k.o !== undefined)!;
+  for (const s of sc.slice(1)) {
+    const win = s.spec.layers.find((l) => l.id === 'win')!;
+    assert.deepEqual(win.keys, [{ t: 0, o: 1 }], `${s.id}: the window is already up`);
+    const prev = s.spec.layers.find((l) => l.id === 'prev-img');
+    assert.ok(prev && opacity0(prev).o === 1 && opacity0(prev).t === 0, `${s.id}: the last picture is there on its first frame`);
+  }
+  // The first scene of the window brings its window in.
+  assert.notDeepEqual(sc[0]!.spec.layers.find((l) => l.id === 'win')!.keys, [{ t: 0, o: 1 }]);
+});
+
+test('a long beat on a tall page scrolls it; a click outside the crop scrolls to it first; a search clicks through to the site', () => {
+  const tall = [
+    { asset: 'i1', cue: ['made', 'world', 'website'], crop: { x: 0.5, y: 0.16, w: 1, h: 0.275 }, aspect: 0.46 },
+    { asset: 'i2', cue: ['articles', 'news'], crop: { x: 0.5, y: 0.24, w: 1, h: 0.275 }, aspect: 0.46 },
+    { asset: 'i3', cue: ['ask', 'questions', 'agents', 'listen'], crop: { x: 0.5, y: 0.314, w: 0.72, h: 0.487 }, point: [0.36, 0.858] as [number, number], aspect: 1.14 },
+  ];
+  const p = productReel({ screens: tall, site: { domain: 'aimultiverse.co.in' } });
+  const sc = scenes(p);
+  const pan = (id: string) => sc.flatMap((s) => s.spec.layers.filter((l) => l.id === id).map((l) => ({ s, l, pan: l.pan as { y: number; at: number; d: number } | undefined })));
+  const scrolled = pan('pr-img').filter((x) => x.pan && x.l.asset === 'i2');
+  assert.ok(scrolled.length, 'the articles page scrolls while it is talked over');
+  for (const x of scrolled) {
+    assert.ok(x.pan!.y > 0.24 && x.pan!.y <= 1 - 0.275 / 2 + 1e-9, 'down the page, never past its end');
+    assert.ok(x.pan!.at + x.pan!.d <= x.s.spec.duration + 1e-6, 'and it stops before the beat ends');
+  }
+  // The question box is below the crop: the page scrolls to it, then the cursor clicks it.
+  const ask = pan('pr-img').find((x) => x.l.asset === 'i3')!;
+  assert.ok(ask.pan && ask.pan.y > 0.314, 'scrolled down to the box');
+  const ring = ask.s.spec.layers.find((l) => l.id === 'pr-cur-ring')!;
+  assert.ok((ring.keys as { t: number }[])[0]!.t >= ask.pan!.at + ask.pan!.d, 'the click comes once the box is in view');
+  // After the cursor clicks the result, the site comes up.
+  const search = sc.find((s) => s.spec.layers.some((l) => l.id === 'sr-q'))!;
+  const home = search.spec.layers.find((l) => l.id === 'sr-home')!;
+  const click = (search.spec.layers.find((l) => l.id === 'sr-cur-ring')!.keys as { t: number }[])[0]!.t;
+  assert.ok(home && (home.keys as { t: number }[])[0]!.t > click, 'the click goes through to the site');
+});
+
+test('with pictures of the product the call to action is a comment under the product, up from its first frame', () => {
+  const p = productReel({ screens: SCREENS, site: { domain: 'aimultiverse.co.in' } });
+  const cta = scenes(p).find((s) => /-cta$/.test(s.id))!;
+  assert.ok(cta.spec.layers.some((l) => l.id === 'cta-img' && /^i\d$/.test(String(l.asset))), 'the product is on the card');
+  assert.ok(texts(cta).includes('aimultiverse.co.in') && texts(cta).includes('Post') && texts(cta).includes('Posted'));
+  const typed = cta.spec.layers.find((l) => l.id === 'cta-c')!;
+  assert.equal(typed.text, 'What else you can add?');
+  assert.ok(typed.reveal, 'the comment is typed');
+  assert.ok(!texts(cta).includes('Follow for more'), 'no generic follow card');
+});
+
+test('captions under panels are whole phrases, each page shown at once', () => {
+  const cap = productReel({ screens: SCREENS }).ops.find((o) => o.op === 'captions')!;
+  assert.equal(cap.motion, 'phrase');
+  assert.equal(cap.maxWords, 4);
+  assert.equal((productReel({ screens: SCREENS, captionWords: 6 }).ops.find((o) => o.op === 'captions')!).maxWords, 6, 'a larger page is kept');
+});
+
+test('a face in the split is framed from the measured head: its height set, its chin clear of the card edge', () => {
+  const p = productReel({ screens: SCREENS, head: { x: 0.5, y: 0.557, h: 0.238 } });
+  const lay = p.ops.filter((o) => o.op === 'layout' && o.kind === 'split') as { shift: number; zoom?: number }[];
+  assert.ok(lay.length);
+  for (const l of lay) {
+    const z = l.zoom ?? 1;
+    assert.ok(Math.abs(0.238 * z - 0.3) < 0.01, 'the head fills 30% of the frame height');
+    const y = 0.5 + z * (0.557 - 0.5) + l.shift;
+    assert.ok(Math.abs(y - 0.72) < 0.01, 'centred in the lower card');
+    assert.ok(y + (0.238 * z) / 2 < 0.97, 'the chin above the frame edge');
+  }
+});

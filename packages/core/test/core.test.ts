@@ -151,3 +151,15 @@ test('transitions get silence handles; refused inside continuous speech', () => 
   assert.equal(r2.tl.clips[1]!.trans, undefined);
   assert.match(r2.notes[0]!, /skipped/);
 });
+
+test('a word the cut ends inside, past its middle, is still the clip\'s last word (not dropped from captions)', () => {
+  const tl = emptyTimeline('9:16', 30);
+  // "agents." runs 11.4-11.84 (middle 11.62); the take is cut at 11.49 for the pause after it.
+  tl.clips.push(newClip(tl, 'v1', 9, 11.6), newClip(tl, 'v2', 0, 2));
+  const words: Word[] = [{ w: 'to', s: 11.1, e: 11.3 }, { w: 'agents.', s: 11.4, e: 11.84 }];
+  assert.deepEqual(timelineWords(tl, { v1: words, v2: [{ w: 'This', s: 0.2, e: 0.4 }] }).map((w) => w.w), ['to', 'agents.', 'This']);
+  // A word only grazed (cut 0.1 s in) is not shown: it was cut.
+  const t2 = emptyTimeline('9:16', 30);
+  t2.clips.push(newClip(t2, 'v1', 9, 11.5));
+  assert.deepEqual(timelineWords(t2, { v1: words }).map((w) => w.w), ['to']);
+});

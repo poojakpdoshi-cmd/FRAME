@@ -299,6 +299,18 @@ export function paginate(
     if (p.words.length < 2 || shown >= 0.3) continue;
     if (next && fits([...p.words, ...next.words])) { next.words = [...p.words, ...next.words]; next.s = p.s; pages.splice(i--, 1); }
     else if (prev && fits([...prev.words, ...p.words])) { prev.words = [...prev.words, ...p.words]; prev.e = p.e; pages.splice(i--, 1); }
+    else if (prev && prev.words.length > 1) {
+      // Too wide to join whole ("comes up on GitHub." said in a quarter second after a pause): it takes the last words
+      // of the page before, the fewest that start it early enough to be read.
+      const end = next ? next.s : p.e + 0.5;
+      for (let k = 1; k < prev.words.length; k++) {
+        const ws = [...prev.words.slice(-k), ...p.words];
+        if (!fits(ws) || end - ws[0]!.s < 0.3) continue;
+        prev.words = prev.words.slice(0, -k); prev.e = prev.words.at(-1)!.e;
+        p.words = ws; p.s = ws[0]!.s;
+        break;
+      }
+    }
   }
   for (let i = 0; i < pages.length; i++) {
     const next = pages[i + 1];

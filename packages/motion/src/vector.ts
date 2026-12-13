@@ -112,6 +112,8 @@ export interface VectorLayer {
   imagePath?: string;
   imageFit?: 'contain' | 'cover';
   imageCrop?: { x: number; y: number; w: number; h: number };
+  /** The crop centre moves to (x, y) from `at` over `d` seconds of layer time. */
+  imagePan?: { x?: number; y?: number; at: number; d: number; e: Ease };
   chartSpec?: CanvasChartSpec;
   /** Phase 4A motion. */
   textAnim?: TextAnimSpec;
@@ -883,7 +885,12 @@ export function drawVectorFrame(
         }
         const fit = layer.imageFit ?? 'contain';
         if (layer.imageCrop) {
-          const ic = layer.imageCrop;
+          let ic = layer.imageCrop;
+          if (layer.imagePan) {
+            const p = layer.imagePan, k = progressAt([{ t: p.at, p: 0 }, { t: p.at + p.d, p: 1, e: p.e }], t);
+            state.push(k); // the frame changes while the page scrolls
+            ic = { ...ic, x: ic.x + ((p.x ?? ic.x) - ic.x) * k, y: ic.y + ((p.y ?? ic.y) - ic.y) * k };
+          }
           const sw = Math.max(1, Math.min(img.width, ic.w * img.width));
           const sh = Math.max(1, Math.min(img.height, ic.h * img.height));
           const sx = Math.max(0, Math.min(img.width - sw, (ic.x - ic.w / 2) * img.width));
