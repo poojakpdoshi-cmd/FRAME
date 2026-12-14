@@ -71,17 +71,25 @@ export interface ProbeSummary {
   /** Length of the video and audio streams themselves (a container's duration is the longer of the two). */
   vdur?: number;
   adur?: number;
+  /** Seconds the audio stream starts after the file does (0 when it starts with the picture). */
+  alead?: number;
 }
 
 const IMAGE_CODECS = new Set(['png', 'mjpeg', 'jpeg2000', 'webp', 'bmp', 'tiff', 'gif', 'svg', 'jpegls']);
+
+/** How late the audio stream starts against the file's start, from ffprobe's start_time fields (under 5 ms counts as none). */
+export function audioLead(audioStart?: string, fileStart?: string): number {
+  const lead = (parseFloat(audioStart ?? '') || 0) - (parseFloat(fileStart ?? '') || 0);
+  return Number.isFinite(lead) && lead > 0.005 ? r2(lead, 3) : 0;
+}
 
 export async function probe(file: string): Promise<ProbeSummary> {
   const info = await ffmpegInfo();
   const res = await run(info.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { timeoutMs: 60000 });
   if (res.code !== 0) throw new FrameError('E_MEDIA', `ffprobe could not read ${path.basename(file)}`, undefined, res.stderr.slice(-2000));
   const j = JSON.parse(res.stdout) as {
-    format?: { duration?: string; format_name?: string };
-    streams?: { codec_type: string; codec_name: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; duration?: string; side_data_list?: { rotation?: number }[]; tags?: { rotate?: string }; disposition?: { attached_pic?: number } }[];
+    format?: { duration?: string; format_name?: string; start_time?: string };
+    streams?: { codec_type: string; codec_name: string; start_time?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; duration?: string; side_data_list?: { rotation?: number }[]; tags?: { rotate?: string }; disposition?: { attached_pic?: number } }[];
   };
   const streams = j.streams ?? [];
   const v = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
@@ -111,6 +119,7 @@ export async function probe(file: string): Promise<ProbeSummary> {
     rotation: rotation || undefined,
     ...(v?.duration && Number.isFinite(parseFloat(v.duration)) && { vdur: r2(parseFloat(v.duration), 3) }),
     ...(a?.duration && Number.isFinite(parseFloat(a.duration)) && { adur: r2(parseFloat(a.duration), 3) }),
+    ...(a && v && { alead: audioLead(a.start_time, j.format?.start_time) }),
   };
 }
 
@@ -188,9 +197,16 @@ export async function measureLoudness(file: string): Promise<{ lufs: number; pea
   return { lufs: i ? parseFloat(i[1]!) : NaN, peak: p ? parseFloat(p[1]!) : NaN };
 }
 
-/** Extract 16 kHz mono PCM WAV for speech engines. */
+/**
+ * Decoded audio placed on the picture's clock. A phone often starts its audio stream ~0.3 s after the picture
+ * (stream start_time); a plain decode drops that lead, so every word, pause and level measured from it lands early
+ * against the picture and against the render, which plays the audio at its real time. This pads the lead with silence.
+ */
+export const PICTURE_CLOCK = 'aresample=async=1:first_pts=0';
+
+/** Extract 16 kHz mono PCM WAV for speech engines, on the picture's clock. */
 export async function extractSpeechWav(file: string, out: string, signal?: AbortSignal): Promise<string> {
   await fsp.mkdir(path.dirname(out), { recursive: true });
-  await ffmpeg({ args: ['-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', out], signal });
+  await ffmpeg({ args: ['-i', file, '-map', '0:a:0', '-vn', '-af', PICTURE_CLOCK, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', out], signal });
   return out;
 }

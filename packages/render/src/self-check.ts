@@ -95,6 +95,32 @@ export function cutFindings(tl: Timeline, words: { w: string; s: number; e: numb
   return out;
 }
 
+/** Digital silence (dB): a recording's room never measures this low; only missing audio does. */
+const DIGITAL_SILENCE = -90;
+/** The shortest hole in the sound that is heard as one (s). */
+const DROPOUT = 0.08;
+
+/**
+ * Holes in the rendered sound: digital silence between stretches that have a room. A take whose audio stream starts
+ * after its picture (phones: ~0.3 s) plays nothing when a clip opens inside that lead; the room tone vanishes and
+ * comes back, heard as the sound cutting out. `env` is the rendered audio's level (dB) every `hop` seconds.
+ */
+export function dropoutFindings(env: number[], hop: number): CheckFinding[] {
+  const out: CheckFinding[] = [];
+  const room = (k0: number, k1: number) => { const v = env.slice(Math.max(0, k0), Math.max(0, k1)).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)]! : -Infinity; };
+  const side = Math.round(0.5 / hop), edge = Math.round(0.3 / hop);
+  for (let k = edge; k < env.length - edge; k++) {
+    if (!(env[k]! <= DIGITAL_SILENCE)) continue;
+    let j = k;
+    while (j < env.length && env[j]! <= DIGITAL_SILENCE) j++;
+    if ((j - k) * hop >= DROPOUT - 1e-9 && j < env.length - edge && room(k - side, k) > DIGITAL_SILENCE + 10 && room(j, j + side) > DIGITAL_SILENCE + 10) {
+      out.push({ code: 'audio-dropout', severity: 'defect', msg: `the sound drops to digital silence for ${r2((j - k) * hop)} s at ${r2(k * hop)} s: a clip opens before its take's audio starts (or the source has a gap); start it at the voice`, at: [r2(k * hop), r2(j * hop)] });
+    }
+    k = j;
+  }
+  return out;
+}
+
 /** Advisories that measure nothing on their own (shown last). */
 const LOW = new Set(['contrast-not-measured']);
 

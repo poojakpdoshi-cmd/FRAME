@@ -14,6 +14,11 @@ export interface Transcript {
   approx: boolean;
   words: Word[];
   createdAt: string;
+  /**
+   * 'picture': word times are on the picture's clock (the speech audio was padded by the audio stream's lead).
+   * Absent on transcripts made before that, whose times run early by the lead.
+   */
+  clock?: 'picture';
 }
 
 export function makeTranscript(engine: string, lang: string, words: Word[], extra: { model?: string; approx?: boolean } = {}): Transcript {
@@ -29,7 +34,7 @@ export function makeTranscript(engine: string, lang: string, words: Word[], extr
     if (clean[i]!.s <= prev.s) throw new FrameError('E_INPUT', 'transcript contains simultaneous word starts; realignment required');
     if (clean[i]!.s < prev.e) prev.e = clean[i]!.s;
   }
-  return { v: 1, engine, model: extra.model, lang, approx: extra.approx ?? false, words: clean, createdAt: new Date().toISOString() };
+  return { v: 1, engine, model: extra.model, lang, approx: extra.approx ?? false, words: clean, createdAt: new Date().toISOString(), clock: 'picture' };
 }
 
 // ---------- whisper.cpp (-ojf / --output-json-full) ----------

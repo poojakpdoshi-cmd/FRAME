@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, runBinary } from './exec.ts';
+import { PICTURE_CLOCK } from './ffmpeg.ts';
 
 export interface VisualSpeakersSummary {
   abstained?: boolean | string;
@@ -434,7 +435,7 @@ export async function diarizeAudio(
   try {
     await runBinary(
       ffmpeg,
-      ['-y', '-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav],
+      ['-y', '-v', 'error', '-i', file, '-vn', '-af', PICTURE_CLOCK, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav],
       { maxBytes: 1 << 20, signal: opts.signal },
     );
     const pyArgs = [

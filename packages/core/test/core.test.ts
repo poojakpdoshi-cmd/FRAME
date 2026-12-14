@@ -163,3 +163,23 @@ test('a word the cut ends inside, past its middle, is still the clip\'s last wor
   t2.clips.push(newClip(t2, 'v1', 9, 11.5));
   assert.deepEqual(timelineWords(t2, { v1: words }).map((w) => w.w), ['to']);
 });
+
+test('timelineWords keeps a first word that a cut at the voice leaves with its middle outside', () => {
+  const tl = emptyTimeline('9:16', 30);
+  // "Here," timed 0.53-1.1 s, voice from 0.90 s: the clip starts at 0.84 s, so its middle is outside, yet it is heard.
+  tl.clips.push(newClip(tl, 'v2', 0.84, 2));
+  const words = timelineWords(tl, { v2: [{ w: 'Here,', s: 0.53, e: 1.1 }, { w: 'there', s: 1.1, e: 1.39 }] });
+  assert.deepEqual(words.map((w) => w.w), ['Here,', 'there']);
+  assert.equal(words[0]!.s, 0);
+  // A word the cut took away (it ends before the clip's start, or only grazes it) stays out.
+  const gone = timelineWords(tl, { v2: [{ w: 'um', s: 0.5, e: 0.9 }, { w: 'there', s: 0.99, e: 1.39 }] });
+  assert.deepEqual(gone.map((w) => w.w), ['there']);
+});
+
+test('a word stretched over a pause cut is shown once, in the clip where it starts', () => {
+  const tl = emptyTimeline('9:16', 30);
+  // "news" said 3.40-3.70, timed 3.40-4.30 over the pause cut 3.76-4.07.
+  tl.clips.push(newClip(tl, 'v2', 3.0, 3.76), newClip(tl, 'v2', 4.07, 5));
+  const words = timelineWords(tl, { v2: [{ w: 'AI', s: 3.1, e: 3.4 }, { w: 'news', s: 3.4, e: 4.3 }, { w: 'here,', s: 4.3, e: 4.6 }] });
+  assert.deepEqual(words.map((w) => w.w), ['AI', 'news', 'here,']);
+});

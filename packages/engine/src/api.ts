@@ -64,6 +64,7 @@ import {
   resolveContainedPath,
   computeEnvelope,
   quietAt,
+  retimeToVoice,
   parseOpString,
   addTransition,
   type Envelope,
@@ -86,7 +87,8 @@ import { sentences, speechStats, keywords, searchSentences } from '../../speech/
 import { planTimeline } from '../../story/src/planner.ts';
 import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
-import { judge, settleFindings, cutFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { judge, settleFindings, cutFindings, dropoutFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { audioEnvelope } from '../../media/src/speaker.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
@@ -229,6 +231,7 @@ export async function importMedia(ctx: Ctx, inp: { paths: string[] }): Promise<R
       audio: pr.audio,
       vcodec: pr.vcodec,
       acodec: pr.acodec,
+      ...(pr.alead !== undefined && { alead: pr.alead }),
       size: statSync(file).size,
     });
     out.push(
@@ -308,14 +311,38 @@ export async function reference(ctx: Ctx, inp: { asset: string; style?: boolean 
 // ---------------------------------------------------------------- transcripts
 async function loadTranscript(p: Project, a: Asset): Promise<Transcript | undefined> {
   if (!a.tr) return undefined;
-  return readJsonOr<Transcript | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined);
+  return onPictureClock(await readJsonOr<Transcript | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined), a);
+}
+
+const leads = new Map<string, number>();
+/** The asset's audio lead: measured at import, or probed once for assets imported before that. */
+async function leadOf(a: Asset): Promise<number> {
+  if (a.alead !== undefined) return a.alead;
+  if (!leads.has(a.path)) leads.set(a.path, a.audio && a.kind === 'video' ? ((await probe(a.path).catch(() => undefined))?.alead ?? 0) : 0);
+  return leads.get(a.path)!;
+}
+
+/**
+ * A transcript made before speech audio was put on the picture's clock has every word early by the audio's lead
+ * (0.3 s on a phone take: cuts clip word ends and the next take opens on silence). Its times move to the picture's clock.
+ * Imported subtitles already run on the player's clock and are left alone.
+ */
+export async function onPictureClock(tr: Transcript | undefined, a: Asset): Promise<Transcript | undefined> {
+  if (!tr || tr.clock === 'picture' || tr.engine === 'import') return tr;
+  const lead = await leadOf(a);
+  return lead ? { ...tr, words: tr.words.map((w) => ({ ...w, s: r2(w.s + lead, 3), e: r2(w.e + lead, 3) })), clock: 'picture' } : tr;
 }
 
 export async function transcriptsFor(p: Project, ids: Iterable<string>): Promise<Record<string, Word[] | undefined>> {
   const out: Record<string, Word[] | undefined> = {};
   for (const id of new Set(ids)) {
     const a = await p.asset(id);
-    out[id] = (await loadTranscript(p, a))?.words;
+    const tr = await loadTranscript(p, a);
+    const words = tr?.words;
+    // Each word starts where its voice does: a recogniser times some in the silence before them (a take's first word
+    // above all), which opened takes on silence and showed captions before the voice. Imported timings are a person's
+    // (or a script's) and are kept as given.
+    out[id] = words && a.audio && tr?.engine !== 'import' ? retimeToVoice(words, (await envelopesFor(p, [id]))[id]) : words;
   }
   return out;
 }
@@ -330,7 +357,8 @@ function transcriptKey(a: Asset, engine: string, inp: SpeechOptions, fileHash?: 
 }
 
 async function speechWav(p: Project, a: Asset, signal?: AbortSignal): Promise<string> {
-  const wav = p.cachePath('wav', `${a.hash}.wav`);
+  // `.pc`: on the picture's clock (older cached wavs dropped the audio's lead).
+  const wav = p.cachePath('wav', `${a.hash}.pc.wav`);
   if (await exists(wav)) return wav;
   const tmp = p.cachePath('wav', `${a.hash}.${randomUUID()}.tmp.wav`);
   try {
@@ -404,7 +432,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
   const fileHash = safeImportFile ? mediaHash(safeImportFile) : undefined;
   const key = transcriptKey(a, engine, inp, fileHash);
   const cacheFile = p.cachePath('tr', `${key}.json`);
-  let tr = inp.force ? undefined : await readJsonOr<Transcript | undefined>(cacheFile, undefined);
+  let tr = inp.force ? undefined : await onPictureClock(await readJsonOr<Transcript | undefined>(cacheFile, undefined), a);
   const cached = !!tr;
   const t0 = Date.now();
   const effectivePrompt = [inp.prompt, inp.glossary?.length ? `Vocabulary: ${inp.glossary.join(', ')}` : undefined].filter(Boolean).join('. ') || undefined;
@@ -422,7 +450,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
       const rawWav = await speechWav(p, a, inp.signal);
       let cleanWav: string | undefined;
       const cleaned = async () => {
-        if (!cleanWav) { const out = p.cachePath('wav', `${a.hash}.clean.wav`); cleanWav = (await exists(out)) ? out : await cleanSpeechWav(ff, rawWav, out, inp.signal); }
+        if (!cleanWav) { const out = p.cachePath('wav', `${a.hash}.pc.clean.wav`); cleanWav = (await exists(out)) ? out : await cleanSpeechWav(ff, rawWav, out, inp.signal); }
         return cleanWav;
       };
       // Speech is measured once, on the original audio, so every attempt is judged against the same spans.
@@ -535,7 +563,7 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
           const key = transcriptKey(a, engine, inp);
           let tr: Transcript | undefined;
           try {
-            tr = await readJsonOr<Transcript | undefined>(reference(key), undefined);
+            tr = await onPictureClock(await readJsonOr<Transcript | undefined>(reference(key), undefined), a);
           } catch (error) {
             if (!(error instanceof SyntaxError)) throw error;
           }
@@ -1438,7 +1466,9 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   const edges = await edgesFor(p, tl.clips.map((c) => c.src));
   const placedC = layout(tl);
   const cutWords = timelineWords(tl, await transcriptsFor(p, [...new Set(tl.clips.map((c) => c.src))]), placedC);
-  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords)];
+  const renderedFile = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file').catch(() => undefined) : found;
+  const heard = renderedFile ? await audioEnvelope((await ffmpegInfo()).ffmpeg, renderedFile, 0.02).catch(() => undefined) : undefined;
+  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords), ...(heard ? dropoutFindings(heard, 0.02) : [])];
   // A defect inside a panel FRAME planned (`visuals`) is fixed by planning the panels again with the same op:
   // the planner fits and colours them for this machine and these words.
   // A product screenshot too small to read is planned again showing less of it: its crop narrowed to what reads on a

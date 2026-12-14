@@ -504,7 +504,12 @@ export function timelineWords(tl: Timeline, transcripts: Record<string, Word[] |
       // 12.0): cut in that silence, its middle falls outside, yet it is heard. A word that starts a beat before the
       // clip's end counts, unless the next clip carries its middle.
       const tail = w.s >= c.in && c.out - w.s >= 0.15 && !(next?.src === c.src && mid >= next.in && mid < next.out);
-      if ((mid >= c.in && mid < c.out) || tail) {
+      // And a take's first word is often opened in the silence before it ("Here," timed 0.37 s before the voice): a
+      // cut at the voice leaves its middle outside, yet it is heard. A word that ends a beat after the clip's start
+      // counts.
+      // A word that starts in the previous clip of this take is that clip's (it keeps a word cut through at its end).
+      const head = w.s < c.in && w.e <= c.out && w.e - c.in >= 0.15 && !(prev?.src === c.src && w.s >= prev.in && w.s < prev.out);
+      if ((mid >= c.in && mid < c.out) || tail || head) {
         const s = p.start + (Math.max(w.s, c.in) - c.in) / c.speed;
         const e = p.start + (Math.min(w.e, c.out) - c.in) / c.speed;
         out.push({ ...w, s, e, src: c.src, i, k: 0 });

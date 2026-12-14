@@ -209,6 +209,38 @@ export function findRetakes(words: Word[]): { s: number; e: number; text: string
   return out;
 }
 
+/** How far past a word's timed end its voice may start and still be that word. */
+const LATE_VOICE = 0.4;
+
+/**
+ * Where each word's voice starts. A recogniser often times a word in the silence before it, most of all a take's
+ * first word: whisper.cpp put "Here," at 0.53-0.89 s (p 0.17) on a take whose voice starts at 0.90 s. A word that
+ * starts in a real quiet (END_GAP or more) starts where the sound does, if that comes before the next word and
+ * within LATE_VOICE of its timed end; any other word keeps its time.
+ */
+export function voiceOnsets(words: Word[], env: Envelope, levels: Levels = envelopeLevels(env)): number[] {
+  if (levels.contrast < MIN_CONTRAST) return words.map((w) => w.s);
+  return words.map((w, i) => {
+    const limit = Math.min(words[i + 1]?.s ?? Infinity, w.e + LATE_VOICE);
+    const k0 = Math.floor(w.s / env.hop + 1e-9), k1 = Math.min(env.db.length, Math.floor(limit / env.hop + 1e-9));
+    let k = k0;
+    while (k < k1 && env.db[k]! < levels.thr) k++;
+    return k < k1 && (k - k0) * env.hop >= END_GAP - 1e-9 ? r3(k * env.hop) : w.s;
+  });
+}
+
+/** The words with each one moved to its voice (see voiceOnsets), keeping their order and their length where there is room. */
+export function retimeToVoice(words: Word[], env: Envelope | undefined): Word[] {
+  if (!env || !words.length) return words;
+  const on = voiceOnsets(words, env);
+  if (on.every((s, i) => s === words[i]!.s)) return words;
+  return words.map((w, i) => {
+    if (on[i] === w.s) return w;
+    const next = on[i + 1] ?? Infinity;
+    return { ...w, s: on[i]!, e: r3(Math.min(next, Math.max(w.e, on[i]! + (w.e - w.s)))) };
+  });
+}
+
 /**
  * Plan the tightening of one clip: source range `range` of a source whose transcript is `words` and
  * whose speech-energy envelope is `env` (optional). Returns non-overlapping cuts in source seconds.
@@ -229,11 +261,13 @@ export function planPace(words: Word[], range: [number, number], env: Envelope |
   // already tightened then sees the same threshold and finds nothing new to cut.
   const lv = env ? envelopeLevels(env) : undefined;
   const audio = !!lv && lv.contrast >= MIN_CONTRAST;
-  const firstOnset = ws[0]?.s ?? b;
-  const lastOnset = ws[ws.length - 1]?.s ?? a;
+  // A word timed in the silence before its voice is guarded from where the voice starts.
+  const onsets = audio && env ? voiceOnsets(ws, env, lv) : ws.map((w) => w.s);
+  const firstOnset = onsets[0] ?? b;
+  const lastOnset = onsets[onsets.length - 1] ?? a;
 
   if (audio && env && lv) {
-    const guards = ws.map((w): [number, number] => [w.s - ONSET_PRE, w.s + ONSET_POST]);
+    const guards = onsets.map((s): [number, number] => [s - ONSET_PRE, s + ONSET_POST]);
     for (const run of quietRuns(env, a, b, lv.thr)) {
       for (const [s, e] of subtract(run, guards)) {
         const atHead = s <= a + env.hop / 2 + 1e-9 && e <= firstOnset + 1e-9;
@@ -307,7 +341,7 @@ export function planPace(words: Word[], range: [number, number], env: Envelope |
       const prev = cuts[k - 1], next = cuts[k];
       const ks = prev ? prev.e : a, ke = next ? next.s : b;
       if (ke - ks >= MIN_KEEP || ke - ks <= 0 || (!prev && !next)) continue;
-      const spoken = ws.some((w) => w.s >= ks - 1e-6 && w.s < ke);
+      const spoken = onsets.some((s) => s >= ks - 1e-6 && s < ke);
       if (!spoken) {
         if (prev && next) { prev.e = next.e; prev.why = `${prev.why}; ${r3(ke - ks)}s without words between cuts`; cuts.splice(k, 1); }
         else if (prev) prev.e = b;

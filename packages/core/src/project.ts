@@ -36,6 +36,8 @@ export interface Asset {
   audio: boolean;
   vcodec?: string;
   acodec?: string;
+  /** Seconds the audio stream starts after the picture (phones often record ~0.3 s); absent on assets imported before it was measured. */
+  alead?: number;
   size: number;
   added: string;
   /** Cache key of the active transcript, once transcribed. */

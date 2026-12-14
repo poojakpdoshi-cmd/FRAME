@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyTimeline, newClip, type TlWord } from '../../core/src/index.ts';
-import { judge, settleFindings, cutFindings, CLEAN_EDGES_OP, type CheckFinding } from '../src/self-check.ts';
+import { judge, settleFindings, cutFindings, dropoutFindings, CLEAN_EDGES_OP, type CheckFinding } from '../src/self-check.ts';
 import { editorialFindings } from '../src/editorial-qa.ts';
 import { paginate } from '../../motion/src/captions.ts';
 import { underWhite, luminance } from '../../motion/src/kit.ts';
@@ -107,4 +107,17 @@ test('a flashing page too wide to join a neighbour whole takes the last words of
   for (const pg of pages) assert.ok(pg.words.length < 2 || pg.e - pg.s >= 0.3, `"${pg.words.map((w) => w.w).join(' ')}" for ${(pg.e - pg.s).toFixed(2)} s`);
   assert.ok(pages.some((pg) => pg.words.map((w) => w.w).join(' ') === 'project comes up on GitHub.'), pages.map((pg) => pg.words.map((w) => w.w).join(' ')).join(' | '));
   assert.deepEqual(pages.flatMap((pg) => pg.words.map((w) => w.w)), say.map(([w]) => w));
+});
+
+test('a hole of digital silence in the rendered sound is a defect; room tone and the ends are not', () => {
+  const hop = 0.02;
+  const level = (spans: [number, number, number][], dur = 4) => Array.from({ length: Math.round(dur / hop) }, (_, k) => spans.find(([a, b]) => k * hop >= a - 1e-9 && k * hop < b - 1e-9)?.[2] ?? -20);
+  // Speech, then a take that opens 0.26 s inside its audio's lead: nothing at all, then its room, then the voice.
+  const hole = dropoutFindings(level([[1.0, 1.26, -Infinity], [1.26, 1.6, -55]]), hop);
+  assert.equal(hole.length, 1);
+  assert.equal(hole[0]!.code, 'audio-dropout');
+  assert.equal(hole[0]!.severity, 'defect');
+  assert.deepEqual(hole[0]!.at, [1, 1.26]);
+  // A quiet room (-60 dB), a silent first and last moment, and a 40 ms tick are no hole.
+  assert.deepEqual(dropoutFindings(level([[1.0, 1.4, -60], [0, 0.2, -Infinity], [3.85, 4, -Infinity], [2.0, 2.04, -Infinity]]), hop), []);
 });

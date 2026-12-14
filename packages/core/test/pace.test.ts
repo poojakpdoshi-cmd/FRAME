@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planPace, computeEnvelope, envelopeLevels, findStutters, findRetakes, type Envelope, type Word } from '../src/index.ts';
+import { planPace, computeEnvelope, envelopeLevels, findStutters, findRetakes, retimeToVoice, type Envelope, type Word } from '../src/index.ts';
 
 /** Envelope at 10 ms hops: `base` dB everywhere, overridden by [from, to, db] spans. */
 function env(dur: number, spans: [number, number, number][], base = -65): Envelope {
@@ -153,4 +153,31 @@ test('no piece under half a second is left between two cuts', () => {
   if (t < 1.6) kept.push([t, 1.6]);
   for (const [s, k] of kept) assert.ok(k - s >= 0.5 || s === 0 || k === 1.6, `kept ${s}-${k}`);
   assert.ok(!plan.cuts.some((c) => c.kind === 'pause' && c.s < 0.68 && c.e > 0.36), 'the pause after "Here," stays');
+});
+
+test('a first word timed in the silence before the voice: the take starts at the voice', () => {
+  // whisper.cpp timed "Here," 0.53-0.89 s (p 0.17) on a take whose voice starts at 0.90 s: the 0.4 s of silence went.
+  const words = [W('Here,', 0.53, 0.89), W('there', 0.99, 1.39), W('are', 1.39, 1.69)];
+  const e = env(2, [[0.9, 1.7, -10]]);
+  const plan = planPace(words, [0.13, 2], e, opts);
+  const head = plan.cuts.find((c) => c.kind === 'head')!;
+  assert.ok(head, 'a head cut');
+  assert.ok(head.e >= 0.78 && head.e <= 0.86 + 1e-9, `the take starts at ${head.e}, not a breath before the voice`);
+  // A word that starts on its sound keeps its own time.
+  const e2 = env(2, [[0.53, 1.7, -10]]);
+  near(planPace(words, [0.13, 2], e2, opts).cuts.find((c) => c.kind === 'head')!.e, 0.43);
+});
+
+test('words timed in the silence before their voice are moved to it; others keep their time', () => {
+  const words = [W('Here,', 0.53, 0.89), W('there', 0.99, 1.39), W('are', 1.39, 1.69), W('new', 2.2, 2.5)];
+  // Voice 0.90-1.70; "new" said 2.20-2.50 right where it is timed.
+  const e = env(3, [[0.9, 1.7, -10], [2.2, 2.5, -10]]);
+  const out = retimeToVoice(words, e);
+  near(out[0]!.s, 0.9, 0.011);
+  assert.ok(out[0]!.e <= out[1]!.s + 1e-9, 'still in order');
+  assert.deepEqual(out.slice(1), words.slice(1));
+  // A word whose voice starts after the next word's time is not moved onto it: "so" stays, "then" moves to 0.70.
+  const far = retimeToVoice([W('so', 0.2, 0.3), W('then', 0.4, 0.6)], env(1, [[0.7, 0.9, -10]]));
+  assert.deepEqual(far[0], W('so', 0.2, 0.3));
+  near(far[1]!.s, 0.7, 0.011);
 });
