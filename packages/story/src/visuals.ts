@@ -51,7 +51,34 @@ export interface VisualsInput {
   captionY?: number;
   /** The captions' words per page before the visuals op (it raises it to CAPTION_WORDS). */
   captionWords?: number;
+  /** The brand's logo (an imported image asset) and its width/height, for the end card. Its colour comes in `theme.accent`. */
+  logo?: { asset: string; aspect?: number };
+  /** A closing card after the last word for `d` seconds (the engine holds the last frame under it): the logo, the
+   *  brand, its address and a follow button clicked, with `follow` as its line ("Follow for daily AI news"). */
+  end?: { d: number; follow?: string };
+  /** A thin progress line across the top for the whole reel (it keeps people watching to the end). */
+  progress?: boolean;
 }
+
+/** Brand colours of tools a talk names (fill, glyph): a card's icon in its own colour reads as that tool at a glance. */
+const NAME_COLORS: Record<string, [string, string]> = {
+  openai: ['#10A37F', '#FFFFFF'], chatgpt: ['#10A37F', '#FFFFFF'], anthropic: ['#D97757', '#FFFFFF'], claude: ['#D97757', '#FFFFFF'],
+  google: ['#4285F4', '#FFFFFF'], gemini: ['#8E75B2', '#FFFFFF'], github: ['#F0F6FC', '#0D1117'], meta: ['#0866FF', '#FFFFFF'],
+  microsoft: ['#00A4EF', '#FFFFFF'], copilot: ['#00A4EF', '#FFFFFF'], nvidia: ['#76B900', '#FFFFFF'], apple: ['#E5E5EA', '#111111'],
+  amazon: ['#FF9900', '#111111'], aws: ['#FF9900', '#111111'], perplexity: ['#20808D', '#FFFFFF'], mistral: ['#FA520F', '#FFFFFF'],
+  xai: ['#F2F2F2', '#111111'], grok: ['#F2F2F2', '#111111'], deepseek: ['#4D6BFE', '#FFFFFF'], 'hugging face': ['#FFD21E', '#111111'],
+  cursor: ['#F2F2F2', '#111111'], youtube: ['#FF0033', '#FFFFFF'], instagram: ['#E1306C', '#FFFFFF'], tiktok: ['#111111', '#FFFFFF'],
+  qwen: ['#615CED', '#FFFFFF'], llama: ['#0866FF', '#FFFFFF'], codex: ['#10A37F', '#FFFFFF'], notion: ['#F2F2F2', '#111111'],
+};
+export function nameColor(name: string, fallback: string): [string, string] {
+  const k = name.toLowerCase().replace(/\s+/g, ' ').trim();
+  return NAME_COLORS[k] ?? NAME_COLORS[k.replace(/\s/g, '')] ?? [fallback, '#FFFFFF'];
+}
+
+/** Sound under the visuals: what each kind of event sounds like, and how loud (dB), so the edit is heard as well as seen. */
+const CUE_VOL: Record<string, number> = { whoosh: -15, swoosh: -19, pop: -21, 'ui-click': -15, tick: -25, ding: -19, impact: -16, chime: -14, click: -16 };
+/** Two sounds closer than this are one: the second is dropped (a clatter reads as a mistake). */
+const CUE_GAP = 0.18;
 /** A product picture: its asset, the words that call for it ("ask", "listen"), and the part to show. */
 export interface VScreen {
   asset: string; cue?: string[]; /** The part to show: its centre (x, y) and size, fractions of the picture, as a scene image crop. */
@@ -60,6 +87,9 @@ export interface VScreen {
   point?: [number, number]; aspect?: number;
   /** The CSS width the page was captured at (390 for a phone): the self-check reads its text at that size. */
   page?: number;
+  /** A screen recording (a video asset) instead of a picture: its length, and when (s into it) its cursor clicks,
+   *  types or lands on what it shows. The recording is cut so its first such moment falls on the cue word. */
+  video?: number; clicks?: number[];
 }
 export type BeatKind = 'hook' | 'cta' | 'reveal' | 'product' | 'change' | 'count' | 'swap' | 'lockin' | 'names' | 'verdict' | 'problem' | 'plain';
 export const SPLIT_KINDS: readonly BeatKind[] = ['cta', 'product', 'change', 'count', 'swap', 'lockin', 'names', 'verdict', 'problem'];
@@ -216,6 +246,11 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   const ws = i.words, T = i.theme, fps = i.fps ?? 30, F = 1 / fps, shift = i.shift ?? 0.3;
   const notes: string[] = [];
   if (!ws.length) return { beats: [], windows: [], ops: [], notes: ['visuals: no words'], names: [] };
+  /** Sounds of the visuals (timeline s): a whoosh as a window opens, a click as the cursor clicks, a pop as a card lands. */
+  const cues: { kind: string; at: number }[] = [];
+  let s0Now = 0;
+  const cue = (kind: string, at: number) => { if (Number.isFinite(at) && at >= 0) cues.push({ kind, at: r3(at) }); };
+  const cueRel = (kind: string, t: number) => cue(kind, s0Now + t);
   // The brand is a name too: without it "AI Multiverse." split its sentence at the capital and no reveal found it.
   const listed = i.names?.length ? i.names : productNames(ws as never);
   const names = i.brand && !listed.some((n) => n.toLowerCase() === i.brand!.toLowerCase()) ? [...listed, i.brand] : listed;
@@ -375,7 +410,16 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   /** A screen in a box from t0 to t1. A page left still for many seconds reads as a freeze-frame, so on a long beat it
    *  scrolls down, as a screen recording would; where the cursor must click is scrolled into view first. Returns the
    *  layer, where the click lands and when the scroll lets it, and the picture as it ends (for the next beat to cross from). */
-  const shot = (id: string, sc: VScreen, box: KitBox, t0: number, t1: number, keys: KitKey[], click: boolean) => {
+  const shot = (id: string, sc: VScreen, box: KitBox, t0: number, t1: number, keys: KitKey[], click: boolean, tCue?: number) => {
+    if (sc.video) {
+      // A recording plays from where its first click comes on the cue word (or from its start), as long as it lasts.
+      const span = Math.max(0.1, t1 - t0), m = sc.clicks?.[0];
+      const vin = r3(Math.max(0, Math.min(sc.video - Math.min(span, sc.video) - 0.05, m !== undefined && tCue !== undefined ? m - (tCue - t0) : 0)));
+      const end = Number.isFinite(t1) ? r3(Math.min(t1, t0 + sc.video - vin - 0.05)) : r3(t0 + sc.video - vin - 0.05);
+      const layer: KitLayer = { id, kind: 'video', asset: sc.asset, ...box, fit: 'cover', radius: 20, in: vin, start: r3(t0), end, overlap: true, keys: keys.map((k) => ({ ...k, t: r3(Math.max(0, k.t - t0)) })) };
+      for (const c of sc.clicks ?? []) { const t = t0 + (c - vin); if (t > t0 + 0.1 && t < end) cueRel('ui-click', t); }
+      return { layer, point: undefined, ready: t0, end: undefined as KitLayer | undefined, video: true };
+    }
     const c = sc.crop, full: Crop = { x: 0.5, y: 0.5, w: 1, h: 1 };
     let pan: Pan | undefined, endC = c, ready = t0;
     const p = click ? sc.point : undefined;
@@ -387,7 +431,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       if (span >= 1.5 && dy >= 0.04) { pan = { y: r3(c.y + dy), at: r3(t0 + 0.8), d: span, e: 'io' }; endC = { ...c, y: r3(c.y + dy) }; }
     }
     const layer: KitLayer = { id, kind: 'image', asset: sc.asset, ...box, fit: 'cover', radius: 20, ...(c && { crop: c }), ...(pan && { pan }), ...(sc.page && { page: sc.page }), overlap: true, keys };
-    return { layer, point: p ? placeOn(sc, endC ?? full, box, p) : undefined, ready, end: { ...layer, ...(endC && { crop: endC }), pan: undefined } as KitLayer };
+    return { layer, point: p ? placeOn(sc, endC ?? full, box, p) : undefined, ready, end: { ...layer, ...(endC && { crop: endC }), pan: undefined } as KitLayer | undefined, video: false };
   };
   const EXTRA: Record<string, unknown>[] = [
     { id: 'x-serif', font: 'serif-italic', size: 84, color: T.ink },
@@ -396,6 +440,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     { id: 'x-stamp', font: 'heavy', size: 96, color: T.danger, tracking: 0.08 },
     { id: 'x-title', font: T.fonts.mono, size: 34, color: '#B4BDCB' },
     { id: 'x-icon', font: T.fonts.mono, size: 44, color: '#FFFFFF' },
+    { id: 'x-icon-dark', font: T.fonts.mono, size: 44, color: '#0D1117' },
     { id: 'x-q', font: 'heavy', size: 120, color: '#FFFFFF' },
   ];
   const styles = (layers: KitLayer[]) => typeScale(sceneStyles(T, layers, EXTRA.filter((s) => layers.some((l) => l.style === s.id))));
@@ -543,14 +588,16 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
         const img = tS > at + 0.8 || sK < 0;
         if (img) {
           const t0 = enter ? at : 0;
-          const sh = shot('pr-img', sc, PIC, t0, sK >= 0 ? tS - 0.2 : d, enter ? rise(t0, 0.4, 0.01) : fadeIn(0, 0.3), true);
-          if (sK >= 0) sh.layer.keys = seq(sh.layer.keys as KitKey[], [{ t: r3(tS - 0.2), o: 1 }, { t: r3(tS + 0.05), o: 0 }]);
+          const cueK = (sc.cue ?? []).map((x) => findWord(b, new RegExp(`^${escRe(x.toLowerCase().split(' ')[0]!)}`))).filter((k) => k >= 0).sort((a, z) => a - z)[0];
+          const sh = shot('pr-img', sc, PIC, t0, sK >= 0 ? tS - 0.2 : d, enter ? rise(t0, 0.4, 0.01) : fadeIn(0, 0.3), true, cueK !== undefined ? rel(tOf(cueK)) : undefined);
+          if (sK >= 0 && !sh.video) sh.layer.keys = seq(sh.layer.keys as KitKey[], [{ t: r3(tS - 0.2), o: 1 }, { t: r3(tS + 0.05), o: 0 }]);
           out.push(sh.layer);
           // A cursor clicks what the speaker talks about ("ask questions" → the question box), when the cue word is said.
+          // A screen recording has its own cursor, clicking on the cue word.
           if (sh.point) {
-            const cueK = (sc.cue ?? []).map((x) => findWord(b, new RegExp(`^${escRe(x.toLowerCase().split(' ')[0]!)}`))).filter((k) => k >= 0).sort((a, z) => a - z)[0];
             const t1 = r3(Math.max(at + 0.9, sh.ready + 0.6, cueK !== undefined ? rel(tOf(cueK)) : at + 1.2));
             out.push(...uiCursor('pr-cur', [0.9, 0.44], sh.point, r3(t1 - 0.6), t1, T, { size: 0.045, ...(sK >= 0 && { out: r3(tS - 0.3) }) }));
+            cueRel('ui-click', t1);
           }
         }
         if (sK >= 0) out.push(...searchPanel(b, rel, img ? tS : at, sc, d));
@@ -596,6 +643,8 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       const d = r3(s1 - s0);
       if (d < 0.3) return;
       const rel = (t: number) => r3(t - s0);
+      s0Now = s0;
+      if (j > 0) cue('swoosh', s0);
       let panel: KitLayer[] = [];
       try { panel = panelFor(b, rel, j === 0, d, prevPic); prevPic = endPic(panel); } catch (e) { notes.push(`  ${r3(s0)}s ${b.kind}: no panel (${(e as Error).message.slice(0, 120)})`); }
       let layers = [...backdrop(j === 0), ...panel];
@@ -677,6 +726,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       ...adj.slice(0, 3).flatMap(([re, label, tone], k) => uiBadge(`rv-b${k}`, { x: r3(0.5 + (k - (Math.min(adj.length, 3) - 1) / 2) * (bw + 0.03)), y: 0.168, w: bw, h: 0.042 }, label, tone, T, pop(Math.max(tB + 0.3, adjAt(re))))),
     ].map((l) => ({ ...l, render: 'canvas', overlap: true, ...(l.keys ? { keys: clampKeys(l.keys as KitKey[], d - F) } : {}) }));
     if (d >= 1) {
+      cue('ding', at + tB);
       ops.push({ op: 'scene', id: `${VISUALS_SCENE_PREFIX}reveal`, spec: { v: 1, at, duration: d, ratio: '9:16', styles: styles(layers), layers } });
       notes.push(`  ${at}s full face, reveal: ${brand} card${adj.length ? ` with ${adj.map((a) => a[1]).join(', ')}` : ''} — ${reveal.why}`);
     }
@@ -685,13 +735,22 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
 
   // ---------------------------------------------------------------- layout, captions, sound
   ops.unshift({ op: 'layout', kind: 'full', at: 0, until: r3(i.dur + 1) }, ...kept.map((w) => ({ op: 'layout', kind: 'split', at: w.at, until: w.until, shift: w.shift, ...(w.zoom && { zoom: w.zoom }), ease: 0.3 })));
-  ops.push(captionOp(ws, names, kept, pages, T, i));
-  for (const w of kept) ops.push({ op: 'sfx', kind: 'whoosh', at: w.at, tag: VISUALS_TAG });
+  ops.push(captionOp(ws, names, kept, pages, T, i, brand));
+  for (const w of kept) cue('whoosh', w.at);
   for (const b of beats) {
     if (!kept.some((w) => w.beats.includes(beats.indexOf(b)))) continue;
     const k = b.kind === 'change' ? findWord(b, /\d/) : b.kind === 'count' ? findWord(b, /^\d+$/) : -1;
-    if (k >= 0) ops.push({ op: 'sfx', kind: 'ding', at: r3(tOf(k) + 0.05), tag: VISUALS_TAG });
-    if (b.kind === 'cta') { const s = findWord(b, /^save$/); if (s >= 0) ops.push({ op: 'sfx', kind: 'click', at: r3(tOf(s)), tag: VISUALS_TAG }); }
+    if (k >= 0) cue('ding', r3(tOf(k) + 0.05));
+    if (b.kind === 'cta') { const s = findWord(b, /^save$/); if (s >= 0) cue('click', r3(tOf(s))); }
+  }
+  ops.push(...endExtras());
+  // One sound per moment: sorted, and one that follows another within CUE_GAP is dropped.
+  const total = i.dur + (i.end?.d ?? 0);
+  let lastCue = -Infinity;
+  for (const c of [...cues].sort((a, b) => a.at - b.at)) {
+    if (c.at > total - 0.1 || c.at - lastCue < CUE_GAP) continue;
+    ops.push({ op: 'sfx', kind: c.kind, at: c.at, vol: CUE_VOL[c.kind] ?? -18, tag: VISUALS_TAG });
+    lastCue = c.at;
   }
   notes.unshift(`visuals: ${beats.length} beats, ${kept.length} split windows (${r3(kept.reduce((s, w) => s + Math.min(w.until, i.dur) - w.at, 0))}s of ${r3(i.dur)}s), names ${names.join(', ') || 'none'}${brand ? `, brand ${brand}` : ''}`);
   // Text was fitted at the kit's sizes; the scene shows some styles larger (typeScale). Fit each such text again at the
@@ -712,6 +771,48 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
   return { beats, windows: kept, ops, notes, names, ...(brand && { brand }) };
 
   // -------------------------------------------------------------- local panel helpers
+  /** The closing card (after the last word) and the progress line. */
+  function endExtras(): Record<string, unknown>[] {
+    const out: Record<string, unknown>[] = [];
+    const total = r3(i.dur + (i.end?.d ?? 0));
+    if (i.end && i.end.d >= 1) {
+      const d = r3(i.end.d), at = r3(i.dur);
+      const name = brand ?? i.site?.domain ?? '';
+      const L: KitLayer[] = [{ id: 'end-bg', kind: 'rect', x: 0.5, y: 0.5, w: 1, h: 1, fill: '#0B0F17', bleed: true, overlap: true, keys: fadeIn(0, 0.25) }];
+      const lw = 0.3, lh = i.logo?.aspect ? r3(Math.min(0.2, (lw * 1080) / (i.logo.aspect * 1920))) : 0.17;
+      if (i.logo) L.push({ id: 'end-logo', kind: 'image', asset: i.logo.asset, x: 0.5, y: 0.33, w: lw, h: lh, fit: 'contain', radius: 0, overlap: true, keys: pop(0.15, 0.35) });
+      else if (name) {
+        L.push({ id: 'end-mark', kind: 'rrect', x: 0.5, y: 0.33, w: 0.24, h: r3((0.24 * 9) / 16), radius: 36, fill: T.accent, overlap: true, keys: pop(0.15, 0.35) });
+        const ini = name.split(/\s+/).map((x) => x.charAt(0).toUpperCase()).join('').slice(0, 2);
+        try { L.push(textL('end-ini', { x: 0.5, y: 0.33, w: 0.18, h: 0.07 }, ini, 'x-q', pop(0.15, 0.35))); } catch { /* left out */ }
+      }
+      if (name) { try { L.push(textL('end-name', { x: 0.5, y: 0.47, w: 0.86, h: 0.07 }, name, 'kit-title', rise(0.3, 0.4, 0.02))); } catch { /* left out */ } }
+      if (i.site?.domain) {
+        const pill: KitBox = { x: 0.5, y: 0.55, w: 0.62, h: 0.05 };
+        L.push({ id: 'end-pill', kind: 'rrect', ...pill, radius: 50, fill: `${T.accent}33`, strokeColor: T.accent, strokeWidth: 3, overlap: true, keys: rise(0.45, 0.4, 0.02) });
+        try { L.push(textL('end-dom', { ...pill, w: 0.56, h: 0.028 }, i.site.domain, 'x-title', rise(0.45, 0.4, 0.02))); } catch { /* left out */ }
+      }
+      const btn: KitBox = { x: 0.5, y: 0.66, w: 0.4, h: 0.055 };
+      const tClick = r3(Math.min(d - 0.45, 1.25));
+      try { L.push(textL('end-line', { x: 0.5, y: 0.61, w: 0.86, h: 0.026 }, i.end.follow ?? 'Follow for more', 'pn-label', fadeIn(0.6))); } catch { /* left out */ }
+      L.push(...uiButton('end-follow', btn, 'Follow', T, { keys: seq(fadeIn(0.6), [{ t: tClick, o: 1 }, { t: r3(tClick + 0.1), o: 0 }]) }));
+      L.push(...uiButton('end-following', btn, 'Following', T, { fill: T.ok, keys: seq([{ t: 0, o: 0 }], pop(tClick, 0.28)) }));
+      if (tClick - 0.6 > 0.7) L.push(...uiCursor('end-cur', [0.85, 0.8], [r3(btn.x + 0.06), r3(btn.y + 0.012)], r3(tClick - 0.55), tClick, T, { size: 0.045 }));
+      const layers = L.map((l) => ({ ...l, render: 'canvas', ...(l.keys ? { keys: clampKeys(l.keys as KitKey[], d - F) } : {}) }));
+      out.push({ op: 'scene', id: `${VISUALS_SCENE_PREFIX}end`, spec: { v: 1, at, duration: d, ratio: '9:16', z: 96, styles: styles(layers), layers } });
+      cue('chime', at + 0.1); cue('ui-click', at + tClick);
+      notes.push(`  ${at}s end card ${d}s: ${name || 'the brand'}${i.site?.domain ? `, ${i.site.domain}` : ''}, a follow button clicked`);
+    }
+    if (i.progress) {
+      const layers: KitLayer[] = [
+        { id: 'pg-track', kind: 'rect', x: 0.5, y: 0.004, w: 1, h: 0.006, fill: '#FFFFFF40', bleed: true, overlap: true, render: 'canvas', keys: [{ t: 0, o: 1 }] },
+        { id: 'pg-bar', kind: 'rect', x: 0.5, y: 0.004, w: 1, h: 0.006, fill: T.accent, bleed: true, overlap: true, keys: [{ t: 0, o: 1, x: -1 }, { t: r3(total - F), x: 0, e: 'linear' }] },
+      ];
+      out.push({ op: 'scene', id: `${VISUALS_SCENE_PREFIX}progress`, spec: { v: 1, at: 0, duration: total, ratio: '9:16', z: 97, styles: [], layers } });
+      notes.push(`  progress line over ${total}s`);
+    }
+    return out;
+  }
   // Faces differ by machine (a Mac's heavy and mono faces are wider than Windows'): a planner style that does not fit
   // steps down to 85% and then 70% of its size, like the kit's, before the text is given up.
   function textL(id: string, box: KitBox, t: string, style: string, keys: KitKey[], align: 'left' | 'center' = 'center'): KitLayer {
@@ -756,9 +857,12 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       const near = ws.slice(Math.max(list[j - 1] ? list[j - 1]!.k + 1 : hook.k0, h.k - 6), h.k).map((w) => norm(w.w));
       const what = nw >= 0 && seg[nw + 1] ? `new ${seg[nw + 1]}` : (seg.find((w) => NEWS.test(w)) ?? near.find((w) => NEWS.test(w)) ?? '');
       const k = rise(t, 0.3, 0.02);
+      cue('pop', at + t);
+      // The tool's icon in its own colour: OpenAI green, Anthropic clay, Google blue.
+      const [fill, ink] = nameColor(h.name, T.accent);
       layers.push({ id: `hs${j}`, kind: 'rrect', x: 0.5, y, w: 0.92, h: rowH, radius: 26, fill: '#171E2BEB', strokeColor: '#2A3344', strokeWidth: 3, overlap: true, keys: k });
-      layers.push({ id: `hs${j}-ic`, kind: 'rrect', x: 0.11, y, w: 0.09, h: 0.05, radius: 14, fill: T.accent, overlap: true, keys: k });
-      try { layers.push(textL(`hs${j}-g`, { x: 0.11, y, w: 0.07, h: 0.03 }, h.name.charAt(0).toUpperCase(), 'x-icon', k)); } catch { /* no glyph */ }
+      layers.push({ id: `hs${j}-ic`, kind: 'rrect', x: 0.11, y, w: 0.09, h: 0.05, radius: 14, fill, overlap: true, keys: k });
+      try { layers.push(textL(`hs${j}-g`, { x: 0.11, y, w: 0.07, h: 0.03 }, h.name.charAt(0).toUpperCase(), ink !== '#FFFFFF' ? 'x-icon-dark' : 'x-icon', k)); } catch { /* no glyph */ }
       try { layers.push(textL(`hs${j}-n`, { x: 0.41, y, w: 0.44, h: 0.042 }, h.name, 'kit-title', k, 'left')); } catch { /* too long: a card without its name */ }
       if (what) { try { layers.push(textL(`hs${j}-w`, { x: 0.8, y, w: 0.24, h: 0.026 }, what.toUpperCase(), 'pn-label', rise(r3(t + 0.15), 0.3, 0.02))); } catch { /* left out */ } }
     });
@@ -766,6 +870,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       const tq = r3(asks.t0 - at), qy = r3(top + (step * (list.length - 1)) / 2);
       // A question mark lands over the cards. They stay as they are: faded, their labels would sink into the face behind them.
       const q = seq([{ t: 0, o: 0 }], pop(r3(tq + 0.15), 0.3));
+      cue('impact', at + tq + 0.15);
       layers.push({ id: 'hs-q-bg', kind: 'ellipse', x: 0.5, y: qy, w: 0.2, h: r3((0.2 * 9) / 16), fill: T.danger, overlap: true, keys: q });
       try { layers.push(textL('hs-q', { x: 0.5, y: qy, w: 0.14, h: 0.08 }, '?', 'x-q', q)); } catch { /* left out */ }
     }
@@ -788,8 +893,10 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       { id: 'sr-ic', kind: 'icon', name: 'search', fill: T.muted, x: r3(bar.x - bar.w / 2 + 0.055), y: bar.y, w: 0.04, h: r3(0.04 * 9 / 16), overlap: true, keys: rise(t0, 0.3, 0.01) },
       { ...textL('sr-q', { x: r3(bar.x + 0.04), y: bar.y, w: r3(bar.w - 0.18), h: 0.03 }, q, 'kit-body', fadeIn(tQ, 0.04), 'left'), reveal: { from: 'left', at: tQ, d: typeD, e: 'linear' } },
       { id: 'sr-card', kind: 'rrect', ...card, radius: 26, fill: T.surface, strokeColor: T.line, strokeWidth: 2, overlap: true, keys: rise(tR, 0.35, 0.015) },
-      { id: 'sr-th', kind: 'image', asset: sc.asset, x: r3(card.x + card.w / 2 - 0.15), y: card.y, w: 0.26, h: 0.16, fit: 'cover', radius: 16, ...(sc.crop && { crop: sc.crop }), glance: true, overlap: true, keys: rise(r3(tR + 0.1), 0.35, 0.015) },
     ];
+    // The result's thumbnail is a still: a picture of the product (a recording's own frames move).
+    const th = sc.video ? i.screens?.find((x) => !x.video) : sc;
+    if (th) out.push({ id: 'sr-th', kind: 'image', asset: th.asset, x: r3(card.x + card.w / 2 - 0.15), y: card.y, w: 0.26, h: 0.16, fit: 'cover', radius: 16, ...(th.crop && { crop: th.crop }), glance: true, overlap: true, keys: rise(r3(tR + 0.1), 0.35, 0.015) });
     const col = (y: number, hh: number): KitBox => ({ x: r3(card.x - card.w / 2 + 0.03 + 0.25), y, w: 0.5, h: hh });
     const [head, sub] = (site.title ?? q).split(/\s+[–—|-]\s+/);
     for (const [id, box, t, st] of [['sr-dom', col(0.27, 0.024), site.domain, 'x-title'], ['sr-t', col(0.32, 0.04), head ?? q, 'kit-body'], ['sr-s', col(0.375, 0.03), sub ?? '', 'kit-small']] as const) {
@@ -797,6 +904,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
       try { out.push(textL(id, box, t, st, rise(r3(tR + 0.05), 0.35, 0.015), 'left')); } catch { /* too long for the column: left out */ }
     }
     out.push(...uiCursor('sr-cur', [0.9, 0.45], [0.3, 0.325], r3(tR + 0.45), r3(tR + 1.05), T, { size: 0.045 }));
+    cueRel('tick', tQ); cueRel('pop', tR); cueRel('ui-click', r3(tR + 1.05));
     // The click opens the site: its page comes up in the window (a search that never lands reads as unfinished).
     const tO = r3(tR + 1.2);
     if (d - tO >= 0.8) {
@@ -825,7 +933,8 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     try { out.push(textL('cta-dom', { x: 0.33, y: btn.y, w: 0.5, h: 0.026 }, i.site?.domain ?? brand ?? '', 'x-title', k0, 'left')); } catch { /* left out */ }
     out.push(...uiButton('cta-post', btn, 'Post', T, { keys: seq(k0, [{ t: tP, o: 1 }, { t: r3(tP + 0.12), o: 0 }]) }));
     out.push(...uiButton('cta-posted', btn, 'Posted', T, { fill: T.ok, keys: seq([{ t: 0, o: 0 }], pop(tP, 0.28)) }));
-    if (tP - 0.7 > tC) out.push(...uiCursor('cta-cur', [0.9, 0.3], [r3(btn.x + 0.03), r3(btn.y + 0.012)], r3(tP - 0.6), r3(tP - 0.02), T, { size: 0.045 }));
+    if (tP - 0.7 > tC) { out.push(...uiCursor('cta-cur', [0.9, 0.3], [r3(btn.x + 0.03), r3(btn.y + 0.012)], r3(tP - 0.6), r3(tP - 0.02), T, { size: 0.045 })); cueRel('ui-click', r3(tP - 0.02)); }
+    cueRel('tick', tC); cueRel('ding', tP);
     return out;
   }
   /** An app window as in a screen recording: three dots, a mono title, a status badge on the right. */
@@ -843,7 +952,7 @@ export function planVisuals(i: VisualsInput): VisualsPlan {
     if (title) {
       try { out.push(textL(`${id}-t`, { x: r3(left + 0.13 + tw / 2), y: cy, w: tw, h: r3(bar * 0.62) }, title.toLowerCase(), 'x-title', keys, 'left')); } catch { /* a title too long for the bar is left out */ }
     }
-    if (badge) out.push(...uiBadge(`${id}-b`, { x: r3(right - 0.03 - bw / 2), y: cy, w: bw, h: 0.04 }, badge.text, badge.tone, T, seq([{ t: 0, o: 0 }], pop(Math.max(0, at) + 0.25))));
+    if (badge) { out.push(...uiBadge(`${id}-b`, { x: r3(right - 0.03 - bw / 2), y: cy, w: bw, h: 0.04 }, badge.text, badge.tone, T, seq([{ t: 0, o: 0 }], pop(Math.max(0, at) + 0.25)))); cueRel('pop', Math.max(0, at) + 0.25); }
     return out;
   }
   /** A level filling into red with the speaker's word for it ("Too much"), no figure. */
@@ -926,8 +1035,12 @@ function exit(layers: KitLayer[], d: number, shift: number, F: number): KitLayer
   });
 }
 
+/** How much larger a punch line's caption is shown. */
+const PUNCH_SCALE = 1.35;
+
 /** Captions with meaning: names blue, problems red, gains and numbers green, each on a box; seam in splits, chin in full face. */
-function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[], T: KitTheme, i: VisualsInput): Record<string, unknown> {
+function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[], T: KitTheme, i: VisualsInput, brand?: string): Record<string, unknown> {
+  const brandTok = new Set((brand ?? '').split(/\s+/).map(norm).filter(Boolean));
   const nameWords = new Set(names.flatMap((n) => n.split(/\s+/)));
   const tone = (w: string): KitTone | undefined => {
     const x = norm(w);
@@ -944,7 +1057,7 @@ function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[
   ws.forEach((w, k) => { if (norm(w.w) in NUM_WORDS && ws[k + 1] && ws[k + 2] && NEG_WORDS.includes(norm(ws[k + 2]!.w))) [w, ws[k + 1]!].forEach((x) => emph.add(bare(x.w))); });
   const inSplit = (t: number) => wins.some((w) => t >= w.at - 0.01 && t < w.until);
   const starts = pages.length ? pages : [0];
-  const ranges: { from: number; to: number; y: number; accent: string; stroke: number }[] = [];
+  const ranges: { from: number; to: number; y: number; accent: string; stroke: number; scale?: number; motion?: 'pop' }[] = [];
   starts.forEach((p, k) => {
     const to = starts[k + 1] ?? i.dur + 1;
     const pw = ws.filter((w) => w.s >= p - 0.01 && w.s < to);
@@ -954,9 +1067,12 @@ function captionOp(ws: VWord[], names: string[], wins: VWindow[], pages: number[
     // A page takes the first range holding its start, and the rendered start can sit a millisecond either side of
     // the planned one: ranges end 20 ms before the next page, where the next range already begins, so they never touch.
     const end = r3(to - 0.02);
+    // A punch line in full face (a short question or exclamation, or the brand said) lands big, word by word.
+    const lastW = pw.at(-1)?.w ?? '';
+    const punch = !split && pw.length >= 2 && pw.length <= 5 && (/[?!]["')]*$/.test(lastW) || (brandTok.size > 0 && pw.some((w) => brandTok.has(norm(w.w)))));
     const last = ranges.at(-1);
-    if (last && last.y === y && last.stroke === stroke && (last.accent === accent || !tn)) last.to = end;
-    else ranges.push({ from: r3(Math.max(0, p - 0.02)), to: end, y, accent, stroke });
+    if (!punch && last && !last.scale && last.y === y && last.stroke === stroke && (last.accent === accent || !tn)) last.to = end;
+    else ranges.push({ from: r3(Math.max(0, p - 0.02)), to: end, y, accent, stroke, ...(punch && { scale: PUNCH_SCALE, motion: 'pop' as const }) });
   });
   return {
     op: 'captions', ...captionPaging(i.captionWords), highlight: 'none', emphasis: true, emphasisBox: true, emphasisWords: [...emph],

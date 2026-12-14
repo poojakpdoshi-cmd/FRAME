@@ -124,15 +124,21 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
       y: num({ min: 0.05, max: 0.95 }).optional(),
       stroke: num({ min: 0, max: 0.25 }).optional(),
       shadow: bool().optional(),
+      scale: num({ min: 1, max: 2 }).optional(),
+      motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
     }), { max: 32 }).optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
-  music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
+  music: obj({ op: str(), src: str().optional(), /** No track: a bed synthesized for this reel in this mood (tech, upbeat, calm, lofi). */ mood: str({ min: 1 }).optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
   sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12), tag: str({ min: 1 }).optional() }),
   /** Remove everything an op generated under this tag (clip effects, sfx, transitions), e.g. before `direct` re-runs. */
   /** Remove what an op generated (by its tag); with `clip` and/or `kind`, only those effects of that tag. */
   strip: obj({ op: str(), tag: str({ min: 1 }), clip: str().optional(), kind: str().optional() }),
   /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
+  /** Make the takes one shoot: the same exposure and white balance (and a blown-out picture brought down), the same
+   *  head size and place. Expanded by the engine (it measures the footage). `ref`: the take to match (default: the one
+   *  that plays longest); `max`: the most a take is enlarged to match. */
+  match: obj({ op: str(), what: oneOf(['all', 'look', 'framing'] as const).default('all'), ref: str({ min: 1 }).optional(), max: num({ min: 1, max: 1.4 }).default(1.2) }),
   direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
   /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
   visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional(),
@@ -140,10 +146,18 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     screens: arr(obj({ asset: str({ min: 1 }), cue: arr(str({ min: 1 }), { max: 12 }).optional(),
       crop: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional(),
       point: arr(num({ min: 0, max: 1 }), { min: 2, max: 2 }).optional(),
-      page: num({ min: 200, max: 4000 }).optional() }), { max: 8 }).optional(),
+      page: num({ min: 200, max: 4000 }).optional(),
+      /** A screen recording's moments (s into it) that land on the cue word; read from its capture's markers when absent. */
+      clicks: arr(num({ min: 0, max: 3600 }), { max: 16 }).optional() }), { max: 8 }).optional(),
     site: obj({ domain: str({ min: 1, max: 80 }), title: str({ min: 1, max: 120 }).optional() }).optional(),
     /** Full-face caption height (frame heights): where the face is not. */
-    captionY: num({ min: 0.2, max: 0.85 }).optional() }),
+    captionY: num({ min: 0.2, max: 0.85 }).optional(),
+    /** Brand kit: its colour (panels, highlights, progress line, buttons), its logo (an imported image) and its font. */
+    accent: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(), logo: str({ min: 1 }).optional(), font: str({ min: 1 }).optional(),
+    /** A closing card for this many seconds after the last word (the last frame held under it), with a follow line. */
+    end: num({ min: 0, max: 6 }).optional(), follow: str({ min: 1, max: 60 }).optional(),
+    /** A thin progress line across the top for the whole reel. */
+    progress: bool().optional() }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
   fx: obj({
@@ -276,6 +290,7 @@ const POSITIONAL: Record<string, string[]> = {
   cut: ['from', 'to'],
   direct: ['style'],
   visuals: ['style'],
+  match: ['what'],
   strip: ['tag'],
   delete: ['text'],
   zoom: ['at', 'to', 'd'],
@@ -471,7 +486,7 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
       const note = applyOne(tl, op, ctx, created);
       notes.push(note);
     } catch (e) {
-      if (e instanceof FrameError) throw new FrameError(e.code, `op #${i + 1}: ${e.message}`, e.hint, e.detail);
+      if (e instanceof FrameError) throw new FrameError(e.code, `op #${i + 1}${raw && typeof raw === "object" && "id" in raw ? ` (${String((raw as { id: unknown }).id)})` : ""}: ${e.message}`, e.hint, e.detail);
       throw e;
     }
   });
@@ -586,6 +601,8 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'direct':
       throw new FrameError('E_INPUT', 'direct is expanded by the engine (it reads the voice level)', 'run it through edit: "direct story-explainer"');
+    case 'match':
+      throw new FrameError('E_INPUT', 'match is expanded by the engine (it measures the footage)', 'run it through edit: "match all"');
     case 'visuals':
       throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');
     case 'strip': {
@@ -971,7 +988,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         delete tl.music;
         return 'music off';
       }
-      if (!op.src) throw new FrameError('E_INPUT', 'music needs src (audio asset id) or off:true');
+      if (!op.src) throw new FrameError('E_INPUT', 'music needs src (audio asset id), mood (a synthesized bed) or off:true');
       needAsset(ctx, op.src as string, ['audio', 'video']);
       tl.music = {
         src: op.src as string,
@@ -1068,9 +1085,12 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       if (!hit) throw new FrameError('E_RANGE', `no clip at ${r2(at)}s`);
       const c = hit.p.clip;
       const idx = tl.clips.indexOf(c);
-      const splitSrc = Math.max(c.in + 1 / tl.settings.fps, Math.min(c.out - 1 / tl.settings.fps, hit.srcT));
       const frameDur = 1 / tl.settings.fps;
-      const fClip = newClip(tl, c.src, splitSrc, Math.min(c.out, splitSrc + frameDur), {
+      // In the last two frames of the reel, a freeze holds the last frame after the clip: splitting there would leave a
+      // frame or two of motion after the still, a flash.
+      const atEnd = idx === tl.clips.length - 1 && (c.out - hit.srcT) / (c.speed || 1) <= 2.5 * frameDur + 1e-4;
+      const splitSrc = atEnd ? c.out : Math.max(c.in + 1 / tl.settings.fps, Math.min(c.out - 1 / tl.settings.fps, hit.srcT));
+      const fClip = newClip(tl, c.src, atEnd ? c.out - frameDur : splitSrc, atEnd ? c.out : Math.min(c.out, splitSrc + frameDur), {
         fit: c.fit, cx: c.cx, cy: c.cy, base: c.base, freeze: op.d as number, mute: true,
       });
       if (splitSrc > c.in + 1e-4 && splitSrc < c.out - 1e-4) {

@@ -248,7 +248,9 @@ export interface Captions {
   ranges?: CaptionRange[];
 }
 
-export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean }
+export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean;
+  /** Punch line: the page is shown this much larger (1-2), with `motion` for its words (a key phrase acted out). */
+  scale?: number; motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none' }
 
 /** `shift` is the picture's downward offset as a fraction of frame height; `ease` the ramp length in seconds; `zoom`
  *  the picture's scale in the window (about the frame's centre, before the shift), so the face fills the lower half. */

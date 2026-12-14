@@ -193,6 +193,29 @@ export async function measureSignalStats(filePath: string, sampleSecOrRange: num
 /** Compute deterministic ColorGrade adjustments to match `targetPath` to `refPath`. */
 export async function computeShotMatch(refPath: string, targetPath: string, opts: { refRange?: [number, number]; targetRange?: [number, number] } = {}): Promise<{ grade: ColorGrade; refStats: LumaStats; targetStats: LumaStats }> {
   const [refStats, targetStats] = await Promise.all([measureSignalStats(refPath, opts.refRange), measureSignalStats(targetPath, opts.targetRange)]);
+  return { grade: gradeToMatch(refStats, targetStats), refStats, targetStats };
+}
+
+/** Where a talking-head picture's mean luma should sit (8-bit, limited range): bright, not glaring. */
+export const LUMA_TARGET = 150;
+/** A 90th-percentile luma at or past this is a picture with a blown area (a white wall, a window). */
+export const LUMA_BLOWN = 222;
+
+/**
+ * The correction a picture needs on its own: a picture brighter than LUMA_TARGET comes down (at most 0.4 stop), and
+ * one with a blown area has its highlights rolled off, so the wall reads as a light wall, not a white glare.
+ */
+export function exposureCorrection(s: LumaStats): ColorGrade {
+  const exposure = clamp((LUMA_TARGET - s.yAvg) / 110, -0.4, 0.15);
+  const highlights = -clamp((s.yHigh - (LUMA_BLOWN - 7)) / 40, 0, 0.5);
+  return {
+    ...(Math.abs(exposure) > 0.05 ? { exposure: Math.round(exposure * 100) / 100 } : {}),
+    ...(highlights < -0.05 ? { highlights: Math.round(highlights * 100) / 100 } : {}),
+  };
+}
+
+/** Grade that makes `target` look like `ref` (exposure, contrast, saturation, white balance). Pure. */
+export function gradeToMatch(refStats: LumaStats, targetStats: LumaStats): ColorGrade {
   const exposure = clamp((refStats.yAvg - targetStats.yAvg) / 110, -1.2, 1.2);
   const refRange = Math.max(20, Math.min(235, refStats.yHigh) - refStats.yLow);
   const tgtRange = Math.max(20, Math.min(235, targetStats.yHigh) - targetStats.yLow);
@@ -211,7 +234,7 @@ export async function computeShotMatch(refPath: string, targetPath: string, opts
     ...(Math.abs(temp - 6500) > 150 ? { temp } : {}),
     ...(Math.abs(tint) > 0.04 ? { tint } : {}),
   };
-  return { grade, refStats, targetStats };
+  return grade;
 }
 
 export const BT709_OUTPUT_TAGS = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'] as const;

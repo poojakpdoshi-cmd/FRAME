@@ -57,10 +57,23 @@ export interface CaptureOptions {
   redact?: string[];
   steps?: CaptureStep[];
   recordVideo?: boolean;
+  /** A recording made to be shown: a visible cursor that glides to what it clicks, a ring where it clicks, smooth
+   *  scrolling, typing letter by letter, and the view zoomed onto the element being used (CDP engine). */
+  studio?: StudioOptions;
   /** Capture engine preference: 'auto' (Playwright when installed, else Chrome/Edge via CDP) or explicit override. */
   engine?: 'auto' | 'playwright' | 'cdp';
   timeoutMs?: number;
   maxBytes?: number;
+}
+export interface StudioOptions {
+  /** Frames per second of the recording (default 20). */
+  fps?: number;
+  /** How far the view zooms onto a clicked or typed-in element (1 = none; default 1.5). */
+  zoom?: number;
+  /** The colour of the click ring and the focus ring (default #4C8DFF). */
+  accent?: string;
+  /** Characters typed per second (default 14). */
+  cps?: number;
 }
 export interface Capture {
   /** Requests refused by the network policy (SSRF guard). */
@@ -180,8 +193,9 @@ function redactScript(redact: string[]): string {
  * accessible name / text matches (exact before contained, interactive before static), optionally of an ARIA role.
  * Returns viewport pixels and a normalized box, or undefined.
  */
-export function targetScript(t: CaptureTarget): string {
+export function targetScript(t: CaptureTarget, scroll = true): string {
   return `(() => {
+    const SCROLL = ${scroll ? 'true' : 'false'};
     const T = ${JSON.stringify(t)};
     const IMPLICIT = { button: 'button,input[type=button],input[type=submit]', link: 'a[href]', textbox: 'input:not([type]),input[type=text],input[type=email],input[type=search],input[type=url],input[type=number],textarea', checkbox: 'input[type=checkbox]', radio: 'input[type=radio]', combobox: 'select', heading: 'h1,h2,h3,h4,h5,h6', tab: '[role=tab]', menuitem: '[role=menuitem]', img: 'img' };
     const visible = (el) => { const st = getComputedStyle(el); const b = el.getBoundingClientRect(); return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0 && b.width >= 2 && b.height >= 2; };
@@ -200,7 +214,7 @@ export function targetScript(t: CaptureTarget): string {
     }
     const el = pool[T.nth || 0];
     if (!el) return undefined;
-    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    if (SCROLL) el.scrollIntoView({ block: 'center', behavior: 'instant' });
     const b = el.getBoundingClientRect();
     return { x: b.left + b.width / 2, y: b.top + b.height / 2, box: { x: Number(((b.left + b.width / 2) / window.innerWidth).toFixed(4)), y: Number(((b.top + b.height / 2) / window.innerHeight).toFixed(4)), w: Number((b.width / window.innerWidth).toFixed(4)), h: Number((b.height / window.innerHeight).toFixed(4)) } };
   })()`;
@@ -292,6 +306,31 @@ async function encodeCapturedFrames(framesDir: string, out: string, fps: number)
   return { dur: Math.round((files.length / fps) * 1000) / 1000, w: 0, h: 0 };
 }
 
+/** The page side of a studio recording: a cursor, a click ring, a focus ring and a zoom, all driven frame by frame. */
+export function studioScript(accent: string): string {
+  return `(() => {
+    if (window.__fs) return;
+    const A = ${JSON.stringify(accent)};
+    const mk = (css) => { const d = document.createElement('div'); d.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483647;' + css; return d; };
+    const cur = mk('left:0;top:0;width:34px;height:34px;transform-origin:0 0;');
+    cur.innerHTML = '<svg width="34" height="34" viewBox="0 0 26 26"><path d="M3 2 L3 21 L8.2 16.4 L11.6 24 L15 22.5 L11.7 15 L19 15 Z" fill="#111" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+    const ring = mk('width:20px;height:20px;border-radius:50%;border:3px solid ' + A + ';opacity:0;');
+    const focus = mk('border-radius:10px;border:3px solid ' + A + ';box-shadow:0 0 0 6px ' + A + '33;opacity:0;');
+    const attach = () => { const r = document.documentElement; for (const d of [focus, ring, cur]) if (d.parentNode !== r) r.appendChild(d); };
+    const doc = (x, y) => [x + window.scrollX, y + window.scrollY];
+    window.__fs = {
+      cursor(x, y) { attach(); const [dx, dy] = doc(x, y); cur.style.left = (dx - 3) + 'px'; cur.style.top = (dy - 2) + 'px'; },
+      press(s) { cur.style.transform = 'scale(' + s + ')'; },
+      ripple(x, y, u) { attach(); const [dx, dy] = doc(x, y); const r = 10 + 34 * u; ring.style.width = ring.style.height = (2 * r) + 'px'; ring.style.left = (dx - r) + 'px'; ring.style.top = (dy - r) + 'px'; ring.style.opacity = String(u >= 1 ? 0 : 0.9 * (1 - u)); },
+      focus(b, o) { attach(); if (!b) { focus.style.opacity = '0'; return; } const p = 6; focus.style.left = (b.left + window.scrollX - p) + 'px'; focus.style.top = (b.top + window.scrollY - p) + 'px'; focus.style.width = (b.width + 2 * p) + 'px'; focus.style.height = (b.height + 2 * p) + 'px'; focus.style.opacity = String(o); },
+      box(sel) { const el = document.activeElement; if (!el || el === document.body) return null; const b = el.getBoundingClientRect(); return { left: b.left, top: b.top, width: b.width, height: b.height }; },
+    };
+  })()`;
+}
+
+/** Ease in and out (smoothstep), 0..1. */
+const ease = (u: number) => u * u * (3 - 2 * u);
+
 async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<Capture> {
   const { vw, vh, dpr, timeout, maxBytes } = captureSize(o);
   const allowed = new Set(o.hosts.map((h) => h.toLowerCase()));
@@ -311,6 +350,8 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
     await page.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => { const allow = new Set(${JSON.stringify([...allowed])}); const Orig = window.WebSocket; window.WebSocket = function(u, p) { try { const h = new URL(u, location.href).hostname.toLowerCase(); if (!allow.has(h)) throw new DOMException('Blocked by capture policy', 'SecurityError'); } catch (e) { throw e; } return new Orig(u, p); }; window.WebSocket.prototype = Orig.prototype; })()`,
     });
+    const studio = o.studio && (o.recordVideo || /\.mp4$/i.test(out)) ? o.studio : undefined;
+    if (studio) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('DOMContentLoaded', () => { ${studioScript(studio.accent ?? '#4C8DFF')} })` });
     const inflight = new Set<Promise<void>>();
     page.on('Fetch.requestPaused', (rawParams) => {
       const params = rawParams as { requestId: string; request: { url: string; method: string; headers?: Record<string, string> }; resourceType?: string; frameId?: string };
@@ -382,19 +423,31 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
         : `document.querySelector(${JSON.stringify(o.scrollTo)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`).catch(() => undefined);
     }
     const markers: CaptureMarker[] = [];
+    const lens = { z: 1, x: vw / 2, y: vh / 2 };
     const wantVideo = Boolean(framesDir);
     let frameIndex = 0;
     const snapFrame = async () => {
       if (!framesDir) return;
       if (o.redact?.length) await page.eval(redactScript(o.redact)).catch(() => undefined);
-      const r = (await page.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false })) as { data: string };
+      // A studio zoom is a camera move: the region around the point, captured at Z times the scale (sharp, not upscaled).
+      let clip: Record<string, number> | undefined;
+      if (lens.z > 1.0005) {
+        const [sx, sy] = (await page.eval<[number, number]>('[window.scrollX, window.scrollY]').catch(() => [0, 0])) ?? [0, 0];
+        const w = vw / lens.z, h = vh / lens.z;
+        clip = { x: sx + lens.x * (1 - 1 / lens.z), y: sy + lens.y * (1 - 1 / lens.z), width: w, height: h, scale: lens.z };
+      }
+      const r = (await page.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false, ...(clip && { clip }) })) as { data: string };
       await fsp.writeFile(path.join(framesDir, `${String(frameIndex++).padStart(4, '0')}.png`), Buffer.from(r.data, 'base64'));
     };
-    const fps = 10;
+    const fps = studio ? Math.max(8, Math.min(30, Math.round(studio.fps ?? 20))) : 10;
     let simTime = 0;
-    if (wantVideo) await snapFrame();
     const results: CaptureStepResult[] = [];
-    for (const [si, st] of (o.steps ?? []).entries()) {
+    if (studio) {
+      await page.eval(studioScript(studio.accent ?? '#4C8DFF')).catch(() => undefined);
+      await recordStudio(page, o.steps ?? [], studio, { vw, vh, fps }, lens, async () => { await snapFrame(); simTime += 1 / fps; }, () => simTime, markers, results);
+    }
+    if (wantVideo && !studio) await snapFrame();
+    for (const [si, st] of (studio ? [] : o.steps ?? []).entries()) {
       let pt: { x: number; y: number; box?: { x: number; y: number; w: number; h: number } } | undefined;
       const tg = stepTarget(st);
       if (tg) pt = await page.eval<typeof pt>(targetScript(tg)).catch(() => undefined);
@@ -467,9 +520,101 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
   }
 }
 
+/**
+ * The steps of a studio recording, frame by frame: the cursor glides (eased) to each target while the view zooms onto
+ * it, a click shows a ring, typing comes a letter at a time inside a focus ring, scrolling glides. Markers hold the
+ * moment of each click or keystroke run, so an edit can land them on the words that name them.
+ */
+async function recordStudio(page: ChromePage, steps: CaptureStep[], so: StudioOptions, v: { vw: number; vh: number; fps: number }, lens: { z: number; x: number; y: number }, frame: () => Promise<void>, now: () => number, markers: CaptureMarker[], results: CaptureStepResult[]): Promise<void> {
+  const Z = Math.max(1, Math.min(2.5, so.zoom ?? 1.5)), fps = v.fps, cps = Math.max(4, Math.min(40, so.cps ?? 14));
+  const ev = (js: string) => page.eval(`window.__fs && ${js}`).catch(() => undefined);
+  const frames = (sec: number) => Math.max(1, Math.round(sec * fps));
+  let cur = { x: v.vw * 0.82, y: v.vh * 0.78 }, z = 1, zAt = { x: v.vw / 2, y: v.vh / 2 };
+  const setZoom = async (to: number, at: { x: number; y: number }) => { z = to; zAt = at; lens.z = to; lens.x = at.x; lens.y = at.y; };
+  await ev(`__fs.cursor(${cur.x}, ${cur.y})`);
+  for (let k = 0; k < frames(0.6); k++) await frame();
+  const glideScroll = async (dy: number) => {
+    if (Math.abs(dy) < 2) return;
+    const n = frames(Math.min(1.4, 0.45 + Math.abs(dy) / 1400));
+    let done = 0;
+    for (let k = 1; k <= n; k++) {
+      const want = Math.round(dy * ease(k / n));
+      await page.eval(`window.scrollBy(0, ${want - done})`).catch(() => undefined);
+      done = want;
+      await ev(`__fs.cursor(${cur.x}, ${cur.y})`);
+      await frame();
+    }
+  };
+  const zoomOut = async () => {
+    if (z <= 1.0005) return;
+    const z0 = z, n = frames(0.4);
+    for (let k = 1; k <= n; k++) { await setZoom(1 + (z0 - 1) * (1 - ease(k / n)), zAt); await frame(); }
+  };
+  for (const [si, st] of steps.entries()) {
+    const tg = stepTarget(st);
+    let pt: { x: number; y: number; box?: { x: number; y: number; w: number; h: number } } | undefined;
+    if (tg) {
+      pt = await page.eval<typeof pt>(targetScript(tg, false)).catch(() => undefined);
+      // Off the middle of the view: glide there first (the view never jumps).
+      if (pt && (pt.y < v.vh * 0.2 || pt.y > v.vh * 0.8)) {
+        await zoomOut();
+        await glideScroll(pt.y - v.vh * 0.5);
+        pt = await page.eval<typeof pt>(targetScript(tg, false)).catch(() => undefined);
+      }
+    }
+    const pointer = st.action === 'click' || st.action === 'hover' || st.action === 'type';
+    if (pointer && pt) {
+      // Glide to the target while the view eases in onto it.
+      const from = { ...cur }, n = frames(0.65), zoomTo = Z, z0 = z;
+      for (let k = 1; k <= n; k++) {
+        const e = ease(k / n);
+        cur = { x: from.x + (pt.x - from.x) * e, y: from.y + (pt.y - from.y) * e };
+        await ev(`__fs.cursor(${cur.x}, ${cur.y})`);
+        if (zoomTo !== z0 || z > 1) await setZoom(z0 + (zoomTo - z0) * e, { x: pt.x, y: pt.y });
+        await frame();
+      }
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+    }
+    let typed = '';
+    if (st.action === 'hover' && pt) markers.push({ t: Math.round(now() * 1000) / 1000, label: st.label ?? tg?.text ?? st.selector ?? 'hover', step: si, action: 'hover', ...(pt.box && { box: pt.box }) });
+    if ((st.action === 'click' || st.action === 'type') && pt) {
+      markers.push({ t: Math.round(now() * 1000) / 1000, label: st.label ?? st.text ?? tg?.text ?? st.selector ?? st.action, step: si, action: st.action, ...(pt.box && { box: pt.box }) });
+      await ev('__fs.press(0.82)');
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      const n = frames(0.35);
+      for (let k = 1; k <= n; k++) { await ev(`__fs.ripple(${pt.x}, ${pt.y}, ${k / n})`); if (k === 2) await ev('__fs.press(1)'); await frame(); }
+    }
+    if (st.action === 'type' && (st.text ?? st.value) !== undefined) {
+      typed = String(st.value ?? st.text ?? '');
+      if (pt) await page.eval('document.activeElement && document.activeElement.select && document.activeElement.select()').catch(() => undefined);
+      await ev(`__fs.focus(__fs.box(), 1)`);
+      const per = Math.max(1, Math.round(cps / fps));
+      for (let k = 0; k < typed.length; k += per) {
+        await page.send('Input.insertText', { text: typed.slice(k, k + per) });
+        await ev(`__fs.focus(__fs.box(), 1)`);
+        for (let w = 0; w < Math.max(1, Math.round(fps / cps)); w++) await frame();
+      }
+    } else if (st.action === 'scroll') {
+      await zoomOut();
+      await glideScroll(Number(st.value ?? 320));
+    }
+    const verified = st.expect ? await waitFor(() => page.eval<boolean>(expectScript(st.expect!)).catch(() => false)) : undefined;
+    results.push({ step: si, action: st.action, found: !tg || !!pt, ...(verified !== undefined && { verified, expect: st.expect }) });
+    if (!pointer && (tg || st.text)) markers.push({ t: Math.round(now() * 1000) / 1000, label: st.label ?? st.text ?? tg?.text ?? st.selector ?? st.action, step: si, action: st.action, ...(verified !== undefined && { verified }) });
+    // A page that loaded anew has lost the overlay: bring it back where the cursor is.
+    await page.eval(studioScript(so.accent ?? '#4C8DFF')).catch(() => undefined);
+    await ev(`__fs.cursor(${cur.x}, ${cur.y})`);
+    for (let k = 0; k < frames((st.holdMs ?? 700) / 1000); k++) await frame();
+    if (typed) await ev('__fs.focus(null, 0)');
+    if (st.action !== 'hover' && st.action !== 'wait') await zoomOut();
+  }
+  for (let k = 0; k < frames(0.4); k++) await frame();
+}
+
 export async function captureUrl(raw: string, out: string, o: CaptureOptions): Promise<Capture> {
   const u = checkCaptureUrl(raw, o.hosts);
-  if (o.engine === 'cdp') {
+  if (o.engine === 'cdp' || (o.studio && o.engine !== 'playwright' && findChrome())) {
     if (findChrome()) return captureWithCdp(u, out, o);
     throw new FrameError('E_ENGINE_MISSING', 'CDP capture requested but no Chromium/Edge executable was found', 'install Chrome/Edge or set FRAME_CHROME');
   }

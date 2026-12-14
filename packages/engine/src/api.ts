@@ -107,6 +107,7 @@ import { applyCaptionFixes, captionScenes } from '../../motion/src/captions.ts';
 import { planVisuals, captionPaging, VISUALS_SCENE_PREFIX, VISUALS_TAG, type VScreen } from '../../story/src/visuals.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
+import { musicBedFile, barsFor, MUSIC_MOODS, MUSIC_MOOD_IDS } from '../../render/src/music-gen.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
 import { runInspector } from '../../render/src/inspector.ts';
 import { reviewSampleTimes } from '../../render/src/review-sampling.ts';
@@ -123,7 +124,8 @@ import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
 import { embedFile } from '../../media/src/semantic.ts';
 import { editingBrief, BRIEF_TASKS, type BriefTask } from '../../story/src/brief.ts';
 import { buildPlan, refreshPlan, applyOverrides, compilePlan, type EditPlan, type Override } from '../../story/src/plan.ts';
-import { computeShotMatch } from '../../render/src/color.ts';
+import { computeShotMatch, measureSignalStats, gradeToMatch, exposureCorrection, type LumaStats } from '../../render/src/color.ts';
+import { matchFraming } from '../../story/src/match.ts';
 import { startJob, waitJob, cancelJob, jobView, readJob } from '../../render/src/jobs.ts';
 
 export interface Ctx {
@@ -935,11 +937,21 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
     // Product pictures must be imported images; their width/height place a cursor on them.
     const screensOf = async (list: VScreen[]): Promise<VScreen[]> => {
       const meta = new Map((await p.assets()).map((x) => [x.id, x]));
-      return list.map((s) => {
+      return Promise.all(list.map(async (s) => {
         const m = meta.get(s.asset);
-        if (!m || m.kind !== 'image') throw new FrameError('E_INPUT', `visuals: screen ${s.asset} is not an imported image`, 'frame import <screenshot.png>, then name its id (i1…) in screens');
+        if (m?.kind === 'video') {
+          // A screen recording: its clicks come from the op, or from the markers its capture wrote beside it (rec.json).
+          let clicks = s.clicks;
+          if (!clicks) {
+            const side = m.path.replace(/.[^.\/]+$/, '.json');
+            const j = await fsp.readFile(side, 'utf8').then((t) => JSON.parse(t) as { markers?: { t: number }[] }).catch(() => undefined);
+            clicks = j?.markers?.map((x) => x.t).filter((t) => Number.isFinite(t));
+          }
+          return { ...s, video: m.dur, ...(clicks?.length && { clicks }), ...(m.w && m.h && { aspect: m.w / m.h }) };
+        }
+        if (!m || m.kind !== 'image') throw new FrameError('E_INPUT', `visuals: screen ${s.asset} is not an imported image or screen recording`, 'frame import <screenshot.png|recording.mp4>, then name its id (i1…) in screens');
         return { ...s, ...(m.w && m.h && { aspect: m.w / m.h }) };
-      });
+      }));
     };
     const expandVisuals = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
       const pack = loadStylePack(String(o.style));
@@ -962,10 +974,25 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         for (const q of placedV) { const b = heads[q.clip.src]; if (b) { wsum += q.dur; x += b.x * q.dur; y += b.y * q.dur; h += b.h * q.dur; } }
         return wsum >= dur * 0.5 ? { x: Math.round((x / wsum) * 1000) / 1000, y: Math.round((y / wsum) * 1000) / 1000, h: Math.round((h / wsum) * 1000) / 1000 } : undefined;
       })();
+      // Brand kit: its colour and font over the style pack's; its logo is an imported image.
+      const theme = { ...pack.look.theme, ...(typeof o.accent === 'string' && { accent: o.accent }),
+        ...(typeof o.font === 'string' && { fonts: { ...pack.look.theme.fonts, strong: o.font } }) };
+      const logoMeta = typeof o.logo === 'string' ? (await p.assets()).find((x) => x.id === o.logo) : undefined;
+      if (typeof o.logo === 'string' && logoMeta?.kind !== 'image') throw new FrameError('E_INPUT', `visuals: logo ${o.logo} is not an imported image`, 'frame import <logo.png>, then name its id in logo');
+      // The end card plays over the last frame, held: a freeze after the last clip (one, however often visuals re-runs).
+      const endD = typeof o.end === 'number' && o.end >= 1 ? o.end : 0;
+      const lastClip = draft.clips.at(-1);
+      const held = lastClip?.freeze && lastClip.mute ? lastClip.freeze : 0;
+      const r3e = (x: number) => Math.round(x * 1000) / 1000;
+      const fAt = r3e(Math.max(0, dur - held - 1 / draft.settings.fps)), fD = r3e(endD - held);
+      const hold: unknown[] = endD > held + 1e-3 ? [{ op: 'freeze', at: fAt, d: fD }] : [];
       const plan = planVisuals({
         ...(head && { head }),
-        words: applyCaptionFixes(words, draft.captions.fix), dur, theme: pack.look.theme, pageStarts: pages,
-        hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: draft.captions.font ?? pack.look.captions.font,
+        words: applyCaptionFixes(words, draft.captions.fix), dur: Math.round((dur - held) * 1000) / 1000, theme, pageStarts: pages,
+        hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: (typeof o.font === 'string' ? o.font : undefined) ?? draft.captions.font ?? pack.look.captions.font,
+        ...(logoMeta && { logo: { asset: logoMeta.id, ...(logoMeta.w && logoMeta.h && { aspect: logoMeta.w / logoMeta.h }) } }),
+        ...(endD && { end: { d: endD, ...(typeof o.follow === 'string' && { follow: o.follow }) } }),
+        ...(o.progress === true && { progress: true }),
         ...(Array.isArray(o.names) && { names: o.names as string[] }), ...(typeof o.brand === 'string' && { brand: o.brand }),
         ...(Array.isArray(o.screens) && { screens: await screensOf(o.screens as VScreen[]) }),
         ...(o.site && typeof o.site === 'object' ? { site: o.site as { domain: string; title?: string } } : {}),
@@ -975,7 +1002,70 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       directNotes.push(...plan.notes.map((x, k) => (k ? x : `${x} (${pack.id})`)));
       // Re-runnable: what an earlier `visuals` added goes first.
       const old = (draft.scenes ?? []).filter((s) => s.id.startsWith(VISUALS_SCENE_PREFIX)).map((s) => ({ op: 'remove', id: s.id }));
-      return [...old, { op: 'strip', tag: VISUALS_TAG }, ...plan.ops];
+      return [...old, { op: 'strip', tag: VISUALS_TAG }, ...hold, ...plan.ops];
+    };
+    // `music mood <m>`: no track to license, so FRAME synthesizes one as long as the cut (in whole bars) and imports it.
+    const expandMusic = async (o: Record<string, unknown>, sofar: unknown[]): Promise<Record<string, unknown>> => {
+      const mood = String(o.mood);
+      if (!MUSIC_MOODS[mood]) throw new FrameError('E_INPUT', `music: unknown mood ${mood}`, `one of ${MUSIC_MOOD_IDS.join(', ')}`);
+      const bpm = typeof o.bpm === 'number' ? o.bpm : MUSIC_MOODS[mood]!.bpm;
+      const total = duration(applyOps(structuredClone(base), sofar, c).tl);
+      const file = await musicBedFile(path.join(p.dir, 'gen'), mood, { bpm, bars: barsFor(total + 4, bpm) });
+      const pr = await probe(file);
+      const { asset } = await p.addAsset({ kind: 'audio', path: file, name: path.basename(file), hash: mediaHash(file), dur: pr.dur, audio: true, acodec: pr.acodec, size: statSync(file).size });
+      c.assets[asset.id] = { dur: asset.dur, kind: asset.kind, path: asset.path };
+      const { mood: _m, ...rest } = o;
+      return { ...rest, src: asset.id, bpm, resolveEnd: o.resolveEnd ?? true };
+    };
+    // `match`: the takes as one shoot. Look: each take's exposure and white balance to the reference take's, and a
+    // too-bright or blown picture corrected. Framing: each take's head to the size and place of the largest one's.
+    const expandMatch = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const placedM = layout(draft);
+      const what = String(o.what ?? 'all'), maxScale = typeof o.max === 'number' ? o.max : 1.2;
+      const play = new Map<string, number>();
+      for (const q of placedM) if (!q.clip.freeze) play.set(q.clip.src, (play.get(q.clip.src) ?? 0) + q.dur);
+      const srcs = [...play.keys()];
+      if (srcs.length === 0) return [];
+      const ref = typeof o.ref === 'string' ? o.ref : srcs.reduce((a, b) => ((play.get(b) ?? 0) > (play.get(a) ?? 0) ? b : a));
+      const out: unknown[] = [];
+      if (what !== 'framing') {
+        const stats = new Map<string, LumaStats>();
+        for (const s of new Set([ref, ...srcs])) {
+          const a = await p.asset(s).catch(() => undefined);
+          if (!a || a.kind !== 'video') continue;
+          const used = draft.clips.filter((x) => x.src === s);
+          const r0 = used.length ? Math.min(...used.map((x) => x.in)) : 0, r1 = used.length ? Math.max(...used.map((x) => x.out)) : a.dur;
+          const key = p.cachePath('an', `${a.hash}-luma1-${Math.round(r0 * 10)}-${Math.round(r1 * 10)}.json`);
+          let st = await readJsonOr<LumaStats | undefined>(key, undefined);
+          if (!st) { st = await measureSignalStats(a.path, [r0, Math.max(r0 + 0.1, r1)]); await writeJson(key, st, false); }
+          stats.set(s, st);
+        }
+        const rs = stats.get(ref);
+        if (rs) {
+          const fix = exposureCorrection(rs);
+          for (const s of srcs) {
+            const st = stats.get(s);
+            if (!st) continue;
+            const m = s === ref ? {} : gradeToMatch(rs, st);
+            const own = exposureCorrection(st);
+            const exposure = Math.round(((m.exposure ?? 0) + (fix.exposure ?? 0)) * 100) / 100;
+            const grade = { ...m, ...(Math.abs(exposure) > 0.03 ? { exposure } : {}), ...(own.highlights !== undefined && { highlights: own.highlights }) };
+            // Contrast and saturation from a tiny sample swing too far: only white balance and light are matched.
+            delete (grade as Record<string, unknown>).contrast; delete (grade as Record<string, unknown>).saturation;
+            if (!Object.keys(grade).length) continue;
+            for (const x of draft.clips.filter((y) => y.src === s)) out.push({ op: 'color', clip: x.id, ...grade });
+            directNotes.push(`match look ${s}${s === ref ? ' (ref)' : ''}: luma ${Math.round(st.yAvg)}/${Math.round(st.yHigh)} -> ${JSON.stringify(grade)}`);
+          }
+        }
+      }
+      if (what !== 'look') {
+        const heads = await headsFor(p, srcs);
+        const plan = matchFraming(draft.clips.map((x) => ({ id: x.id, src: x.src, base: x.base })), heads, { maxScale, ...(typeof o.ref === 'string' && { ref: o.ref }) });
+        out.push(...plan.ops);
+        directNotes.push(...plan.notes);
+      }
+      return out;
     };
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
       const out: unknown[] = [];
@@ -996,6 +1086,10 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
         const asVisuals = typeof raw === 'string' && raw.trim().split(' ')[0] === 'visuals' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'visuals' ? raw as Record<string, unknown> : undefined;
         if (asVisuals) { out.push(...await expandVisuals(asVisuals, out)); continue; }
+        const asMatch = typeof raw === 'string' && raw.trim().split(' ')[0] === 'match' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'match' ? raw as Record<string, unknown> : undefined;
+        if (asMatch) { out.push(...await expandMatch(asMatch, out)); continue; }
+        const asMusic = typeof raw === 'string' && raw.trim().split(' ')[0] === 'music' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'music' ? raw as Record<string, unknown> : undefined;
+        if (asMusic && typeof asMusic.mood === 'string' && !asMusic.src && !asMusic.off) { out.push(await expandMusic(asMusic, out)); continue; }
         if (raw && typeof raw === 'object') {
           const o = raw as Record<string, unknown>;
           if (o.op === 'matchcut' && o.mode !== 'legacy' && !o.align && typeof o.fromClip === 'string' && typeof o.toClip === 'string') {

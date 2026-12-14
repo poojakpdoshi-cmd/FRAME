@@ -356,3 +356,82 @@ test('a face in the split is framed from the measured head: its height set, its 
     assert.ok(y + (0.238 * z) / 2 < 0.97, 'the chin above the frame edge');
   }
 });
+
+test('the visuals are heard: one sound per moment, none closer than 0.18 s, each at its own level', () => {
+  const p = plan();
+  const sfx = p.ops.filter((o) => o.op === 'sfx') as { kind: string; at: number; vol: number }[];
+  assert.ok(sfx.length >= 8, `sounds on the panels, cards and clicks (${sfx.length})`);
+  for (let k = 1; k < sfx.length; k++) assert.ok(sfx[k]!.at - sfx[k - 1]!.at >= 0.18 - 1e-9, `${sfx[k - 1]!.at} then ${sfx[k]!.at}`);
+  const kinds = new Set(sfx.map((s) => s.kind));
+  for (const k of ['whoosh', 'swoosh', 'pop']) assert.ok(kinds.has(k), `a ${k}: ${[...kinds].join(', ')}`);
+  assert.ok(sfx.every((s) => s.vol <= -12), 'under the voice');
+});
+
+test('named tools show their own colour, and a brand kit, end card and progress line come when asked', () => {
+  const { words, pages } = reel();
+  const p = planVisuals({ words, dur: DUR, theme: { ...T, accent: '#FF5A1F' }, pageStarts: pages, hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun,
+    names: ['Claude', 'Codex', 'Antigravity'], site: { domain: 'frame.dev' }, end: { d: 2.5, follow: 'Follow for daily AI news' }, progress: true });
+  const sc = scenes(p);
+  const hook = sc.find((s) => s.spec.layers.some((l) => String(l.id).startsWith('hs0')));
+  if (hook) {
+    const fills = hook.spec.layers.filter((l) => /^hs\d-ic$/.test(String(l.id))).map((l) => l.fill);
+    assert.ok(fills.includes('#D97757'), `Claude in its clay colour (${fills.join(', ')})`);
+  }
+  const end = sc.find((s) => s.id.endsWith('end'))!;
+  assert.ok(end, 'an end card');
+  assert.equal(end.spec.at, DUR);
+  assert.equal(end.spec.duration, 2.5);
+  assert.ok(texts(end).includes('frame.dev') && texts(end).includes('Follow for daily AI news'));
+  assert.ok(end.spec.layers.some((l) => String(l.id).startsWith('end-following')), 'the follow button is clicked');
+  const prog = sc.find((s) => s.id.endsWith('progress'))!;
+  assert.equal(prog.spec.duration, DUR + 2.5);
+  const bar = prog.spec.layers.find((l) => l.id === 'pg-bar')!;
+  assert.equal(bar.fill, '#FF5A1F', 'the brand colour');
+  const sfx = p.ops.filter((o) => o.op === 'sfx') as { kind: string; at: number }[];
+  assert.ok(sfx.some((s) => s.kind === 'chime' && s.at >= DUR), 'the end card is heard');
+  // Without them, none.
+  assert.ok(!scenes(plan()).some((s) => s.id.endsWith('end') || s.id.endsWith('progress')));
+});
+
+test('a short question in full face is a punch line: bigger, its words landing one by one', () => {
+  const words: VWord[] = [];
+  const say = (t0: number, s: string) => s.split(' ').forEach((w, k) => words.push({ w, s: +(t0 + k * 0.3).toFixed(3), e: +(t0 + k * 0.3 + 0.25).toFixed(3) }));
+  say(0.2, 'Want to know the secret?');
+  say(2.0, 'It is a free open source tool that you can use today for every video you make');
+  const pages = [0.2, 2.0, 2.9, 3.8, 4.7, 5.6];
+  const p = planVisuals({ words, dur: 7.5, theme: T, pageStarts: pages, hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun });
+  const cap = p.ops.find((o) => o.op === 'captions') as { ranges: { from: number; to: number; scale?: number; motion?: string }[] };
+  const r0 = cap.ranges.find((r) => r.from <= 0.2 && r.to > 0.2)!;
+  assert.equal(r0.motion, 'pop');
+  assert.ok((r0.scale ?? 1) > 1.2);
+  assert.ok(cap.ranges.filter((r) => r.scale).every((r) => r.to <= 2.0), 'only the question');
+});
+
+test('a screen recording plays in the window, cut so its click lands on the cue word, and is heard clicking', () => {
+  const rec = { asset: 'v9', cue: ['listen', 'ask', 'questions', 'agents'], video: 8, clicks: [3], aspect: 1.684 };
+  const p = productReel({ screens: [SCREENS[0]!, SCREENS[1]!, rec], site: { domain: 'aimultiverse.co.in' } });
+  const sc = scenes(p).filter((s) => /-product$/.test(s.id));
+  const withRec = sc.find((s) => s.spec.layers.some((l) => l.kind === 'video' && l.asset === 'v9'))!;
+  assert.ok(withRec, 'the recording is shown');
+  const v = withRec.spec.layers.find((l) => l.kind === 'video') as unknown as { in: number; start: number; end: number };
+  assert.ok(v.in >= 0 && v.in + (v.end - v.start) <= 8 + 1e-9, `within the recording (in ${v.in}, ${v.start}-${v.end})`);
+  assert.ok(!withRec.spec.layers.some((l) => String(l.id).startsWith('pr-cur')), 'its own cursor, no drawn one');
+  // Its click, at 3 s into it, falls on "listen".
+  const listen = p.beats.find((b) => /listen/.test(b.text))!;
+  const w = productWords().find((x) => x.w.toLowerCase().startsWith('listen'))!;
+  const clickAt = withRec.spec.at as number + v.start + (3 - v.in);
+  assert.ok(Math.abs(clickAt - w.s) < 0.15, `click ${clickAt} vs "listen" ${w.s} (beat from ${listen.t0})`);
+  const sfx = p.ops.filter((o) => o.op === 'sfx') as { kind: string; at: number }[];
+  assert.ok(sfx.some((s) => s.kind === 'ui-click' && Math.abs(s.at - clickAt) < 0.2), `a click sound at ${clickAt}`);
+  // A search after it still shows a still picture as its thumbnail.
+  for (const s of scenes(p)) for (const l of s.spec.layers) if (l.id === 'sr-th') assert.notEqual(l.asset, 'v9');
+});
+
+function productWords(): VWord[] {
+  const words: VWord[] = [];
+  PRODUCT.forEach(([t0, s], i) => {
+    const toks = s.split(' '), end = (PRODUCT[i + 1]?.[0] ?? PDUR) - 0.1, d = (end - t0) / toks.length;
+    toks.forEach((w, k) => words.push({ w, s: +(t0 + k * d).toFixed(3), e: +(t0 + (k + 0.85) * d).toFixed(3) }));
+  });
+  return words;
+}
