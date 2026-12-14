@@ -515,7 +515,7 @@ async function captureWithCdp(u: URL, out: string, o: CaptureOptions): Promise<C
       at: new Date().toISOString(),
     };
   } finally {
-    page.close();
+    await page.close();
     if (framesDir) await fsp.rm(framesDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
