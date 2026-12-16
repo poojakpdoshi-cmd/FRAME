@@ -11,6 +11,7 @@
 import { FrameError } from './errors.ts';
 import { type Effect, type Ease, type ColorGrade, ease, shiftFx } from './effects.ts';
 import type { SceneEntry } from './scene.ts';
+import { matchMotion, motionOnTimeline } from './motion.ts';
 
 export type Ratio = '9:16' | '16:9' | '1:1' | '4:5';
 export type Fit = 'cover' | 'contain' | 'blur';
@@ -248,10 +249,13 @@ export interface Captions {
   ranges?: CaptionRange[];
 }
 
-export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean }
+export interface CaptionRange { from: number; to: number; color?: string; accent?: string; y?: number; stroke?: number; shadow?: boolean;
+  /** Punch line: the page is shown this much larger (1-2), with `motion` for its words (a key phrase acted out). */
+  scale?: number; motion?: 'pop' | 'rise' | 'reveal' | 'phrase' | 'none' }
 
-/** `shift` is the picture's downward offset as a fraction of frame height; `ease` the ramp length in seconds. */
-export interface LayoutWindow { at: number; until: number; kind: 'split'; shift: number; ease: number }
+/** `shift` is the picture's downward offset as a fraction of frame height; `ease` the ramp length in seconds; `zoom`
+ *  the picture's scale in the window (about the frame's centre, before the shift), so the face fills the lower half. */
+export interface LayoutWindow { at: number; until: number; kind: 'split'; shift: number; ease: number; zoom?: number }
 
 export interface Timeline {
   v: 1;
@@ -496,10 +500,19 @@ export function timelineWords(tl: Timeline, transcripts: Record<string, Word[] |
     const lead = Math.max(0, Math.min(c.jcut ?? 0, c.in / c.speed, p.start));
     const nextDur = placed[k + 1]?.dur ?? 0;
     const trail = Math.max(0, Math.min(c.lcut ?? 0, nextDur));
-    const prev = placed[k - 1]?.clip;
+    const prev = placed[k - 1]?.clip, next = placed[k + 1]?.clip;
     words.forEach((w, i) => {
       const mid = (w.s + w.e) / 2;
-      if (mid >= c.in && mid < c.out) {
+      // A take's last word is often stretched over the silence after it ("agents." heard 11.24-11.40, timed to
+      // 12.0): cut in that silence, its middle falls outside, yet it is heard. A word that starts a beat before the
+      // clip's end counts, unless the next clip carries its middle.
+      const tail = w.s >= c.in && c.out - w.s >= 0.15 && !(next?.src === c.src && mid >= next.in && mid < next.out);
+      // And a take's first word is often opened in the silence before it ("Here," timed 0.37 s before the voice): a
+      // cut at the voice leaves its middle outside, yet it is heard. A word that ends a beat after the clip's start
+      // counts.
+      // A word that starts in the previous clip of this take is that clip's (it keeps a word cut through at its end).
+      const head = w.s < c.in && w.e <= c.out && w.e - c.in >= 0.15 && !(prev?.src === c.src && w.s >= prev.in && w.s < prev.out);
+      if ((mid >= c.in && mid < c.out) || tail || head) {
         const s = p.start + (Math.max(w.s, c.in) - c.in) / c.speed;
         const e = p.start + (Math.min(w.e, c.out) - c.in) / c.speed;
         out.push({ ...w, s, e, src: c.src, i, k: 0 });
@@ -527,6 +540,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}' ]+/gu, '
  *   "w:42"                    timeline word #42
  *   "c:c7" / "c:c7^end"       start/end of clip c7
  *   "end"                     end of timeline
+ *   "motion:impact" / "motion:3" / "motion:point#2"   a movement recorded with the motion op (its measured time)
  */
 export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed = layout(tl)): { t: number; word?: TlWord; endT?: number } {
   // Absolute times must lie on the timeline (they used to be stored verbatim, e.g. -3 or 999).
@@ -554,6 +568,10 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
     const p = placed.find((x) => x.clip.id === id);
     if (!p) throw new FrameError('E_ANCHOR', `no clip ${id}`);
     return mod === 'end' ? { t: p.start + p.dur } : { t: p.start, endT: p.start + p.dur };
+  }
+  if (s.startsWith('motion:')) {
+    const hit = matchMotion(s.slice(7), motionOnTimeline(tl, placed));
+    return { t: hit.tlT, ...(hit.tlT1 !== undefined && { endT: hit.tlT1 }) };
   }
   if (s.startsWith('@')) {
     let body = s.slice(1);
@@ -591,7 +609,7 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
     }
     throw new FrameError('E_ANCHOR', `phrase "${body}" not found in timeline transcript`, 'use video_inspect {what:"transcript",find:"..."} to locate it');
   }
-  throw new FrameError('E_ANCHOR', `unrecognized anchor "${s}"`, 'use seconds, "@phrase", "w:N", "c:ID" or "end"');
+  throw new FrameError('E_ANCHOR', `unrecognized anchor "${s}"`, 'use seconds, "@phrase", "w:N", "c:ID", "motion:<kind|N>" or "end"');
 }
 
 /** Convert a resolved timeline time into a durable clip-scoped source anchor (falls back to absolute). */

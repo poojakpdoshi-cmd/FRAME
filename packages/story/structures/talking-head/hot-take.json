@@ -1,0 +1,124 @@
+{
+ "schema": "frame.structure/1",
+ "id": "hot-take",
+ "genre": "talking-head",
+ "name": "Hot take",
+ "use": "A strong opinion, the reasons, the concession, the verdict.",
+ "length": [
+  10,
+  60
+ ],
+ "ratio": "9:16",
+ "beats": [
+  {
+   "role": "hook",
+   "must": true,
+   "len": [
+    1,
+    4
+   ],
+   "at": [
+    0,
+    0.02
+   ],
+   "show": "face, tight; the claim as a title",
+   "why": "the opinion is the hook"
+  },
+  {
+   "role": "proof",
+   "alt": [
+    "example",
+    "comparison",
+    "problem"
+   ],
+   "must": true,
+   "repeat": [
+    1,
+    4
+   ],
+   "len": [
+    2,
+    20
+   ],
+   "why": "the reasons"
+  },
+  {
+   "role": "objection",
+   "alt": [
+    "turn"
+   ],
+   "must": false,
+   "len": [
+    1,
+    12
+   ],
+   "why": "answer the doubt before the comments do"
+  },
+  {
+   "role": "lesson",
+   "alt": [
+    "result"
+   ],
+   "must": true,
+   "len": [
+    1,
+    10
+   ],
+   "why": "the verdict, restated"
+  },
+  {
+   "role": "cta",
+   "must": false,
+   "repeat": [
+    0,
+    1
+   ],
+   "len": [
+    1,
+    6
+   ],
+   "at": [
+    0.8,
+    1
+   ],
+   "why": "ask for the viewer's side"
+  }
+ ],
+ "hook": {
+  "firstWordBy": 0.5,
+  "landsBy": 3,
+  "source": "TikTok Creative Codes: the key message lands in the first 3 seconds. First word by 0.5 s is house: the approved reels open on the voice, never on silence."
+ },
+ "cta": {
+  "from": 0.8,
+  "maxAsks": 1,
+  "source": "Google ABCD, Direct: one clear ask. Its place in the last fifth is house, from the approved reels."
+ },
+ "rhythm": {
+  "shot": [
+   1.5,
+   6
+  ],
+  "maxStatic": 4,
+  "minSpread": 0.25,
+  "source": "house: the story-explainer pack (shot 1.5-6 s, maxStatic 4 s) that made the approved AI Multiverse reel; minSpread is house."
+ },
+ "sources": [
+  {
+   "title": "TikTok Creative Codes",
+   "claim": "Short videos that work put the key message in the first 3 seconds."
+  },
+  {
+   "title": "Google ABCD (Attract, Brand, Connect, Direct)",
+   "claim": "Hook at once, brand early and often, connect with a person, close with one clear call to action."
+  },
+  {
+   "title": "Debunking Handbook 2020 (Lewandowsky et al.)",
+   "claim": "Correct a myth fact-first: lead with the fact, warn before the myth, explain the fallacy, repeat the fact."
+  },
+  {
+   "title": "FRAME approved reels (house)",
+   "claim": "Thresholds marked house come from the reels the user approved, not from a published source."
+  }
+ ]
+}

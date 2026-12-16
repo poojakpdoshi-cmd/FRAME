@@ -29,7 +29,7 @@ test('production: objective defects are corrected and verified; the best revisio
     const src = path.join(dir, 'talk.mp4');
     await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=8', '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000:duration=8', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src] });
     await api.importMedia(ctx, { paths: [src] });
-    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.3 }));
+    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.2 + 0.03 * ((i * 7) % 4) }));
     const truth = path.join(dir, 'words.json');
     await writeFile(truth, JSON.stringify({ words: [...w('Our revenue grew 40 percent this year.', 0.2), ...w('Thanks for watching.', 4)] }));
     await api.transcribe(ctx, { asset: 'v1', file: truth });

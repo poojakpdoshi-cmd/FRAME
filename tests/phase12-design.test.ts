@@ -13,7 +13,7 @@ import * as api from '../packages/engine/src/api.ts';
 import { produce } from '../packages/engine/src/production.ts';
 import { ffmpeg } from '../packages/media/src/ffmpeg.ts';
 
-const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.33, e: s0 + i * 0.33 + 0.28 }));
+const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.33, e: s0 + i * 0.33 + 0.18 + 0.03 * ((i * 7) % 4) }));
 const SCRIPT = [
   ['Here you can see the FRAME setup screen listing every missing engine.', 0.4],
   ['Our render time dropped from 40 minutes to 12 minutes.', 6.5],

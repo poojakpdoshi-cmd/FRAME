@@ -14,6 +14,11 @@ export interface Transcript {
   approx: boolean;
   words: Word[];
   createdAt: string;
+  /**
+   * 'picture': word times are on the picture's clock (the speech audio was padded by the audio stream's lead).
+   * Absent on transcripts made before that, whose times run early by the lead.
+   */
+  clock?: 'picture';
 }
 
 export function makeTranscript(engine: string, lang: string, words: Word[], extra: { model?: string; approx?: boolean } = {}): Transcript {
@@ -29,7 +34,7 @@ export function makeTranscript(engine: string, lang: string, words: Word[], extr
     if (clean[i]!.s <= prev.s) throw new FrameError('E_INPUT', 'transcript contains simultaneous word starts; realignment required');
     if (clean[i]!.s < prev.e) prev.e = clean[i]!.s;
   }
-  return { v: 1, engine, model: extra.model, lang, approx: extra.approx ?? false, words: clean, createdAt: new Date().toISOString() };
+  return { v: 1, engine, model: extra.model, lang, approx: extra.approx ?? false, words: clean, createdAt: new Date().toISOString(), clock: 'picture' };
 }
 
 // ---------- whisper.cpp (-ojf / --output-json-full) ----------
@@ -67,7 +72,7 @@ export function parseWhisperCppJson(json: string | Buffer | WcppJson): { lang: s
   if (!Array.isArray(j.transcription)) throw new FrameError('E_ENGINE_FAILED', 'whisper.cpp JSON has no transcription array');
   const words: Word[] = [];
   let approx = false;
-  for (const seg of j.transcription) {
+  for (const [si, seg] of j.transcription.entries()) {
     const toks = (seg.tokens ?? []).filter((t) => !/^[ \t\r\n]*\[_[A-Z]+_?\d*\][ \t\r\n]*$/.test(t.text) && !/^[ \t\r\n]*\[_/.test(t.text) && t.offsets);
     const segment: Word[] = [];
     if (toks.length) {
@@ -96,6 +101,8 @@ export function parseWhisperCppJson(json: string | Buffer | WcppJson): { lang: s
         if (typeof t.p === 'number') probs.push(t.p);
       }
       flush();
+      const next = j.transcription[si + 1]?.tokens?.find((t) => t.offsets && !/^[ \t\r\n]*\[_/.test(t.text))?.offsets?.from;
+      placeUnplaced(segment, words.at(-1)?.e ?? 0, seg.offsets.to / 1000, next !== undefined ? next / 1000 : undefined);
     }
     if (segment.length && segment.every((w, i) => Number.isFinite(w.s) && Number.isFinite(w.e) &&
         w.s >= 0 && w.e >= w.s && w.s > (segment[i - 1]?.s ?? words.at(-1)?.s ?? -1))) {
@@ -129,6 +136,33 @@ export function parseWhisperCppJson(json: string | Buffer | WcppJson): { lang: s
 }
 
 /** Proportional word timing by character length (used only when no usable word times exist). */
+/**
+ * whisper.cpp clamps the tokens it could not place to the segment's end, so a segment can end in a run of words that
+ * all start at the same instant ("comes up on GitHub" all at 10.000). One such run used to throw away the whole
+ * segment's measured times and spread every word, so captions ran up to a second off for 30 words because 4 were
+ * unknown. Only the unplaced run is spread now, between its measured neighbours (or up to the next segment's first
+ * word). More than half the segment unplaced is left alone: the caller then spreads it all and marks it approximate.
+ */
+function placeUnplaced(seg: Word[], floor: number, segEnd: number, nextStart: number | undefined): void {
+  const bad = seg.map((w, i) => !Number.isFinite(w.s) || (i > 0 && w.s <= seg[i - 1]!.s));
+  for (let i = seg.length - 2; i >= 0; i--) if (bad[i + 1] && Math.abs(seg[i]!.s - seg[i + 1]!.s) < 0.001) bad[i] = true;
+  const n = bad.filter(Boolean).length;
+  if (!n || n > seg.length / 2) return;
+  for (let a = 0; a < seg.length; a++) {
+    if (!bad[a]) continue;
+    let b = a;
+    while (b + 1 < seg.length && bad[b + 1]) b++;
+    const lo = a > 0 ? seg[a - 1]!.e : floor;
+    const after = b + 1 < seg.length ? seg[b + 1]!.s : nextStart !== undefined && nextStart > lo ? nextStart : segEnd;
+    const hi = after > lo + 0.02 * (b - a + 1) ? after : lo + 0.1 * (b - a + 1);
+    const run = seg.slice(a, b + 1);
+    const placed = spreadWords(run.map((w) => w.w).join(' '), lo, hi);
+    if (placed.length !== run.length) return;
+    run.forEach((w, k) => { w.s = r2(placed[k]!.s, 3); w.e = r2(placed[k]!.e, 3); });
+    a = b;
+  }
+}
+
 export function spreadWords(text: string, s: number, e: number): Word[] {
   if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) return [];
   const toks = text.trim().split(/\s+/).filter(Boolean);

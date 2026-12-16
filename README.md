@@ -86,7 +86,8 @@ as proof that FRAME can automatically reproduce another creator's editing style.
 | CLI | Done, used by tests and examples |
 | Token benchmark | Done; heuristic tokenizer offline, exact counts via `--anthropic` (not run here) |
 | GitHub Actions (Linux/Windows/macOS x Node 22/24) | Running on every PR |
-| Footage intelligence (shot/scene segmentation, subject regions, OCR, candidate moments) | Phase 4B |
+| Footage intelligence (shots, scenes, faces, subject tracks, OCR, candidate moments, active-speaker framing) | Done with optional local models/OpenCV; measured on small sets only ([capabilities](docs/CAPABILITIES.md)) |
+| Self-check (`check`, `render --check`): the edit's own defects, read against its style | Done; catches 5/5 faults FRAME's reels shipped with, 0/6 false alarms on look-alike good edits ([eval](docs/BENCHMARKS.md#5-self-check-evaluation)) |
 | Remotion bridge for React overlays (optional; license review needed) | Planned |
 | Embedding-based semantic search (current search is BM25 + concept expansion) | Planned |
 | Hardware encoders (NVENC/QSV/VideoToolbox) | Encoder args present, opt-in, untested |
@@ -213,8 +214,9 @@ npm run bench        # token benchmark -> bench/results/latest.json
   and were not measured in this repository.
 - Motion graphics are 2D/2.5D (Canvas and libass). No arbitrary CSS, WebGL or true 3D.
 - The planner's editorial choices are heuristics. Review the preview; adjust with ops.
-- Reframing uses a crop centre per clip or keyframes (`reframe`); automatic subject tracking
-  is not implemented yet (Phase 4B).
+- Subject-aware reframing follows the tracked presenter or active speaker when the semantic layer
+  has run (`inspect footage`, local models); without it, reframing is a crop centre per clip or keyframes.
+  Small and profile faces are missed.
 - Fonts come from your system. For the intended look install Montserrat, Poppins or Inter
   (all OFL). FRAME falls back to Arial Black / Segoe UI / DejaVu.
 

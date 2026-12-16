@@ -131,3 +131,12 @@ test('an effect longer than its shot carries on into the next shots instead of s
   // The motion blur goes with the move.
   assert.deepEqual(d.ops.filter((o) => o.kind === 'mblur').map((o) => o.clip).sort(), ['c1', 'c2', 'c3']);
 });
+
+test('a measured movement is a moment: a punch-in lands on it even when the style has no rule for movements', () => {
+  const d = planDirection({ clips, words, grammar, moments: [mo('action', 10.5, 'impact ball', 0.9)] });
+  assert.deepEqual(d.placements.map((p) => [p.moment, p.effect]), [['action', 'punch']]);
+  assert.equal(d.placements[0]!.t, 10.5);
+  // A style's own rule for movements wins.
+  const own = planDirection({ clips, words, grammar: { ...grammar, rules: [{ on: 'action', do: ['shake'] }, ...grammar.rules] }, moments: [mo('action', 10.5, 'impact ball', 0.9)] });
+  assert.deepEqual(own.placements.map((p) => p.effect), ['shake']);
+});

@@ -1,0 +1,103 @@
+{
+  "recall": 1,
+  "caught": 5,
+  "faults": 5,
+  "falseAlarms": 0,
+  "clean": 7,
+  "results": [
+    {
+      "id": "camera-start-at-take-join",
+      "expect": "camera-settling",
+      "verdict": "fix",
+      "defects": [
+        "camera-settling"
+      ],
+      "pass": true
+    },
+    {
+      "id": "focus-pulse-blurs-face",
+      "expect": "blurred-face",
+      "verdict": "fix",
+      "defects": [
+        "blurred-face"
+      ],
+      "pass": true
+    },
+    {
+      "id": "captions-run-ahead-unflagged",
+      "expect": "interpolated-timing",
+      "verdict": "fix",
+      "defects": [
+        "interpolated-timing"
+      ],
+      "pass": true
+    },
+    {
+      "id": "captions-run-ahead-flagged",
+      "expect": "unverified-captions",
+      "verdict": "fix",
+      "defects": [
+        "unverified-captions"
+      ],
+      "pass": true
+    },
+    {
+      "id": "cut-through-word",
+      "expect": "clipped-word",
+      "verdict": "fix",
+      "defects": [
+        "clipped-word"
+      ],
+      "pass": true
+    },
+    {
+      "id": "clean-talking-head",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "j-cut-over-word",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "held-first-steady-frame",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "focus-pull-over-a-pause",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "masked-privacy-blur",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "cut-in-silence-after-a-stretched-word",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    },
+    {
+      "id": "measured-timing-with-even-words",
+      "expect": null,
+      "verdict": "ready",
+      "defects": [],
+      "pass": true
+    }
+  ]
+}

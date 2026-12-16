@@ -20,8 +20,8 @@
   "scripts": {
     "explainer": "node examples/explainer/render.mjs",
     "explainer:qa": "node examples/explainer/qa.mjs",
-    "test": "node --test --test-concurrency=1 \"packages/*/test/*.test.ts\"",
-    "test:e2e": "node --test --test-concurrency=1 \"tests/*.test.ts\"",
+    "test": "node tests/run.mjs \"packages/*/test/*.test.ts\"",
+    "test:e2e": "node tests/run.mjs \"tests/*.test.ts\"",
     "test:all": "npm test && npm run test:e2e",
     "typecheck": "tsc -p tsconfig.json",
     "bench": "node bench/token-bench.ts",

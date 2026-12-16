@@ -373,7 +373,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
             || Boolean(layer.shadow || layer.clip || layer.blend)
             || (layer.kind === 'text' && Boolean(layer.wrap || layer.bg || layer.gradient || layer.align !== 'center' || layer.accentColor || layer.accentFont || layer.spans?.length || style?.tracking || style?.upper || style?.italic || style?.strokeWidth))
             || ((layer.kind === 'rect' || layer.kind === 'ellipse' || layer.kind === 'polygon') && Boolean(layer.gradient || layer.strokeWidth > 0 || (layer.fill && layer.fill.length === 9)))
-            || (layer.kind === 'image' && layer.radius > 0);
+            || (layer.kind === 'image' && (layer.radius > 0 || !!layer.pan));
 
           if (layer.kind === 'image' && usesCanvas) {
             const asset = assets.get(layer.asset);
@@ -383,7 +383,7 @@ export function compileScenes(tl: Timeline, words: TlWord[], assets: SceneAssets
               layer: {
                 id: layer.id, kind: 'image', from, to, keys: fx, draw: [], box: [width, height],
                 stroke: 0, glow: 0, color: '#FFFFFF', cap: 'round',
-                imagePath: asset!.path!, imageFit: layer.fit, ...(layer.crop && { imageCrop: layer.crop }), radius: layer.radius,
+                imagePath: asset!.path!, imageFit: layer.fit, ...(layer.crop && { imageCrop: layer.crop }), ...(layer.crop && layer.pan && { imagePan: { ...layer.pan, e: layer.pan.e ?? 'io' } }), radius: layer.radius,
                 ...(layer.shadow && { shadow: layer.shadow }), ...(layer.clip && { clip: layer.clip }), ...motionFields,
               },
             });

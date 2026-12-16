@@ -15,7 +15,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { FrameError } from '../../core/src/index.ts';
-import { ffmpegInfo, probe } from './ffmpeg.ts';
+import { ffmpegInfo, PICTURE_CLOCK, probe } from './ffmpeg.ts';
 import { run } from './exec.ts';
 import { frameLayout, type FrameLayout } from './layout.ts';
 import { analyzeSemantics, eventCandidates, textOverTime, type SemanticRecord, type Track } from './semantic.ts';
@@ -175,7 +175,7 @@ async function audioLevels(bin: string, file: string, maxSeconds: number, signal
   const out: number[] = [];
   let acc = 0, n = 0;
   let carry: Buffer = Buffer.alloc(0);
-  await stream(bin, ['-v', 'error', '-t', String(maxSeconds), '-i', file, '-vn', '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], (b) => {
+  await stream(bin, ['-v', 'error', '-t', String(maxSeconds), '-i', file, '-vn', '-af', PICTURE_CLOCK, '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], (b) => {
     carry = carry.length ? Buffer.concat([carry, b]) : b;
     const len = carry.length - (carry.length % 2);
     for (let i = 0; i < len; i += 2) {

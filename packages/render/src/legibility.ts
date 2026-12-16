@@ -26,16 +26,21 @@ export function phonePt(px: number, OW: number, OH: number): number {
   return Math.round(((px * viewWidthPt(OW, OH)) / OW) * 10) / 10;
 }
 
-/** Estimated body-text size, in output pixels, of an interface capture `srcW`×`srcH` shown `shownW` px wide. */
-export function uiTextPx(srcW: number, srcH: number, shownW: number): number {
-  const phoneUi = srcH > srcW * 1.3;
-  const logicalW = phoneUi ? (srcW >= 1000 ? srcW / 3 : srcW >= 700 ? srcW / 2 : srcW) : srcW >= 2400 ? srcW / 2 : srcW;
+/**
+ * Estimated body-text size, in output pixels, of an interface capture `srcW`×`srcH` shown `shownW` px wide.
+ * `cropW`: the fraction of the capture's width that is shown. The kind of screen (phone or desktop) and its pixel
+ * density are read from the whole capture: a phone capture cropped to a wide strip is still a phone layout at 2×.
+ */
+export function uiTextPx(srcW: number, srcH: number, shownW: number, cropW = 1, page?: number): number {
+  // `page`: the CSS width the capture was laid out at, when known (else guessed from its pixels).
+  const phoneUi = page ? page < 600 : srcH > srcW * 1.3;
+  const logicalW = page ?? (phoneUi ? (srcW >= 1000 ? srcW / 3 : srcW >= 700 ? srcW / 2 : srcW) : srcW >= 2400 ? srcW / 2 : srcW);
   const bodyLogical = phoneUi ? 17 : 14;
-  return (bodyLogical * shownW) / Math.max(1, logicalW);
+  return (bodyLogical * shownW) / Math.max(1, logicalW * Math.min(1, Math.max(0.01, cropW)));
 }
 
-/** The fraction of a desktop capture's width that can be shown across `shownW` px with body text at `pt` on the phone. */
-export function readableCropWidth(srcW: number, srcH: number, shownW: number, OW: number, OH: number, pt: number = PHONE_PT.comfortable): number {
-  const now = phonePt(uiTextPx(srcW, srcH, shownW), OW, OH);
+/** The fraction of the shown width (`cropW` of the capture) that can be shown across `shownW` px with body text at `pt` on the phone. */
+export function readableCropWidth(srcW: number, srcH: number, shownW: number, OW: number, OH: number, pt: number = PHONE_PT.comfortable, cropW = 1, page?: number): number {
+  const now = phonePt(uiTextPx(srcW, srcH, shownW, cropW, page), OW, OH);
   return Math.max(0.05, Math.min(1, now / pt));
 }

@@ -116,3 +116,15 @@ test('a slide whose ease crosses a cut keeps its keys in order and its motion co
     }
   }
 });
+
+test('a split can scale the picture too: s keys ramp with the shift, and only when a window zooms', () => {
+  const { tl } = applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 1, until: 3, shift: 0.15, zoom: 1.25 }], ctx);
+  assert.deepEqual(tl.layout, [{ at: 1, until: 3, kind: 'split', shift: 0.15, ease: 0.3, zoom: 1.25 }]);
+  const [f] = layoutFx(tl, 'c1');
+  assert.ok(f && f.type === 'kf');
+  const keys = f.keys.map((k) => ({ t: k.t, y: k.y, s: k.s }));
+  assert.deepEqual(keys, [{ t: 1, y: 0, s: 1 }, { t: 1.3, y: 0.15, s: 1.25 }, { t: 2.7, y: 0.15, s: 1.25 }, { t: 3, y: 0, s: 1 }]);
+  const plain = applyOps(threeClips(), [{ op: 'layout', kind: 'split', at: 1, until: 3 }], ctx).tl;
+  const [g] = layoutFx(plain, 'c1');
+  assert.ok(g && g.type === 'kf' && g.keys.every((k) => k.s === undefined), 'no scale keys without a zoom');
+});

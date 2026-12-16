@@ -137,6 +137,32 @@ test('whisper.cpp tokens that split a multibyte character are joined before deco
   assert.ok(r.words.every((w) => !w.w.includes('\uFFFD')));
 });
 
+test('whisper.cpp words clamped to the segment end are placed on their own; the measured words keep their times', () => {
+  // Shape of a real take: whisper.cpp could not place the last four words and put them all at the segment end.
+  const t = (text: string, from: number, to: number) => ({ text, offsets: { from, to }, p: 0.9 });
+  const measured = [t(' Google', 5530, 6250), t(' has', 6250, 6640), t(' a', 6770, 6870), t(' new', 6870, 7340), t(' tool', 7340, 7720),
+    t(' or', 8220, 8300), t(' some', 8280, 8660), t(' cool', 8660, 9180), t(' project', 9230, 9960)];
+  const clamped = [t(' comes', 10000, 10000), t(' up', 10000, 10000), t(' on', 10000, 10000), t(' GitHub', 10000, 10000), t('.', 10000, 10000)];
+  const r = parseWhisperCppJson({ transcription: [
+    { offsets: { from: 5000, to: 10000 }, text: ' Google has a new tool or some cool project comes up on GitHub.', tokens: [...measured, ...clamped] },
+    { offsets: { from: 10000, to: 12000 }, text: ' But who', tokens: [t(' But', 10600, 10800), t(' who', 10800, 11100)] },
+  ] });
+  assert.equal(r.approx, false);
+  assert.deepEqual(r.words.slice(0, 9).map((w) => w.s), [5.53, 6.25, 6.77, 6.87, 7.34, 8.22, 8.28, 8.66, 9.23]);
+  const tail = r.words.slice(9, 13);
+  assert.deepEqual(tail.map((w) => w.w), ['comes', 'up', 'on', 'GitHub.']);
+  assert.ok(tail[0]!.s >= 9.96 && tail[3]!.e <= 10.6, JSON.stringify(tail));
+  assert.ok(tail.every((w, i) => i === 0 || w.s > tail[i - 1]!.s));
+  assert.equal(r.words[13]!.s, 10.6);
+});
+
+test('a segment mostly clamped to its end is still spread whole and marked approximate', () => {
+  const t = (text: string, from: number, to: number) => ({ text, offsets: { from, to } });
+  const r = parseWhisperCppJson({ transcription: [{ offsets: { from: 0, to: 3000 }, text: ' a b c d',
+    tokens: [t(' a', 100, 400), t(' b', 3000, 3000), t(' c', 3000, 3000), t(' d', 3000, 3000)] }] });
+  assert.equal(r.approx, true);
+});
+
 test('Indic words keep their vowel signs through keyword extraction (combining marks are part of the word)', async () => {
   const { keywords } = await import('../src/analyze.ts');
   const text = 'राज गुरु सिलेक्सन मा फॉर्मल जोडी सिलेक्सन जोडी जोडी सिलेक्सन';

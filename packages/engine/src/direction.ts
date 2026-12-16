@@ -9,7 +9,7 @@
  * operations, and reports per beat what was compiled or refused and why. Directions persist in the production, so
  * revisions and re-runs never wipe them, and only the stages they affect recompute.
  */
-import { FrameError, layout, resolveAnchor, speedRampSegments, spanSpeedKeys, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { FrameError, layout, motionOnTimeline, resolveAnchor, speedRampSegments, spanSpeedKeys, storedMotion, type Timeline, type TlWord } from '../../core/src/index.ts';
 import { visualSceneSchema } from '../../core/src/scene.ts';
 import { autoCorrectScenes, pinKeysForTrack } from '../../motion/src/scene.ts';
 import type { Track } from '../../media/src/semantic.ts';
@@ -23,6 +23,18 @@ function mergePinKeys(existing: Record<string, unknown>[] | undefined, pin: Retu
     else out.push({ ...pk });
   }
   return out.sort((a, b) => Number(a.t ?? 0) - Number(b.t ?? 0));
+}
+
+/**
+ * The detector's tracks of a source plus the tracks an agent recorded with the motion op (named "motion:<what>"),
+ * those FRAME did not contradict: a graphic can be pinned to either.
+ */
+function tracksWithMotion(tracks: Track[] | undefined, tl: Timeline, src: string | undefined): Track[] | undefined {
+  const mine = !src ? [] : (storedMotion(tl)?.tracks ?? []).filter((t) => t.src === src && t.check?.verdict !== 'contradicted').map((t): Track => ({
+    id: `motion:${t.what}`, label: `motion:${t.what}`, t0: t.keys[0]!.t, t1: t.keys.at(-1)!.t, n: t.keys.length, score: t.check?.verdict === 'confirmed' ? 0.9 : 0.6,
+    coverage: 1, speed: 0, area: 0, boxes: t.keys.map((k) => [k.t, k.x, k.y, 0, 0] as [number, number, number, number, number]),
+  }));
+  return mine.length ? [...(tracks ?? []), ...mine] : tracks;
 }
 
 function findTrack(tracks: Track[] | undefined, query: string): Track | undefined {
@@ -83,8 +95,8 @@ export interface BeatStyle {
 }
 export interface Beat {
   id?: string;
-  /** "@spoken phrase" | "w:N" | "c:clip" | "b:N" | "downbeat:N" | "gesture:<kind|N>" | timeline seconds | {sentence:"<src>:<n>"} | {gesture:string|number}. */
-  at: string | number | { sentence?: string; gesture?: string | number };
+  /** "@spoken phrase" | "w:N" | "c:clip" | "b:N" | "downbeat:N" | "gesture:<kind|N>" | "motion:<kind|N>" | timeline seconds | {sentence:"<src>:<n>"} | {gesture:string|number} | {motion:string|number}. */
+  at: string | number | { sentence?: string; gesture?: string | number; motion?: string | number };
   kind: BeatKind; d?: number; why?: string;
   /** Start this many seconds BEFORE the anchor (0–3), e.g. so a demo cursor travels in before the spoken step. */
   lead?: number;
@@ -96,7 +108,7 @@ export interface Beat {
   title?: string; subtitle?: string; label?: string;
   /** Styling & placement controls (frame.direction/2). */
   style?: BeatStyle;
-  place?: 'auto' | 'top' | 'upper' | 'center' | 'lower' | 'free' | 'gesture-target' | { x: number; y: number };
+  place?: 'auto' | 'top' | 'upper' | 'center' | 'lower' | 'free' | 'gesture-target' | 'motion-target' | { x: number; y: number };
   variant?: 'auto' | 'plate' | 'bare' | 'band' | 'fullscreen' | 'zoom';
   rule?: 'auto' | 'none' | 'underline' | 'bar';
   sizeTier?: 'auto' | 'hero' | 'headline' | 'sub';
@@ -346,6 +358,10 @@ function resolve(b: Beat, c: CompileCtx, sents: ReturnType<typeof script>): [num
       if (!hit) throw new FrameError('E_ANCHOR', `gesture "${b.at.gesture}" not found or abstained in footage analysis`);
       return [hit.tlT, hit.tlT + dur];
     }
+    if (b.at.motion !== undefined) {
+      const r = resolveAnchor(c.tl, c.words, `motion:${b.at.motion}`);
+      return [r2(r.t), r2(r.t + dur)];
+    }
     const sid = b.at.sentence ?? '';
     const s = sents.find((x) => x.id === sid);
     if (!s) throw new FrameError('E_ANCHOR', `sentence ${sid} not found`);
@@ -425,6 +441,12 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
         : b.place === 'gesture-target'
           ? tlGestures.find((g) => Math.abs(g.tlT - t0) <= 0.6)
           : undefined;
+      // place:"motion-target": where the recorded movement happened (where the hand pointed, where the ball landed).
+      const motionTarget = b.place === 'motion-target' ? (() => {
+        const near = motionOnTimeline(c.tl, layout(c.tl)).filter((m) => m.ev.at && Math.abs(m.tlT - t0) <= 0.6).sort((x, y) => Math.abs(x.tlT - t0) - Math.abs(y.tlT - t0))[0];
+        return near ? { x: Math.min(0.9, Math.max(0.1, near.ev.at!.x)), y: Math.min(0.9, Math.max(0.1, near.ev.at!.y)) } : undefined;
+      })() : undefined;
+      if (b.place === 'motion-target') appendNote(res, motionTarget ? `placed where the movement happened (${motionTarget.x}, ${motionTarget.y})` : 'motion-target: no recorded movement with a position within 0.6 s; placed automatically');
       if (activeGesture && !b.lead) {
         // Start graphic entrance slightly before the physical hand apex so motion lands with the hand stroke
         const anticipateShift = Math.min(t0, 0.28);
@@ -491,9 +513,11 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           avoid, quiet,
           ...(activeGesture && b.place === 'gesture-target'
             ? { place: activeGesture.cue.safeTarget }
-            : b.place && b.place !== 'gesture-target'
-              ? { place: b.place }
-              : {}),
+            : motionTarget
+              ? { place: motionTarget }
+              : b.place && b.place !== 'gesture-target' && b.place !== 'motion-target'
+                ? { place: b.place }
+                : {}),
           ...(actVariant && { variant: actVariant }),
           ...((b.rule ?? secStyle?.rule) && { rule: b.rule ?? secStyle?.rule }),
           ...(b.sizeTier && { sizeTier: b.sizeTier }),
@@ -654,8 +678,9 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             const rb = findRegionBox(m.entry, tgt.marker);
             if (rb) tgt = { x: rb.x, y: rb.y };
           }
-          if ((!tgt || tgt.x === undefined || tgt.y === undefined) && b.pin?.track && an?.observed.tracks?.length) {
-            const tr = findTrack(an.observed.tracks, b.pin.track);
+          const pinTracks = tracksWithMotion(an?.observed.tracks, c.tl, q?.clip.src);
+          if ((!tgt || tgt.x === undefined || tgt.y === undefined) && b.pin?.track && pinTracks?.length) {
+            const tr = findTrack(pinTracks, b.pin.track);
             const b0 = tr?.boxes?.[0];
             if (b0) tgt = { x: b0[1] + b0[3] / 2, y: b0[2] + b0[4] / 2 };
           }
@@ -666,7 +691,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
             const srcT0 = q ? q.clip.in + (t0 - q.start) * spd : t0;
             out = out.map((o) => {
               if (o.op !== 'scene' || !o.spec) return o;
-              const pRes = applyPinToScene(o.spec as Record<string, unknown>, b.pin, an?.observed.tracks, srcT0, d0, spd, { x: tgt!.x!, y: tgt!.y! });
+              const pRes = applyPinToScene(o.spec as Record<string, unknown>, b.pin, pinTracks, srcT0, d0, spd, { x: tgt!.x!, y: tgt!.y! });
               if (pRes.pinned) appendNote(res, pRes.pinned);
               return { ...o, spec: pRes.spec };
             });
@@ -721,7 +746,7 @@ export async function compileDirection(d: Direction, c: CompileCtx): Promise<{ o
           if (b.pin?.track) {
             const spd = q?.clip.speed ?? 1;
             const srcT0 = q ? q.clip.in + (t0 - q.start) * spd : t0;
-            const pRes = applyPinToScene(finalSpec as unknown as Record<string, unknown>, b.pin, an?.observed.tracks, srcT0, d0, spd);
+            const pRes = applyPinToScene(finalSpec as unknown as Record<string, unknown>, b.pin, tracksWithMotion(an?.observed.tracks, c.tl, q?.clip.src), srcT0, d0, spd);
             if (pRes.pinned) {
               const reparsed = visualSceneSchema.parse(pRes.spec);
               if (reparsed.ok) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { captureUrl } from '../src/capture.ts';
@@ -42,6 +42,8 @@ test('CDP fallback captureWithCdp exercises step loop (hover, type, click, scrol
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const port = (srv.address() as { port: number }).port;
   const dir = await mkdtemp(path.join(tmpdir(), 'frame-cdp-'));
+  const profiles = async () => (await readdir(tmpdir())).filter((n) => n.startsWith('frame-chrome-')).sort();
+  const before = await profiles();
 
   try {
     const mp4 = path.join(dir, 'cdp.mp4');
@@ -87,6 +89,8 @@ test('CDP fallback captureWithCdp exercises step loop (hover, type, click, scrol
       /unauthorized|blocked|security/i,
     );
     assert.equal(blockedHit, 0, 'CDP redirect target never reached');
+    // The browser's profile folder is removed once a capture ends, even when it failed (it used to pile up in the temp folder).
+    assert.deepEqual(await profiles(), before, 'no frame-chrome-* profile folder is left behind');
   } finally {
     srv.close();
     priv.close();

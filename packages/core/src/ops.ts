@@ -35,6 +35,7 @@ import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
 import { settleEdges, type TakeEdge } from './edges.ts';
+import { motionOnTimeline, type StoredMotion } from './motion.ts';
 import {
   FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
   parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx, ease,
@@ -60,7 +61,8 @@ const r3 = (x: number) => Math.round(x * 1000) / 1000;
 export const TRANSITIONS = ['fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'slideup', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown', 'circleopen', 'zoomin', 'radial', 'luma', 'none', ...Object.keys(TRANSITION_PRESETS)] as const;
 
 export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
-  cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
+  /** `onAction`: move the cut by up to 0.3 s onto a recorded movement (motion op) so the action hides the join. */
+  cut: obj({ op: str(), from: anchor, to: anchor.optional(), onAction: bool().optional() }),
   delete: obj({ op: str(), text: str({ min: 1 }).optional(), fillers: bool().optional(), pad: num({ min: 0, max: 0.5 }).default(0.03) }),
   tighten: obj({ op: str(), max: num({ min: 0.05, max: 5 }).default(0.35), pad: num({ min: 0, max: 0.5 }).default(0.08) }),
   clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true), edges: bool().default(true) }),
@@ -124,17 +126,51 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
       y: num({ min: 0.05, max: 0.95 }).optional(),
       stroke: num({ min: 0, max: 0.25 }).optional(),
       shadow: bool().optional(),
+      scale: num({ min: 1, max: 2 }).optional(),
+      motion: oneOf(['pop', 'rise', 'reveal', 'phrase', 'none'] as const).optional(),
     }), { max: 32 }).optional(),
   }),
   fix: obj({ op: str(), find: str({ min: 1 }), replace: str() }),
-  music: obj({ op: str(), src: str().optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
+  music: obj({ op: str(), src: str().optional(), /** No track: a bed synthesized for this reel in this mood (tech, upbeat, calm, lofi). */ mood: str({ min: 1 }).optional(), vol: num({ min: -60, max: 12 }).default(-18), duck: bool().default(true), fade: num({ min: 0, max: 10 }).default(1.5), bpm: num({ min: 40, max: 220 }).optional(), swellAt: arr(num({ min: 0 })).optional(), resolveEnd: bool().optional(), off: bool().default(false) }),
   sfx: obj({ op: str(), kind: str(), at: anchor, vol: num({ min: -60, max: 12 }).default(-12), tag: str({ min: 1 }).optional() }),
   /** Remove everything an op generated under this tag (clip effects, sfx, transitions), e.g. before `direct` re-runs. */
-  strip: obj({ op: str(), tag: str({ min: 1 }) }),
+  /** Remove what an op generated (by its tag); with `clip` and/or `kind`, only those effects of that tag. */
+  strip: obj({ op: str(), tag: str({ min: 1 }), clip: str().optional(), kind: str().optional() }),
   /** Effects on the moments of the speech, by a style pack's effect grammar. Expanded by the engine (it reads the audio). */
+  /** Make the takes one shoot: the same exposure and white balance (and a blown-out picture brought down), the same
+   *  head size and place. Expanded by the engine (it measures the footage). `ref`: the take to match (default: the one
+   *  that plays longest); `max`: the most a take is enlarged to match. */
+  match: obj({ op: str(), what: oneOf(['all', 'look', 'framing'] as const).default('all'), ref: str({ min: 1 }).optional(), max: num({ min: 1, max: 1.4 }).default(1.2) }),
   direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
+  /** The paper edit: what each sentence does in the story ("1=hook 2-3=problem 7=cut"), against a structure from the
+   *  library. Expanded by the engine into `labels` anchored to the source words (they survive later cuts) plus cuts. */
+  story: obj({ op: str(), structure: str({ min: 1 }).optional(), roles: record(str({ min: 1 })).optional(),
+    labels: arr(obj({ src: str({ min: 1 }), s: num({ min: 0 }), e: num({ min: 0 }), role: str({ min: 1 }) }), { max: 2000 }).optional() }),
+  /** Movement an agent saw ("motion v1 12.4=point@0.62,0.40 20.2=impact/ball"): source seconds with `src`, else timeline
+   *  seconds. Expanded by the engine, which checks each against the picture and sound, into `set` (stored on the meta). */
+  motion: obj({ op: str(), src: str({ min: 1 }).optional(), by: str({ min: 1, max: 60 }).optional(), clear: bool().optional(),
+    events: arr(obj({ t: num({ min: 0 }), t1: num({ min: 0 }).optional(), kind: str({ min: 1 }), what: str({ min: 1, max: 60 }).optional(), dir: str({ min: 1, max: 20 }).optional(),
+      at: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional(), note: str({ max: 200 }).optional() }), { max: 500 }).optional(),
+    tracks: arr(obj({ what: str({ min: 1, max: 60 }), keys: arr(obj({ t: num({ min: 0 }), x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }), { min: 2, max: 2000 }) }), { max: 20 }).optional(),
+    set: any().optional() }),
   /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
-  visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional() }),
+  visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional(),
+    /** Pictures of the product (imported image assets): the reveal and the talk about the product show them. */
+    screens: arr(obj({ asset: str({ min: 1 }), cue: arr(str({ min: 1 }), { max: 12 }).optional(),
+      crop: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }), w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional(),
+      point: arr(num({ min: 0, max: 1 }), { min: 2, max: 2 }).optional(),
+      page: num({ min: 200, max: 4000 }).optional(),
+      /** A screen recording's moments (s into it) that land on the cue word; read from its capture's markers when absent. */
+      clicks: arr(num({ min: 0, max: 3600 }), { max: 16 }).optional() }), { max: 8 }).optional(),
+    site: obj({ domain: str({ min: 1, max: 80 }), title: str({ min: 1, max: 120 }).optional() }).optional(),
+    /** Full-face caption height (frame heights): where the face is not. */
+    captionY: num({ min: 0.2, max: 0.85 }).optional(),
+    /** Brand kit: its colour (panels, highlights, progress line, buttons), its logo (an imported image) and its font. */
+    accent: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(), logo: str({ min: 1 }).optional(), font: str({ min: 1 }).optional(),
+    /** A closing card for this many seconds after the last word (the last frame held under it), with a follow line. */
+    end: num({ min: 0, max: 6 }).optional(), follow: str({ min: 1, max: 60 }).optional(),
+    /** A thin progress line across the top for the whole reel. */
+    progress: bool().optional() }),
   format: obj({ op: str(), ratio: ratio.optional(), fps: num({ int: true, min: 12, max: 60 }).optional() }),
   loudness: obj({ op: str(), lufs: num({ min: -40, max: 0 }) }),
   fx: obj({
@@ -213,7 +249,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   reframe: obj({ op: str(), clip: str().optional(), cx: num({ min: 0, max: 1 }).optional(), cy: num({ min: 0, max: 1 }).optional(), keys: any().optional(), follow: any().optional() }),
   stabilize: obj({ op: str(), clip: str().optional(), smoothing: num({ int: true, min: 1, max: 60 }).default(10), shakiness: num({ int: true, min: 1, max: 10 }).default(5), accuracy: num({ int: true, min: 1, max: 15 }).default(10), off: bool().default(false) }),
   splitscreen: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), layout: oneOf(['2h', '2v', '2x2', '3v'] as const).default('2h'), gap: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(2) }),
-  layout: obj({ op: str(), kind: oneOf(['split', 'full'] as const), at: num({ min: 0 }), until: num({ min: 0 }), shift: num({ min: 0.1, max: 0.4 }).default(0.25), ease: num({ min: 0, max: 1 }).default(0.3) }),
+  layout: obj({ op: str(), kind: oneOf(['split', 'full'] as const), at: num({ min: 0 }), until: num({ min: 0 }), shift: num({ min: 0, max: 0.4 }).default(0.25), ease: num({ min: 0, max: 1 }).default(0.3), zoom: num({ min: 1, max: 2 }).optional() }),
   pip: obj({ op: str(), src: str(), at: anchor, d: num({ min: 0.2, max: 600 }).default(4), in: num({ min: 0 }).default(0), pos: oneOf(['br', 'bl', 'tr', 'tl'] as const).default('br'), scale: num({ min: 0.1, max: 0.8 }).default(0.3), feather: num({ min: 0, max: 0.1 }).default(0.01), z: num({ int: true, min: -100, max: 100 }).default(4) }),
   parallax: obj({ op: str(), srcs: arr(str(), { min: 2, max: 4 }), at: anchor.default(0), d: num({ min: 0.2, max: 600 }).default(4), drift: num({ min: 0.01, max: 0.3 }).default(0.08), z: num({ int: true, min: -100, max: 100 }).default(2) }),
   color: obj({
@@ -267,6 +303,9 @@ const POSITIONAL: Record<string, string[]> = {
   cut: ['from', 'to'],
   direct: ['style'],
   visuals: ['style'],
+  story: ['structure'],
+  motion: ['src'],
+  match: ['what'],
   strip: ['tag'],
   delete: ['text'],
   zoom: ['at', 'to', 'd'],
@@ -350,7 +389,7 @@ export function parseOpString(line: string): Record<string, unknown> {
   for (let i = 0; i < toks.length; i++) {
     if (toks[i]!.startsWith('@')) {
       // A phrase ends at the next key=value, number, time (12.5s) or anchor token (@…, end, w:N, c:ID).
-      const anchorLike = (x: string) => x.includes('=') || x.startsWith('@') || /^-?\d+(\.\d+)?s?$/.test(x) || /^(end|w:\S+|c:\S+)$/.test(x);
+      const anchorLike = (x: string) => x.includes('=') || x.startsWith('@') || /^-?\d+(\.\d+)?s?$/.test(x) || /^(end|w:\S+|c:\S+|motion:\S+)$/.test(x);
       while (i + 1 < toks.length && !anchorLike(toks[i + 1]!)) {
         toks[i] = `${toks[i]} ${toks[i + 1]}`;
         toks.splice(i + 1, 1);
@@ -450,6 +489,34 @@ export function addTransition(
   return td;
 }
 
+/**
+ * Cut on action: shift the removed range (its length kept) so the join falls on a recorded movement within 0.3 s of
+ * either edge, the movement itself kept: the outgoing shot ends two frames after it, or the incoming shot starts two
+ * frames before it. A moved edge may not split a word it did not split already. The movement carries the eye across.
+ */
+export function cutOnAction(tl: Timeline, words: { s: number; e: number }[], from: number, to: number): { from: number; to: number; note: string } {
+  const moves = motionOnTimeline(tl, layout(tl));
+  if (!moves.length) return { from, to, note: ' (on action: no movements recorded; use the motion op)' };
+  const inside = (x: number, w: { s: number; e: number }) => x > w.s + 0.02 && x < w.e - 0.02;
+  // A new edge may not land inside a word, unless the edge it replaces was inside that same word.
+  const splits = (x: number, was: number) => words.some((w) => inside(x, w) && !inside(was, w));
+  const tries: { d: number; m: (typeof moves)[number]; side: 'out' | 'in' }[] = [];
+  const two = 2 / (tl.settings.fps || 30);
+  for (const m of moves) {
+    const dOut = m.tlT + two - from, dIn = m.tlT - two - to;
+    if (Math.abs(dOut) <= 0.3) tries.push({ d: dOut, m, side: 'out' });
+    if (Math.abs(dIn) <= 0.3) tries.push({ d: dIn, m, side: 'in' });
+  }
+  tries.sort((a, b) => Math.abs(a.d) - Math.abs(b.d));
+  for (const { d, m, side } of tries) {
+    const f = from + d, e = to + d;
+    if (f < 0 || splits(f, from) || splits(e, to)) continue;
+    const where = side === 'out' ? `the ${m.ev.kind} at ${r2(m.tlT)}s is the last thing before the join` : `the incoming shot opens on the ${m.ev.kind} at ${r2(m.tlT)}s`;
+    return { from: f, to: e, note: Math.abs(d) < 0.001 ? ` (on action: already on it; ${where})` : ` (on action: moved ${r2(d)}s; ${where})` };
+  }
+  return { from, to, note: tries.length ? ' (on action: the movement nearby would split a word; cut left where it was)' : ' (on action: no movement within 0.3 s of either edge)' };
+}
+
 /** Apply a batch of ops to a copy of `tl`. Returns the new timeline and one note per op. */
 export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { tl: Timeline; notes: string[]; created: string[] } {
   const tl: Timeline = structuredClone(tlIn);
@@ -462,7 +529,7 @@ export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { t
       const note = applyOne(tl, op, ctx, created);
       notes.push(note);
     } catch (e) {
-      if (e instanceof FrameError) throw new FrameError(e.code, `op #${i + 1}: ${e.message}`, e.hint, e.detail);
+      if (e instanceof FrameError) throw new FrameError(e.code, `op #${i + 1}${raw && typeof raw === "object" && "id" in raw ? ` (${String((raw as { id: unknown }).id)})` : ""}: ${e.message}`, e.hint, e.detail);
       throw e;
     }
   });
@@ -483,14 +550,17 @@ function rebuildLayoutFx(tl: Timeline): void {
   const eps = 1 / tl.settings.fps;
   const wins = (tl.layout ?? []).map((w) => ({ ...w, ramp: Math.max(Math.min(w.ease, (w.until - w.at) / 2), eps) }));
   const inside = (t: number) => wins.find((w) => t > w.at && t < w.until);
-  const yAt = (t: number) => { const w = inside(t); return w ? w.shift * ease('io', Math.min(1, (t - w.at) / w.ramp, (w.until - t) / w.ramp)) : 0; };
+  const pAt = (t: number) => { const w = inside(t); return w ? ease('io', Math.min(1, (t - w.at) / w.ramp, (w.until - t) / w.ramp)) : 0; };
+  const yAt = (t: number) => (inside(t)?.shift ?? 0) * pAt(t);
+  const sAt = (t: number) => 1 + ((inside(t)?.zoom ?? 1) - 1) * pAt(t);
+  const zooms = wins.some((w) => (w.zoom ?? 1) > 1);
   for (const p of layout(tl)) {
     const c = p.clip;
     const rest = (c.fx ?? []).filter((f) => !(f.type === 'kf' && f.tag === 'layout'));
     const t0 = p.start, t1 = p.start + p.dur;
     const keys: Key[] = [];
     const push = (t: number, e?: Ease) => {
-      const k: Key = { t: r3(t - t0), y: r3(yAt(t)), ...(e && { e }) };
+      const k: Key = { t: r3(t - t0), y: r3(yAt(t)), ...(zooms && { s: r3(sAt(t)) }), ...(e && { e }) };
       if (!keys.length || k.t > keys[keys.length - 1]!.t) keys.push(k);
     };
     if (inside(t0)) push(t0);
@@ -532,10 +602,13 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
   switch (op.op) {
     case 'cut': {
       const a = t(op.from);
-      const b = op.to !== undefined ? t(op.to).t : a.endT;
+      let from = a.t;
+      let b = op.to !== undefined ? t(op.to).t : a.endT;
       if (b === undefined) throw new FrameError('E_INPUT', 'cut needs "to" unless "from" is a phrase/word/clip anchor');
-      const removed = cutTimeline(tl, a.t, b);
-      return `cut ${r2(removed)}s`;
+      let note = '';
+      if (op.onAction) ({ from, to: b, note } = cutOnAction(tl, words(), from, b));
+      const removed = cutTimeline(tl, from, b);
+      return `cut ${r2(removed)}s${note}`;
     }
     case 'delete': {
       const ws = words();
@@ -574,16 +647,36 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
     }
     case 'direct':
       throw new FrameError('E_INPUT', 'direct is expanded by the engine (it reads the voice level)', 'run it through edit: "direct story-explainer"');
+    case 'match':
+      throw new FrameError('E_INPUT', 'match is expanded by the engine (it measures the footage)', 'run it through edit: "match all"');
+    case 'story': {
+      if (!op.labels) throw new FrameError('E_INPUT', 'story is expanded by the engine (it numbers the sentences)', 'run it through edit: "story problem-solution 1=hook 2-3=problem"');
+      const labels = op.labels as { src: string; s: number; e: number; role: string }[];
+      tl.meta = { ...tl.meta, story: { ...(op.structure ? { structure: op.structure } : {}), labels } };
+      return `story ${labels.length} labels${op.structure ? ` (${String(op.structure)})` : ''}`;
+    }
+    case 'motion': {
+      if (!op.set) throw new FrameError('E_INPUT', 'motion is expanded by the engine (it checks each movement against the footage)', 'run it through edit: "motion v1 12.4=point@0.62,0.40 20.2=impact"');
+      const set = op.set as StoredMotion;
+      if (!Array.isArray(set.events) || !Array.isArray(set.tracks)) throw new FrameError('E_INPUT', 'motion set needs events and tracks');
+      tl.meta = { ...tl.meta, motion: set };
+      return `motion ${set.events.length} events, ${set.tracks.length} tracks`;
+    }
     case 'visuals':
       throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');
     case 'strip': {
       const tag = op.tag as string;
+      const only = op.clip as string | undefined, kind = op.kind as string | undefined;
+      if (only) findClip(tl, only);
       let fx = 0, tr = 0;
       for (const c of tl.clips) {
-        const keep = (c.fx ?? []).filter((f) => (f as { tag?: string }).tag !== tag);
+        if (only && c.id !== only) continue;
+        const keep = (c.fx ?? []).filter((f) => (f as { tag?: string }).tag !== tag || (kind !== undefined && f.type !== kind));
         fx += (c.fx?.length ?? 0) - keep.length;
         if (keep.length) c.fx = keep; else delete c.fx;
       }
+      // Narrowed to a clip or an effect kind, the strip removes effects only.
+      if (only || kind) return `strip ${tag}${only ? ` on ${only}` : ''}${kind ? ` (${kind})` : ''}: ${fx} effects`;
       for (let i = tl.clips.length - 1; i > 0; i--) if (tl.clips[i]!.trans?.tag === tag) { revertTransition(tl, i); tr++; }
       const sfx = tl.sfx.length;
       tl.sfx = tl.sfx.filter((s) => s.tag !== tag);
@@ -954,7 +1047,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         delete tl.music;
         return 'music off';
       }
-      if (!op.src) throw new FrameError('E_INPUT', 'music needs src (audio asset id) or off:true');
+      if (!op.src) throw new FrameError('E_INPUT', 'music needs src (audio asset id), mood (a synthesized bed) or off:true');
       needAsset(ctx, op.src as string, ['audio', 'video']);
       tl.music = {
         src: op.src as string,
@@ -1051,9 +1144,12 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       if (!hit) throw new FrameError('E_RANGE', `no clip at ${r2(at)}s`);
       const c = hit.p.clip;
       const idx = tl.clips.indexOf(c);
-      const splitSrc = Math.max(c.in + 1 / tl.settings.fps, Math.min(c.out - 1 / tl.settings.fps, hit.srcT));
       const frameDur = 1 / tl.settings.fps;
-      const fClip = newClip(tl, c.src, splitSrc, Math.min(c.out, splitSrc + frameDur), {
+      // In the last two frames of the reel, a freeze holds the last frame after the clip: splitting there would leave a
+      // frame or two of motion after the still, a flash.
+      const atEnd = idx === tl.clips.length - 1 && (c.out - hit.srcT) / (c.speed || 1) <= 2.5 * frameDur + 1e-4;
+      const splitSrc = atEnd ? c.out : Math.max(c.in + 1 / tl.settings.fps, Math.min(c.out - 1 / tl.settings.fps, hit.srcT));
+      const fClip = newClip(tl, c.src, atEnd ? c.out - frameDur : splitSrc, atEnd ? c.out : Math.min(c.out, splitSrc + frameDur), {
         fit: c.fit, cx: c.cx, cy: c.cy, base: c.base, freeze: op.d as number, mute: true,
       });
       if (splitSrc > c.in + 1e-4 && splitSrc < c.out - 1e-4) {
@@ -1196,7 +1292,7 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
         if (w.at < at) kept.push({ ...w, until: at });
         if (w.until > until) kept.push({ ...w, at: until });
       }
-      if (op.kind === 'split') kept.push({ at, until, kind: 'split', shift: op.shift as number, ease: op.ease as number });
+      if (op.kind === 'split') kept.push({ at, until, kind: 'split', shift: op.shift as number, ease: op.ease as number, ...(typeof op.zoom === 'number' && op.zoom > 1 && { zoom: op.zoom }) });
       kept.sort((a, b) => a.at - b.at);
       if (kept.length) tl.layout = kept;
       else delete tl.layout;

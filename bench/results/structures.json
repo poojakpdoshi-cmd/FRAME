@@ -1,0 +1,378 @@
+{
+  "reader": {
+    "sentences": 48,
+    "labelled": 30,
+    "correct": 24,
+    "coverage": 0.63,
+    "accuracy": 0.8,
+    "byLayer": {
+      "signal": {
+        "n": 8,
+        "correct": 8
+      },
+      "lexicon": {
+        "n": 22,
+        "correct": 16
+      }
+    }
+  },
+  "pick": {
+    "cases": 8,
+    "fromGoldRoles": 8,
+    "fromReader": 4
+  },
+  "checks": {
+    "faults": 16,
+    "caught": 16,
+    "recall": 1,
+    "clean": 8,
+    "falseAlarms": 0
+  },
+  "results": [
+    {
+      "id": "en-problem-solution",
+      "lang": "en",
+      "reading": "en",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "problem -> -",
+        "stakes -> problem",
+        "reveal -> -",
+        "solution -> -",
+        "proof",
+        "cta"
+      ],
+      "pick": {
+        "gold": "problem-solution",
+        "fromGoldRoles": "problem-solution",
+        "fromReader": "problem-solution"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no reveal",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "en-listicle",
+      "lang": "en",
+      "reading": "en",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "promise -> -",
+        "step",
+        "step",
+        "step",
+        "result -> -",
+        "cta"
+      ],
+      "pick": {
+        "gold": "listicle",
+        "fromGoldRoles": "listicle",
+        "fromReader": "listicle"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no step",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "en-story",
+      "lang": "en",
+      "reading": "en",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "context -> -",
+        "turn -> cta",
+        "turn -> comparison",
+        "result -> -",
+        "lesson",
+        "cta"
+      ],
+      "pick": {
+        "gold": "story",
+        "fromGoldRoles": "story",
+        "fromReader": "hot-take"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no lesson",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "en-myth-bust",
+      "lang": "en",
+      "reading": "en",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "context -> -",
+        "turn -> stakes",
+        "proof",
+        "lesson -> demo",
+        "cta"
+      ],
+      "pick": {
+        "gold": "myth-bust",
+        "fromGoldRoles": "myth-bust",
+        "fromReader": "problem-solution"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no lesson",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "en-hot-take",
+      "lang": "en",
+      "reading": "en",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "example -> -",
+        "problem -> -",
+        "objection -> -",
+        "lesson -> turn",
+        "cta -> -"
+      ],
+      "pick": {
+        "gold": "hot-take",
+        "fromGoldRoles": "hot-take",
+        "fromReader": "myth-bust"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no lesson",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "hi-problem-solution",
+      "lang": "hi",
+      "reading": "hi",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "problem -> -",
+        "reveal",
+        "proof",
+        "cta"
+      ],
+      "pick": {
+        "gold": "problem-solution",
+        "fromGoldRoles": "problem-solution",
+        "fromReader": "problem-solution"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no reveal",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "hinglish-listicle",
+      "lang": "hi",
+      "reading": "hinglish",
+      "lexicon": true,
+      "roles": [
+        "hook",
+        "step",
+        "step",
+        "step -> -",
+        "cta"
+      ],
+      "pick": {
+        "gold": "listicle",
+        "fromGoldRoles": "listicle",
+        "fromReader": "listicle"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no step",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat",
+            "cta-not-at-end"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "es-problem-solution",
+      "lang": "es",
+      "reading": "es",
+      "lexicon": false,
+      "roles": [
+        "hook",
+        "problem -> -",
+        "reveal -> -",
+        "proof -> -",
+        "cta -> -"
+      ],
+      "pick": {
+        "gold": "problem-solution",
+        "fromGoldRoles": "problem-solution",
+        "fromReader": "listicle"
+      },
+      "checks": [
+        {
+          "variant": "as is",
+          "expect": "none",
+          "got": [],
+          "pass": true
+        },
+        {
+          "variant": "no reveal",
+          "expect": "missing-beat",
+          "got": [
+            "missing-beat"
+          ],
+          "pass": true
+        },
+        {
+          "variant": "ask after the hook",
+          "expect": "cta-not-at-end|beat-early|beat-order",
+          "got": [
+            "beat-order"
+          ],
+          "pass": true
+        }
+      ]
+    }
+  ]
+}

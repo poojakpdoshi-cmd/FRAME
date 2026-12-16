@@ -20,7 +20,7 @@ test('production: run, revise incrementally, cancel and resume', { timeout: 400_
     const src = path.join(dir, 'talk.mp4');
     await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=14', '-f', 'lavfi', '-i', "sine=frequency=300:sample_rate=48000:duration=14,volume='if(between(t,4,6)+between(t,9,10.5),0,1)':eval=frame", '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src] });
     await api.importMedia(ctx, { paths: [src] });
-    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.3 }));
+    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.2 + 0.03 * ((i * 7) % 4) }));
     const words = [...w('Our revenue grew 40 percent this year.', 0.2), ...w('First we hired, then we trained, and finally we shipped.', 6.3), ...w('Thanks for watching.', 11)];
     const truth = path.join(dir, 'words.json'); await writeFile(truth, JSON.stringify({ words }));
     await api.transcribe(ctx, { asset: 'v1', file: truth });

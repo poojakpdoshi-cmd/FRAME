@@ -15,6 +15,7 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { runBinary } from './exec.ts';
+import { PICTURE_CLOCK } from './ffmpeg.ts';
 
 export const AUDIO_INTEL_SR = 48000;
 const FFT_N = 1024;
@@ -177,7 +178,7 @@ export async function decodePcm48(ffmpeg: string, file: string, opts: { channels
   const args = ['-v', 'error'];
   if (opts.start !== undefined && opts.start > 0) args.push('-ss', String(opts.start));
   if (opts.duration !== undefined && opts.duration > 0) args.push('-t', String(opts.duration));
-  args.push('-i', file, '-vn', '-ac', String(ch), '-ar', String(AUDIO_INTEL_SR), '-f', 'f32le', '-');
+  args.push('-i', file, '-vn', '-af', PICTURE_CLOCK, '-ac', String(ch), '-ar', String(AUDIO_INTEL_SR), '-f', 'f32le', '-');
   const maxSecs = opts.duration ?? 1800;
   const raw = await runBinary(ffmpeg, args, { maxBytes: Math.ceil(AUDIO_INTEL_SR * ch * 4 * (maxSecs + 2)) + 1024, signal: opts.signal });
   const totalSamples = Math.floor(raw.length / (4 * ch));

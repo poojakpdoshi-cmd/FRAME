@@ -4,7 +4,8 @@
  * Microsoft Edge (preinstalled on Windows). Set FRAME_CHROME to choose a binary.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { FrameError } from '../../core/src/errors.ts';
@@ -59,6 +60,7 @@ export class ChromePage {
     if (opts.signal?.aborted) throw new FrameError('E_CANCELLED', 'browser launch cancelled');
     const bin = findChrome();
     if (!bin) throw new FrameError('E_ENGINE_MISSING', 'no Chromium-based browser found for the web compositor', 'install Chrome/Edge or set FRAME_CHROME; or use captions engine "ass"');
+    sweepStaleProfiles();
     const p = new ChromePage();
     p.userDir = mkdtempSync(path.join(os.tmpdir(), 'frame-chrome-'));
     const args = [
@@ -124,7 +126,7 @@ export class ChromePage {
       };
       return p;
     } catch (e) {
-      p.close();
+      await p.close();
       throw e;
     }
   }
@@ -182,21 +184,44 @@ export class ChromePage {
     return Buffer.from(r.data, 'base64');
   }
 
-  close(): void {
+  /**
+   * Stop the browser and remove its profile folder. The browser holds files in that folder for a moment after it is
+   * killed (on Windows, removing it at once failed and left a frame-chrome-* folder behind after every capture), so the
+   * folder is removed once the process has exited, retrying while files are still locked. Resolves when it is gone.
+   */
+  close(): Promise<void> {
     try {
       this.ws?.close();
     } catch {
       /* ignore */
     }
+    const proc = this.proc, dir = this.userDir;
     try {
-      this.proc?.kill('SIGKILL');
+      proc?.kill('SIGKILL');
     } catch {
       /* ignore */
     }
-    try {
-      if (this.userDir) rmSync(this.userDir, { recursive: true, force: true });
-    } catch {
-      /* chrome may still hold files briefly */
-    }
+    if (!dir) return Promise.resolve();
+    this.userDir = '';
+    const exited = !proc || proc.exitCode !== null || proc.signalCode !== null
+      ? Promise.resolve()
+      : new Promise<void>((r) => { proc.once('exit', () => r()); proc.once('error', () => r()); setTimeout(r, 5000).unref(); });
+    return exited.then(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })).catch(() => undefined);
   }
+}
+
+let swept = false;
+/** Remove profile folders that earlier runs left behind (a crash, or a kill before close). Once per process, a day old or more. */
+function sweepStaleProfiles(): void {
+  if (swept) return;
+  swept = true;
+  void (async () => {
+    const base = os.tmpdir();
+    for (const n of await readdir(base).catch(() => [] as string[])) {
+      if (!n.startsWith('frame-chrome-')) continue;
+      const p = path.join(base, n);
+      const st = await stat(p).catch(() => undefined);
+      if (st?.isDirectory() && Date.now() - st.mtimeMs > 86_400_000) await rm(p, { recursive: true, force: true }).catch(() => undefined);
+    }
+  })();
 }

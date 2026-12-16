@@ -53,6 +53,10 @@ Different footage is cut by different things. Decide which, and build the struct
 | Long form, 16:9 (talks, podcasts, documentary) | Chapters | A cold open, then structure the viewer can navigate; a lower third only where a name or term is new; cutaways when a single shot has run long and the content allows |
 | Ad or brand spot | The single promise | One idea, shown, then named; the brand arrives as a payoff, not a stamp |
 
+**Structure before picture.** For speech, do the paper edit first: `video_inspect {what:"sentences"}`, label the
+roles in one `story` op (any language), and fix what the fit reports missing. See `edit-structures`; `video_inspect
+{what:"next"}` shows where the edit stands in this method.
+
 Snap cut points to frames (`Math.round(t * fps) / fps`) so scenes and caption ranges line up with real frames.
 
 ## 4. One design system per edit
