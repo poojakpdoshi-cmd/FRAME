@@ -1,0 +1,69 @@
+{
+  "note": "Gold story roles, written by hand before the first run and frozen: do not edit a label to match FRAME's output. Each case is one short talking-head reel; words are timed at 0.3 s each with a 0.7 s pause between sentences.",
+  "cases": [
+    { "id": "en-problem-solution", "lang": "en", "genre": "talking-head", "structure": "problem-solution", "sentences": [
+      ["Why does your AI agent forget everything you told it yesterday?", "hook"],
+      ["Every new chat starts from zero, and you pay for the same tokens again.", "problem"],
+      ["That gets expensive fast when your team runs hundreds of sessions a day.", "stakes"],
+      ["So we built Recall, a memory layer for agents.", "reveal"],
+      ["It stores what matters and loads only what the task needs.", "solution"],
+      ["In our tests it cut token costs by 36 percent.", "proof"],
+      ["Follow for the full setup guide.", "cta"]
+    ] },
+    { "id": "en-listicle", "lang": "en", "genre": "talking-head", "structure": "listicle", "sentences": [
+      ["Three free tools that will save you hours of editing.", "hook"],
+      ["Here they are, in the order I use them.", "promise"],
+      ["First, a transcript editor that cuts video by deleting words.", "step"],
+      ["Second, an auto-captioner that matches your brand font.", "step"],
+      ["Third, a loudness meter so every reel sounds the same.", "step"],
+      ["Together they took my edit time from two hours to twenty minutes.", "result"],
+      ["Save this so you have the list later.", "cta"]
+    ] },
+    { "id": "en-story", "lang": "en", "genre": "talking-head", "structure": "story", "sentences": [
+      ["Last year I almost quit making videos.", "hook"],
+      ["I was posting every day and nobody was watching.", "context"],
+      ["Then one comment changed everything.", "turn"],
+      ["Someone asked me to explain my process instead of the result.", "turn"],
+      ["That video got more views than the previous fifty combined.", "result"],
+      ["The lesson is simple: show people how, not just what.", "lesson"],
+      ["Follow along for more behind the scenes.", "cta"]
+    ] },
+    { "id": "en-myth-bust", "lang": "en", "genre": "talking-head", "structure": "myth-bust", "sentences": [
+      ["Posting every day will not grow your account.", "hook"],
+      ["Most creators believe the algorithm rewards volume.", "context"],
+      ["But the data says otherwise.", "turn"],
+      ["Accounts that posted three times a week grew 20 percent faster in one study.", "proof"],
+      ["What matters is whether people watch to the end.", "lesson"],
+      ["Share this with someone who is burning out.", "cta"]
+    ] },
+    { "id": "en-hot-take", "lang": "en", "genre": "talking-head", "structure": "hot-take", "sentences": [
+      ["AI editing tools are making videos worse.", "hook"],
+      ["Every reel now has the same captions, the same zooms and the same sound effects.", "example"],
+      ["Viewers scroll past anything that looks like a template.", "problem"],
+      ["Sure, they save time, and that matters for small teams.", "objection"],
+      ["But the edits that win are still the ones made with taste.", "lesson"],
+      ["Tell me in the comments if you agree.", "cta"]
+    ] },
+    { "id": "hi-problem-solution", "lang": "hi", "genre": "talking-head", "structure": "problem-solution", "sentences": [
+      ["क्या आपका AI एजेंट सब कुछ भूल जाता है?", "hook"],
+      ["हर नई बातचीत शून्य से शुरू होती है और आप फिर से पैसे देते हैं।", "problem"],
+      ["पेश है Recall, आपके एजेंट की याद।", "reveal"],
+      ["हमारे टेस्ट में इससे खर्च 36 प्रतिशत कम हुआ।", "proof"],
+      ["ऐसे और वीडियो के लिए फॉलो करें।", "cta"]
+    ] },
+    { "id": "hinglish-listicle", "lang": "hi", "genre": "talking-head", "structure": "listicle", "sentences": [
+      ["Teen tools jo aapka editing time aadha kar denge.", "hook"],
+      ["Pehla, ek transcript editor jo words delete karke video cut karta hai.", "step"],
+      ["Doosra, ek captions tool jo aapke brand font use karta hai.", "step"],
+      ["Teesra, ek loudness meter taaki har reel same sound kare.", "step"],
+      ["Isko save karo aur baad mein dekho.", "cta"]
+    ] },
+    { "id": "es-problem-solution", "lang": "es", "genre": "talking-head", "structure": "problem-solution", "sentences": [
+      ["¿Por qué tu agente de IA lo olvida todo?", "hook"],
+      ["Cada conversación empieza de cero y pagas los mismos tokens otra vez.", "problem"],
+      ["Por eso creamos Recall, una memoria para agentes.", "reveal"],
+      ["En nuestras pruebas redujo el costo un 36 por ciento.", "proof"],
+      ["Sígueme para ver la guía completa.", "cta"]
+    ] }
+  ]
+}

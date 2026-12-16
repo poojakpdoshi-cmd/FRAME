@@ -12,6 +12,8 @@
  *  - cta       the call to action ("follow", "comment", "save").
  * Deterministic and explainable: every moment carries its evidence. Effects are chosen elsewhere (direct.ts).
  */
+import { cue, lexicon, stopWords } from '../../speech/src/lexicon.ts';
+
 export type MomentKind = 'hook' | 'topic' | 'number' | 'contrast' | 'claim' | 'stress' | 'cta';
 export const MOMENT_KINDS: readonly MomentKind[] = ['hook', 'topic', 'number', 'contrast', 'claim', 'stress', 'cta'];
 export interface Moment { kind: MomentKind; t: number; end: number; word: string; strength: number; why: string }
@@ -22,23 +24,29 @@ export interface MomentInput {
   level?: (k: number) => number | undefined;
   /** The style's key terms (product names and the like): stressed at a lower bar. */
   keyTerms?: string[];
+  /** The speech's language (a lexicon id: 'en', 'hi', 'hinglish'…); English when absent or without a lexicon. */
+  lang?: string;
 }
 
-const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}%']+/gu, '');
+const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}%']+/gu, '');
 const r2 = (x: number) => Math.round(x * 100) / 100;
-const NUM_WORD = /^(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|hundred|thousand|million|billion|half|double|triple|twice)$/;
-const ENUMERATOR = /^(first|second|third|fourth|fifth|next|finally|lastly)$/;
-const REVEAL = /\b(i (developed|built|made|created|launched)|introducing|meet|here's (how|why|the)|the (solution|answer|fix|trick) is)\b/;
-const CONCLUSION = /^(so|that's why|which means|now) /;
-const TURN = /^(but|however|instead|although|yet)$/;
-const CLAIM = /^(never|always|best|worst|only|nobody|everyone|trash|impossible|guaranteed|biggest|fastest|free|secret|mistake|wrong)$/;
-const CTA = /^(follow|subscribe|comment|share|save|download|dm)$/;
-const STOP = new Set('the a an and or but so to of in on at it is are was were be been this that these those i you he she we they me my your our their his her them us do does did have has had not no can could will would should just very really also about into over than too there here what which who when where why how all any some more most such own same other each both up down out off then only'.split(' '));
+/** The language's cues (English: the patterns FRAME has always used, kept verbatim in lexicons/en.json). */
+function cues(lang: string | undefined) {
+  const L = lexicon(lang) ? lang : 'en';
+  const never = /$^/;
+  return {
+    NUM_WORD: cue(L, 'word.number', 'word') ?? never, ENUMERATOR: cue(L, 'word.enumerator', 'word') ?? never,
+    REVEAL: cue(L, 'reveal.moment') ?? never, CONCLUSION: cue(L, 'conclusion', 'lead') ?? never,
+    TURN: cue(L, 'word.turn', 'word') ?? never, CLAIM: cue(L, 'word.claim', 'word') ?? never, CTA: cue(L, 'word.cta', 'word') ?? never,
+    STOP: stopWords(L),
+  };
+}
 const quote = (ws: { w: string }[], from: number, n = 6) => ws.slice(from, from + n).map((w) => w.w).join(' ') + (ws.length > from + n ? '…' : '');
 
 export function findMoments(i: MomentInput): Moment[] {
   const ws = i.words;
   if (!ws.length) return [];
+  const { NUM_WORD, ENUMERATOR, REVEAL, CONCLUSION, TURN, CLAIM, CTA, STOP } = cues(i.lang);
   const out: Moment[] = [];
   const add = (kind: MomentKind, k: number, strength: number, why: string, endK = k) =>
     out.push({ kind, t: r2(ws[k]!.s), end: r2(ws[endK]!.e), word: ws[k]!.w.replace(/[.,!?;:"]+$/, ''), strength: r2(Math.min(1, Math.max(0.05, strength))), why });
@@ -48,7 +56,7 @@ export function findMoments(i: MomentInput): Moment[] {
   let s0 = 0;
   ws.forEach((w, k) => {
     const nx = ws[k + 1];
-    if (/[.!?]$/.test(w.w) || !nx || nx.s - w.e >= 0.6) { sents.push([s0, k]); s0 = k + 1; }
+    if (/[.!?।॥؟。！？]$/.test(w.w) || !nx || nx.s - w.e >= 0.6) { sents.push([s0, k]); s0 = k + 1; }
   });
 
   add('hook', 0, 1, `opening line: "${quote(ws, 0)}"`, sents[0]![1]);
@@ -70,7 +78,7 @@ export function findMoments(i: MomentInput): Moment[] {
     const x = norm(w.w);
     if (!x) return;
     if (/\d/.test(x) || NUM_WORD.test(x)) add('number', k, 0.8, `figure "${w.w.replace(/[.,!?]+$/, '')}"`);
-    const clauseStart = k === 0 || /[,;:.!?]$/.test(ws[k - 1]!.w) || sents.some(([a]) => a === k);
+    const clauseStart = k === 0 || /[,;:.!?।॥؟。！？]$/.test(ws[k - 1]!.w) || sents.some(([a]) => a === k);
     if (TURN.test(x) && clauseStart) add('contrast', k, 0.6, `turn: "${quote(ws, k, 5)}"`);
     if (CLAIM.test(x)) add('claim', k, 0.6, `strong claim "${w.w.replace(/[.,!?]+$/, '')}"`);
     // One call to action per sentence: "follow me and comment" is one ask.

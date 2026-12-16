@@ -22,6 +22,17 @@
     "tools": ["video_transcribe", "video_inspect", "video_edit", "video_render", "video_plan"]
   },
   {
+    "slug": "edit-structures",
+    "category": "pipeline",
+    "title": "Edit Structures: the Paper Edit",
+    "summary": "Read the cut as numbered sentences in any language, label each with a story role, choose a structure from the library, and let the self-check hold the cut to it.",
+    "triggers": ["structure", "paper edit", "story", "beats", "hook", "problem solution", "listicle", "myth", "hot take", "roles", "sentences", "any language", "hindi", "hinglish", "rhythm", "metronomic", "call to action"],
+    "genres": ["informative", "educational", "product", "vlog", "commercial"],
+    "stages": ["brief", "strategy", "roughcut", "inspect"],
+    "beats": [],
+    "tools": ["video_inspect", "video_edit"]
+  },
+  {
     "slug": "token-optimization",
     "category": "pipeline",
     "title": "Token Optimization & Selective Context",

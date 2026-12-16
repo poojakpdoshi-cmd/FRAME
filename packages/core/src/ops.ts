@@ -140,6 +140,10 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
    *  that plays longest); `max`: the most a take is enlarged to match. */
   match: obj({ op: str(), what: oneOf(['all', 'look', 'framing'] as const).default('all'), ref: str({ min: 1 }).optional(), max: num({ min: 1, max: 1.4 }).default(1.2) }),
   direct: obj({ op: str(), style: str({ min: 1 }), perMin: num({ min: 0, max: 60 }).optional(), minGap: num({ min: 0.3, max: 10 }).optional() }),
+  /** The paper edit: what each sentence does in the story ("1=hook 2-3=problem 7=cut"), against a structure from the
+   *  library. Expanded by the engine into `labels` anchored to the source words (they survive later cuts) plus cuts. */
+  story: obj({ op: str(), structure: str({ min: 1 }).optional(), roles: record(str({ min: 1 })).optional(),
+    labels: arr(obj({ src: str({ min: 1 }), s: num({ min: 0 }), e: num({ min: 0 }), role: str({ min: 1 }) }), { max: 2000 }).optional() }),
   /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
   visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional(),
     /** Pictures of the product (imported image assets): the reveal and the talk about the product show them. */
@@ -290,6 +294,7 @@ const POSITIONAL: Record<string, string[]> = {
   cut: ['from', 'to'],
   direct: ['style'],
   visuals: ['style'],
+  story: ['structure'],
   match: ['what'],
   strip: ['tag'],
   delete: ['text'],
@@ -603,6 +608,12 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       throw new FrameError('E_INPUT', 'direct is expanded by the engine (it reads the voice level)', 'run it through edit: "direct story-explainer"');
     case 'match':
       throw new FrameError('E_INPUT', 'match is expanded by the engine (it measures the footage)', 'run it through edit: "match all"');
+    case 'story': {
+      if (!op.labels) throw new FrameError('E_INPUT', 'story is expanded by the engine (it numbers the sentences)', 'run it through edit: "story problem-solution 1=hook 2-3=problem"');
+      const labels = op.labels as { src: string; s: number; e: number; role: string }[];
+      tl.meta = { ...tl.meta, story: { ...(op.structure ? { structure: op.structure } : {}), labels } };
+      return `story ${labels.length} labels${op.structure ? ` (${String(op.structure)})` : ''}`;
+    }
     case 'visuals':
       throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');
     case 'strip': {

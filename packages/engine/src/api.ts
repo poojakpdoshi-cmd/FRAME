@@ -71,6 +71,11 @@ import {
   type TakeEdge,
 } from '../../core/src/index.ts';
 import { findMoments } from '../../story/src/moments.ts';
+import { expandStory, labelsBySentence, parseStoryString, storedStory } from './story-labels.ts';
+import { readingLang } from '../../speech/src/lexicon.ts';
+import { readStory, sentenceTable } from '../../story/src/story-read.ts';
+import { chooseStructure, fitStructure, type StructureFit } from '../../story/src/structure.ts';
+import { GENRES as STRUCTURE_GENRES, loadStructure, loadStructures } from '../../story/src/structures.ts';
 import { planDirection } from '../../story/src/direct.ts';
 import { maxCameraScale } from '../../story/src/camera.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
@@ -88,6 +93,7 @@ import { planTimeline } from '../../story/src/planner.ts';
 import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
 import { judge, settleFindings, cutFindings, dropoutFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { rhythmFindings, structureFindings } from '../../render/src/craft-checks.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
@@ -314,6 +320,16 @@ export async function reference(ctx: Ctx, inp: { asset: string; style?: boolean 
 async function loadTranscript(p: Project, a: Asset): Promise<Transcript | undefined> {
   if (!a.tr) return undefined;
   return onPictureClock(await readJsonOr<Transcript | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined), a);
+}
+
+/** The language the takes were transcribed in (the first that names one), for the story reader's lexicon. */
+async function spokenLang(p: Project, srcs: string[]): Promise<string | undefined> {
+  for (const id of srcs) {
+    const a = await p.asset(id).catch(() => undefined);
+    const tr = a && await loadTranscript(p, a);
+    if (tr?.lang && tr.lang !== 'und') return tr.lang;
+  }
+  return undefined;
 }
 
 const leads = new Map<string, number>();
@@ -919,7 +935,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         const a = Math.max(0, Math.floor(sw.s / env.hop)), b = Math.min(env.db.length, Math.ceil(sw.e / env.hop));
         return b > a ? Math.max(...env.db.slice(a, b)) : undefined;
       };
-      const moments = findMoments({ words, level, ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
+      const moments = findMoments({ words, level, lang: readingLang(words, await spokenLang(p, srcs)), ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
       const meta = new Map((await p.assets()).map((x) => [x.id, x]));
       const maxScale = Math.min(...srcs.map((s) => maxCameraScale(meta.get(s) ?? {}, draft.settings)));
       const handleDur = (id: string) => (c.assets[id]?.kind === 'image' ? Infinity : c.assets[id]?.dur ?? Infinity);
@@ -932,6 +948,16 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       const kinds = Object.entries(moments.reduce<Record<string, number>>((a, m) => ({ ...a, [m.kind]: (a[m.kind] ?? 0) + 1 }), {})).map(([k, n]) => `${k} ${n}`).join(', ');
       directNotes.push(`direct ${pack.id}: ${plan.placements.length} effects on ${moments.length} moments (${kinds}; max scale ${maxScale})`, ...plan.placements.map((x) => `  ${x.t}s ${x.moment} "${x.word}": ${x.effect} - ${x.why}`), ...plan.notes);
       return plan.ops;
+    };
+    // `story`: number the sentences of the cut so far and anchor their roles to the source words.
+    const expandStoryOp = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const placedS = layout(draft);
+      const srcs = [...new Set(draft.clips.map((x) => x.src))];
+      Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
+      const r = expandStory(o, timelineWords(draft, c.transcripts, placedS), c.transcripts, storedStory(draft));
+      directNotes.push(r.note);
+      return r.ops;
     };
     // `visuals`: read what is said in the cut so far and decide the panels, the split/full layout and the captions.
     // Product pictures must be imported images; their width/height place a cursor on them.
@@ -1083,6 +1109,8 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       })();
       for (const raw of rawList) {
         const asDirect = typeof raw === 'string' && raw.trim().split(' ')[0] === 'direct' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'direct' ? raw as Record<string, unknown> : undefined;
+        const asStory = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'story' ? parseStoryString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'story' && !(raw as { labels?: unknown }).labels ? raw as Record<string, unknown> : undefined;
+        if (asStory) { out.push(...await expandStoryOp(asStory, out)); continue; }
         if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
         const asVisuals = typeof raw === 'string' && raw.trim().split(' ')[0] === 'visuals' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'visuals' ? raw as Record<string, unknown> : undefined;
         if (asVisuals) { out.push(...await expandVisuals(asVisuals, out)); continue; }
@@ -1559,10 +1587,24 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   try { pack = style ? loadStylePack(style) : undefined; } catch { pack = undefined; }
   const edges = await edgesFor(p, tl.clips.map((c) => c.src));
   const placedC = layout(tl);
-  const cutWords = timelineWords(tl, await transcriptsFor(p, [...new Set(tl.clips.map((c) => c.src))]), placedC);
+  const cutSrcs = [...new Set(tl.clips.map((c) => c.src))];
+  const cutTrs = await transcriptsFor(p, cutSrcs);
+  const cutWords = timelineWords(tl, cutTrs, placedC);
   const renderedFile = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file').catch(() => undefined) : found;
   const heard = renderedFile ? await audioEnvelope((await ffmpegInfo()).ffmpeg, renderedFile, 0.02).catch(() => undefined) : undefined;
   const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords), ...(heard ? dropoutFindings(heard, 0.02) : [])];
+  // Once the editor has chosen a structure (the story op), the paper edit is checked against it, and the cut's rhythm.
+  const story = storedStory(tl);
+  if (story?.structure && cutWords.length) {
+    let structure: ReturnType<typeof loadStructure> | undefined;
+    try { structure = loadStructure(story.structure); } catch { structure = undefined; }
+    if (structure) {
+      const lang = await spokenLang(p, cutSrcs);
+      const read = readStory({ words: cutWords, lang, labels: labelsBySentence(cutWords, cutTrs, story) });
+      const dur = Math.max(0, ...placedC.map((x) => x.start + x.dur));
+      findings.push(...structureFindings(fitStructure(read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role })), structure, dur)), ...rhythmFindings(tl, structure.rhythm));
+    }
+  }
   // A defect inside a panel FRAME planned (`visuals`) is fixed by planning the panels again with the same op:
   // the planner fits and colours them for this machine and these words.
   // A product screenshot too small to read is planned again showing less of it: its crop narrowed to what reads on a
@@ -1583,7 +1625,55 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   return { ...out, fixed: { rev: applied.rev, ops: v.fixOps }, hint: 'render the new revision, then check it' };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fix?: boolean; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+/**
+ * The editing method as gates (the order the approved sessions worked in): which stages are done, the evidence, and the
+ * one command to run next. Cheap: it reads the project, it measures nothing.
+ */
+async function nextInspect(p: Awaited<ReturnType<typeof openProject>>): Promise<Record<string, unknown>> {
+  const stages: { stage: string; done: boolean; evidence: string; next: string; optional?: true }[] = [];
+  const add = (stage: string, done: boolean, evidence: string, next: string, optional?: true) => stages.push({ stage, done, evidence, next, ...(optional && { optional }) });
+  const assets = await p.assets();
+  const videos = assets.filter((a) => a.kind === 'video');
+  add('footage', videos.length > 0, `${videos.length} video asset(s)`, 'video_import {paths}');
+  const head = (await p.manifest()).head;
+  const tl = head > 0 ? await p.timeline(head) : undefined;
+  const used = tl ? [...new Set(tl.clips.map((c) => c.src))] : videos.map((a) => a.id);
+  const untranscribed: string[] = [];
+  let lang: string | undefined;
+  for (const id of used) {
+    const a = assets.find((x) => x.id === id);
+    if (!a || a.kind !== 'video' || !a.audio) continue;
+    const tr = await loadTranscript(p, a);
+    if (!tr) untranscribed.push(id); else lang ??= tr.lang;
+  }
+  add('words', used.length > 0 && !untranscribed.length, untranscribed.length ? `no transcript: ${untranscribed.join(', ')}` : `transcribed${lang ? ` (${lang})` : ''}`, `video_transcribe {asset:"${untranscribed[0] ?? videos[0]?.id ?? 'v1'}"} and read the words`);
+  add('cut', !!tl?.clips.length, tl ? `rev ${head}: ${tl.clips.length} clip(s)` : 'no timeline', 'video_plan {template|script} or video_edit {ops:["keep v1 ..."]}');
+  const story = tl ? storedStory(tl) : undefined;
+  let paper = 'no structure chosen';
+  let paperDone = false;
+  if (tl && story?.structure) {
+    const trs = await transcriptsFor(p, used);
+    const placed = layout(tl);
+    const words = timelineWords(tl, trs, placed);
+    const read = readStory({ words, lang, labels: labelsBySentence(words, trs, story) });
+    const fit = fitStructure(read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role })), loadStructure(story.structure), Math.max(0, ...placed.map((x) => x.start + x.dur)));
+    paperDone = !fit.missing.length;
+    paper = `${story.structure}: ${story.labels.length} label(s), fit ${fit.score}${fit.missing.length ? `, missing ${fit.missing.join(', ')}` : ''}`;
+  }
+  add('paper edit', paperDone, paper, 'video_inspect {what:"sentences"}, then video_edit {ops:["story <structure> 1=hook 2-3=problem 7=cut"]}');
+  const look = tl ? await styleOpOfEdit(p, head) : undefined;
+  add('visuals', !!look, look ? `${String(look.op)} ${String(look.style ?? '')}`.trim() : 'no visuals or direct op', 'video_edit {ops:["visuals <style>"]} (or "direct <style>")', true);
+  const sheet = path.join(p.root, '.tmep', 'review', `frames-r${head}`, 'phone-sheet.png');
+  const reviewed = head > 0 && await exists(sheet);
+  add('review', reviewed, reviewed ? path.relative(p.root, sheet).replace(/\\/g, '/') : `no review sheet for rev ${head}`, 'video_inspect {what:"review"}: look at the sheet and answer its questions');
+  const out = head > 0 ? await lastRender(p, head) : undefined;
+  add('render', !!out, out ? path.relative(p.root, out).replace(/\\/g, '/') : `no full render of rev ${head}`, 'video_render {}');
+  add('check', false, 'run after the render, and after every fix', 'video_inspect {what:"check"}: fix the defects (fix:true where offered), render, check again');
+  const first = stages.find((x) => !x.done && !x.optional) ?? stages.at(-1)!;
+  return { rev: head, stages: stages.map((x) => `${x.done ? 'done' : x.optional ? 'skip' : 'todo'} ${x.stage}: ${x.evidence}`), next: first.next };
+}
+
+export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; structure?: string; fix?: boolean; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -1876,6 +1966,39 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fi
       const r = styleCheck(tl, pack, { lufs, transcripts: await transcriptsFor(p, srcs), envelopes: await envelopesFor(p, srcs) });
       return { ok: r.ok ? 1 : 0, style: pack.id, findings: r.findings };
     }
+    case 'next':
+      return nextInspect(p);
+    case 'sentences': {
+      // The paper edit's table: one numbered line per sentence of the cut, its role (labelled, or read from the language's
+      // cues and signals) and the fit to a structure from the library.
+      const tl = await p.timeline(inp.rev);
+      const placed = layout(tl);
+      const srcs = [...new Set(tl.clips.map((x) => x.src))];
+      const trs = await transcriptsFor(p, srcs);
+      const words = timelineWords(tl, trs, placed);
+      if (!words.length) throw new FrameError('E_NO_TRANSCRIPT', 'the cut has no words', 'transcribe the takes first');
+      const lang = await spokenLang(p, srcs);
+      const stored = storedStory(tl);
+      const read = readStory({ words, lang, labels: labelsBySentence(words, trs, stored) });
+      const dur = Math.max(0, ...placed.map((x) => x.start + x.dur));
+      const units = read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role }));
+      const want = inp.structure ?? stored?.structure;
+      const brief = (f: StructureFit) => ({ id: f.id, score: f.score, missing: f.missing, beats: f.beats.map((b) => `${b.role} ${b.t0.toFixed(1)}-${b.t1.toFixed(1)}`), findings: f.findings.map((x) => `${x.code}: ${x.msg}`) });
+      const fit = want ? { structure: brief(fitStructure(units, loadStructure(want), dur)) } : (() => {
+        const ch = chooseStructure(units, loadStructures(inp.genre && (STRUCTURE_GENRES as readonly string[]).includes(inp.genre) ? inp.genre : 'talking-head'), dur);
+        return { ...(ch.best && { structure: brief(ch.best) }), alternatives: ch.fits.slice(1, 3).map((f) => `${f.id} ${f.score}`), ...(ch.open && { open: 'the best two fit about as well: choose one in the story op' }) };
+      })();
+      const table = sentenceTable(read.sentences), max = inp.max ?? 4000;
+      const lines: string[] = [];
+      let used = 0;
+      for (const l of table) { used += l.length + 1; if (used > max) break; lines.push(l); }
+      return {
+        lang: read.lang, ...(read.lexicon ? {} : { lexicon: 'none: roles come from signals and your labels' }),
+        sentences: lines, ...(lines.length < table.length && { more: table.length - lines.length }),
+        ...fit,
+        hint: 'label in any language: edit "story <structure> 1=hook 2-3=problem 7=cut" (role~0.6 is FRAME\'s reading, (role?) a guess too weak to use)',
+      };
+    }
     case 'qa':
       return qaInspect(ctx, p, inp);
     case 'check':
@@ -1943,7 +2066,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fi
       };
     }
     default:
-      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
+      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|next|timeline|transcript|sentences|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|check|review|compare|footage|brief|library');
   }
 }
 
@@ -2220,7 +2343,7 @@ export function help(
     case 'workflow':
       return {
         start: 'Read frame://skills/directing-an-edit (or skills/directing-an-edit/SKILL.md) first. You are the editor: FRAME measures and renders; you decide and you look.',
-        directed: ['video_import {paths}', 'video_transcribe {asset} and read the words', 'video_inspect {what:"brief", asset, task}', 'decide: point, what not to add, one design system', 'video_plan {script|storyboard|intent} or video_edit {ops}', 'video_render {preview:true}', 'video_inspect {what:"review"}: look at the sheet, answer its questions', 'video_edit fixes -> re-render -> video_inspect {what:"compare"}', 'video_render {}'],
+        directed: ['video_import {paths}', 'video_transcribe {asset} and read the words', 'video_inspect {what:"brief", asset, task}', 'video_inspect {what:"sentences"}: the paper edit. Label it in any language: video_edit {ops:["story <structure> 1=hook 2-3=problem 7=cut"]}', 'decide: point, what not to add, one design system', 'video_plan {script|storyboard|intent} or video_edit {ops}', 'video_render {preview:true}', 'video_inspect {what:"review"}: look at the sheet, answer its questions', 'video_edit fixes -> re-render -> video_inspect {what:"compare"}', 'video_render {}'],
         autoDraft: 'the produce pipeline below makes an automatic draft from genre defaults; treat it as a first pass to direct and revise, not a finished edit',
         steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, until:"strategy"}', 'video_help {topic:"skills", need:"..."}', 'video_plan {mode:"produce", action:"revise", id, understanding?, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}', 'video_plan {mode:"produce", action:"approve", id, name}'],
         directEdit: ['video_plan {template|script|storyboard|intent}', 'video_render {preview:true}', 'video_edit {ops}', 'video_render {}'],
