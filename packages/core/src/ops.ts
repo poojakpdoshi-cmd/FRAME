@@ -35,6 +35,7 @@ import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
 import { settleEdges, type TakeEdge } from './edges.ts';
+import { motionOnTimeline, type StoredMotion } from './motion.ts';
 import {
   FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
   parseKeys, presetKeys, validateMask, validateEffect, validateEase, shiftFx, scaleFx, ease,
@@ -60,7 +61,8 @@ const r3 = (x: number) => Math.round(x * 1000) / 1000;
 export const TRANSITIONS = ['fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'slideup', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown', 'circleopen', 'zoomin', 'radial', 'luma', 'none', ...Object.keys(TRANSITION_PRESETS)] as const;
 
 export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
-  cut: obj({ op: str(), from: anchor, to: anchor.optional() }),
+  /** `onAction`: move the cut by up to 0.3 s onto a recorded movement (motion op) so the action hides the join. */
+  cut: obj({ op: str(), from: anchor, to: anchor.optional(), onAction: bool().optional() }),
   delete: obj({ op: str(), text: str({ min: 1 }).optional(), fillers: bool().optional(), pad: num({ min: 0, max: 0.5 }).default(0.03) }),
   tighten: obj({ op: str(), max: num({ min: 0.05, max: 5 }).default(0.35), pad: num({ min: 0, max: 0.5 }).default(0.08) }),
   clean: obj({ op: str(), maxPause: num({ min: 0.1, max: 3 }).default(0.3), breath: num({ min: 0, max: 0.3 }).default(0.06), retakes: bool().default(true), fillers: bool().default(true), stutters: bool().default(true), ends: bool().default(true), edges: bool().default(true) }),
@@ -144,6 +146,13 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
    *  library. Expanded by the engine into `labels` anchored to the source words (they survive later cuts) plus cuts. */
   story: obj({ op: str(), structure: str({ min: 1 }).optional(), roles: record(str({ min: 1 })).optional(),
     labels: arr(obj({ src: str({ min: 1 }), s: num({ min: 0 }), e: num({ min: 0 }), role: str({ min: 1 }) }), { max: 2000 }).optional() }),
+  /** Movement an agent saw ("motion v1 12.4=point@0.62,0.40 20.2=impact/ball"): source seconds with `src`, else timeline
+   *  seconds. Expanded by the engine, which checks each against the picture and sound, into `set` (stored on the meta). */
+  motion: obj({ op: str(), src: str({ min: 1 }).optional(), by: str({ min: 1, max: 60 }).optional(), clear: bool().optional(),
+    events: arr(obj({ t: num({ min: 0 }), t1: num({ min: 0 }).optional(), kind: str({ min: 1 }), what: str({ min: 1, max: 60 }).optional(), dir: str({ min: 1, max: 20 }).optional(),
+      at: obj({ x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }).optional(), note: str({ max: 200 }).optional() }), { max: 500 }).optional(),
+    tracks: arr(obj({ what: str({ min: 1, max: 60 }), keys: arr(obj({ t: num({ min: 0 }), x: num({ min: 0, max: 1 }), y: num({ min: 0, max: 1 }) }), { min: 2, max: 2000 }) }), { max: 20 }).optional(),
+    set: any().optional() }),
   /** Panels, split/full layout and meaning-coloured captions decided from what is said. Expanded by the engine. */
   visuals: obj({ op: str(), style: str({ min: 1 }), names: arr(str({ min: 1 }), { max: 12 }).optional(), brand: str({ min: 1 }).optional(),
     /** Pictures of the product (imported image assets): the reveal and the talk about the product show them. */
@@ -295,6 +304,7 @@ const POSITIONAL: Record<string, string[]> = {
   direct: ['style'],
   visuals: ['style'],
   story: ['structure'],
+  motion: ['src'],
   match: ['what'],
   strip: ['tag'],
   delete: ['text'],
@@ -379,7 +389,7 @@ export function parseOpString(line: string): Record<string, unknown> {
   for (let i = 0; i < toks.length; i++) {
     if (toks[i]!.startsWith('@')) {
       // A phrase ends at the next key=value, number, time (12.5s) or anchor token (@…, end, w:N, c:ID).
-      const anchorLike = (x: string) => x.includes('=') || x.startsWith('@') || /^-?\d+(\.\d+)?s?$/.test(x) || /^(end|w:\S+|c:\S+)$/.test(x);
+      const anchorLike = (x: string) => x.includes('=') || x.startsWith('@') || /^-?\d+(\.\d+)?s?$/.test(x) || /^(end|w:\S+|c:\S+|motion:\S+)$/.test(x);
       while (i + 1 < toks.length && !anchorLike(toks[i + 1]!)) {
         toks[i] = `${toks[i]} ${toks[i + 1]}`;
         toks.splice(i + 1, 1);
@@ -479,6 +489,34 @@ export function addTransition(
   return td;
 }
 
+/**
+ * Cut on action: shift the removed range (its length kept) so the join falls on a recorded movement within 0.3 s of
+ * either edge, the movement itself kept: the outgoing shot ends two frames after it, or the incoming shot starts two
+ * frames before it. A moved edge may not split a word it did not split already. The movement carries the eye across.
+ */
+export function cutOnAction(tl: Timeline, words: { s: number; e: number }[], from: number, to: number): { from: number; to: number; note: string } {
+  const moves = motionOnTimeline(tl, layout(tl));
+  if (!moves.length) return { from, to, note: ' (on action: no movements recorded; use the motion op)' };
+  const inside = (x: number, w: { s: number; e: number }) => x > w.s + 0.02 && x < w.e - 0.02;
+  // A new edge may not land inside a word, unless the edge it replaces was inside that same word.
+  const splits = (x: number, was: number) => words.some((w) => inside(x, w) && !inside(was, w));
+  const tries: { d: number; m: (typeof moves)[number]; side: 'out' | 'in' }[] = [];
+  const two = 2 / (tl.settings.fps || 30);
+  for (const m of moves) {
+    const dOut = m.tlT + two - from, dIn = m.tlT - two - to;
+    if (Math.abs(dOut) <= 0.3) tries.push({ d: dOut, m, side: 'out' });
+    if (Math.abs(dIn) <= 0.3) tries.push({ d: dIn, m, side: 'in' });
+  }
+  tries.sort((a, b) => Math.abs(a.d) - Math.abs(b.d));
+  for (const { d, m, side } of tries) {
+    const f = from + d, e = to + d;
+    if (f < 0 || splits(f, from) || splits(e, to)) continue;
+    const where = side === 'out' ? `the ${m.ev.kind} at ${r2(m.tlT)}s is the last thing before the join` : `the incoming shot opens on the ${m.ev.kind} at ${r2(m.tlT)}s`;
+    return { from: f, to: e, note: Math.abs(d) < 0.001 ? ` (on action: already on it; ${where})` : ` (on action: moved ${r2(d)}s; ${where})` };
+  }
+  return { from, to, note: tries.length ? ' (on action: the movement nearby would split a word; cut left where it was)' : ' (on action: no movement within 0.3 s of either edge)' };
+}
+
 /** Apply a batch of ops to a copy of `tl`. Returns the new timeline and one note per op. */
 export function applyOps(tlIn: Timeline, rawOps: unknown[], ctx: OpContext): { tl: Timeline; notes: string[]; created: string[] } {
   const tl: Timeline = structuredClone(tlIn);
@@ -564,10 +602,13 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
   switch (op.op) {
     case 'cut': {
       const a = t(op.from);
-      const b = op.to !== undefined ? t(op.to).t : a.endT;
+      let from = a.t;
+      let b = op.to !== undefined ? t(op.to).t : a.endT;
       if (b === undefined) throw new FrameError('E_INPUT', 'cut needs "to" unless "from" is a phrase/word/clip anchor');
-      const removed = cutTimeline(tl, a.t, b);
-      return `cut ${r2(removed)}s`;
+      let note = '';
+      if (op.onAction) ({ from, to: b, note } = cutOnAction(tl, words(), from, b));
+      const removed = cutTimeline(tl, from, b);
+      return `cut ${r2(removed)}s${note}`;
     }
     case 'delete': {
       const ws = words();
@@ -613,6 +654,13 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       const labels = op.labels as { src: string; s: number; e: number; role: string }[];
       tl.meta = { ...tl.meta, story: { ...(op.structure ? { structure: op.structure } : {}), labels } };
       return `story ${labels.length} labels${op.structure ? ` (${String(op.structure)})` : ''}`;
+    }
+    case 'motion': {
+      if (!op.set) throw new FrameError('E_INPUT', 'motion is expanded by the engine (it checks each movement against the footage)', 'run it through edit: "motion v1 12.4=point@0.62,0.40 20.2=impact"');
+      const set = op.set as StoredMotion;
+      if (!Array.isArray(set.events) || !Array.isArray(set.tracks)) throw new FrameError('E_INPUT', 'motion set needs events and tracks');
+      tl.meta = { ...tl.meta, motion: set };
+      return `motion ${set.events.length} events, ${set.tracks.length} tracks`;
     }
     case 'visuals':
       throw new FrameError('E_INPUT', 'visuals is expanded by the engine (it reads the words and the caption pages)', 'run it through edit: "visuals story-explainer"');

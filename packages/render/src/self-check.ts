@@ -122,7 +122,7 @@ export function dropoutFindings(env: number[], hop: number): CheckFinding[] {
 }
 
 /** Advisories that measure nothing on their own (shown last). */
-const LOW = new Set(['contrast-not-measured']);
+const LOW = new Set(['contrast-not-measured', 'agent-motion-unchecked']);
 
 /**
  * The verdict: defects kept, intended advisories counted with their reason, the rest ranked and capped.

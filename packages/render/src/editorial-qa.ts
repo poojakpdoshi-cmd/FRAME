@@ -9,7 +9,7 @@
  *
  * A report with no objective findings is not evidence of creative quality; the summary says so.
  */
-import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { layout, motionOnTimeline, resolveRef, type Timeline, type TlWord } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
@@ -308,10 +308,12 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     if (comparison && val === comparison[1] && String(g.props?.label ?? '').includes(comparison[2]!)) add({ code: 'collapsed-comparison-graphic', class: 'advisory', msg: `graphic ${g.id} folds the second comparison value into a stat label; compare a labelled two-value chart or captions alone`, evidence: [`spoken comparison ${comparison[1]} → ${comparison[2]}`, `value "${v}", label "${g.props?.label}"`], at: [r2(t), r2(t + g.d)], detail: { scene: g.id } });
   }
 
-  // ---- SFX without a visual cause (advisory): not within 0.3 s of a cut, graphic, zoom or b-roll start
-  const events = [...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map((s) => s.a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
+  // ---- SFX without a visual cause (advisory): not within 0.3 s of a cut, graphic, zoom, b-roll start or a movement
+  // in the picture FRAME measured (the motion op)
+  const moved = motionOnTimeline(tl, placed).filter((m) => m.ev.check?.verdict === 'confirmed' || m.ev.check?.verdict === 'snapped').map((m) => m.tlT);
+  const events = [...moved, ...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map((s) => s.a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
   const loose = tl.sfx.filter((s) => { const t = at(s.ref); return t !== undefined && !events.some((e) => Math.abs(e - t) <= 0.3); });
-  if (loose.length) add({ code: 'unmotivated-sfx', class: 'advisory', msg: `${loose.length} sound effect(s) do not coincide with any cut, graphic, zoom or b-roll`, evidence: loose.slice(0, 4).map((s) => `${s.kind} at ${r2(at(s.ref)!)} s`) });
+  if (loose.length) add({ code: 'unmotivated-sfx', class: 'advisory', msg: `${loose.length} sound effect(s) do not coincide with any cut, graphic, zoom, b-roll or movement`, evidence: loose.slice(0, 4).map((s) => `${s.kind} at ${r2(at(s.ref)!)} s`) });
 
   // ---- density, repetition, under-designed check, and pacing (advisory, or preference/objective)
   const zooms = placed.reduce((n, p) => n + p.clip.zoom.length, 0), trans = placed.filter((p) => p.clip.trans).length;

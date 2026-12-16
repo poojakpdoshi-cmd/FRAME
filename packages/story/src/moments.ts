@@ -14,8 +14,9 @@
  */
 import { cue, lexicon, stopWords } from '../../speech/src/lexicon.ts';
 
-export type MomentKind = 'hook' | 'topic' | 'number' | 'contrast' | 'claim' | 'stress' | 'cta';
-export const MOMENT_KINDS: readonly MomentKind[] = ['hook', 'topic', 'number', 'contrast', 'claim', 'stress', 'cta'];
+/** 'action': a movement in the picture (the motion op, checked by FRAME); never found from the words. */
+export type MomentKind = 'hook' | 'topic' | 'number' | 'contrast' | 'claim' | 'stress' | 'cta' | 'action';
+export const MOMENT_KINDS: readonly MomentKind[] = ['hook', 'topic', 'number', 'contrast', 'claim', 'stress', 'cta', 'action'];
 export interface Moment { kind: MomentKind; t: number; end: number; word: string; strength: number; why: string }
 export interface MomentInput {
   /** Words in timeline order and timeline seconds. */

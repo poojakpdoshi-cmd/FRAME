@@ -11,6 +11,7 @@
 import { FrameError } from './errors.ts';
 import { type Effect, type Ease, type ColorGrade, ease, shiftFx } from './effects.ts';
 import type { SceneEntry } from './scene.ts';
+import { matchMotion, motionOnTimeline } from './motion.ts';
 
 export type Ratio = '9:16' | '16:9' | '1:1' | '4:5';
 export type Fit = 'cover' | 'contain' | 'blur';
@@ -539,6 +540,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}' ]+/gu, '
  *   "w:42"                    timeline word #42
  *   "c:c7" / "c:c7^end"       start/end of clip c7
  *   "end"                     end of timeline
+ *   "motion:impact" / "motion:3" / "motion:point#2"   a movement recorded with the motion op (its measured time)
  */
 export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed = layout(tl)): { t: number; word?: TlWord; endT?: number } {
   // Absolute times must lie on the timeline (they used to be stored verbatim, e.g. -3 or 999).
@@ -566,6 +568,10 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
     const p = placed.find((x) => x.clip.id === id);
     if (!p) throw new FrameError('E_ANCHOR', `no clip ${id}`);
     return mod === 'end' ? { t: p.start + p.dur } : { t: p.start, endT: p.start + p.dur };
+  }
+  if (s.startsWith('motion:')) {
+    const hit = matchMotion(s.slice(7), motionOnTimeline(tl, placed));
+    return { t: hit.tlT, ...(hit.tlT1 !== undefined && { endT: hit.tlT1 }) };
   }
   if (s.startsWith('@')) {
     let body = s.slice(1);
@@ -603,7 +609,7 @@ export function resolveAnchor(tl: Timeline, words: TlWord[], a: unknown, placed 
     }
     throw new FrameError('E_ANCHOR', `phrase "${body}" not found in timeline transcript`, 'use video_inspect {what:"transcript",find:"..."} to locate it');
   }
-  throw new FrameError('E_ANCHOR', `unrecognized anchor "${s}"`, 'use seconds, "@phrase", "w:N", "c:ID" or "end"');
+  throw new FrameError('E_ANCHOR', `unrecognized anchor "${s}"`, 'use seconds, "@phrase", "w:N", "c:ID", "motion:<kind|N>" or "end"');
 }
 
 /** Convert a resolved timeline time into a durable clip-scoped source anchor (falls back to absolute). */

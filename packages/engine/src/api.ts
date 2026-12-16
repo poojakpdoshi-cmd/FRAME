@@ -67,9 +67,18 @@ import {
   retimeToVoice,
   parseOpString,
   addTransition,
+  storedMotion,
+  motionOnTimeline,
+  followFromTrack,
+  cropShare,
+  srcToTl,
+  MOTION_KINDS,
   type Envelope,
   type TakeEdge,
 } from '../../core/src/index.ts';
+import { eventLine, expandMotion, parseMotionString } from './motion-labels.ts';
+import { checkMovement } from '../../media/src/movement.ts';
+import { run } from '../../media/src/exec.ts';
 import { findMoments } from '../../story/src/moments.ts';
 import { expandStory, labelsBySentence, parseStoryString, storedStory } from './story-labels.ts';
 import { readingLang } from '../../speech/src/lexicon.ts';
@@ -94,6 +103,7 @@ import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
 import { judge, settleFindings, cutFindings, dropoutFindings, type CheckFinding } from '../../render/src/self-check.ts';
 import { rhythmFindings, structureFindings } from '../../render/src/craft-checks.ts';
+import { motionFindings } from '../../render/src/motion-checks.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
@@ -106,7 +116,7 @@ import { compilePreset, PRESET_KINDS, STYLE_PROFILES } from '../../story/src/pre
 import { TEMPLATES } from '../../story/src/templates.ts';
 import { gridPresenter } from '../../story/src/treatments.ts';
 import { BEAT_KINDS, DIRECTION_SCHEMA } from './direction.ts';
-import { discoverFontFamilies, FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
+import { discoverFontFamilies, FONT_ROLES, FONT_STACKS, resolveFont } from '../../motion/src/fonts.ts';
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
 import { applyCaptionFixes, captionScenes } from '../../motion/src/captions.ts';
@@ -936,6 +946,13 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         return b > a ? Math.max(...env.db.slice(a, b)) : undefined;
       };
       const moments = findMoments({ words, level, lang: readingLang(words, await spokenLang(p, srcs)), ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
+      // Movements FRAME measured (motion op, confirmed or snapped) are moments too: the effect lands on the action.
+      for (const m of motionOnTimeline(draft, placedD)) {
+        const v = m.ev.check?.verdict;
+        if (v !== 'confirmed' && v !== 'snapped') continue;
+        moments.push({ kind: 'action', t: m.tlT, end: m.tlT1 ?? Math.round((m.tlT + 0.3) * 1000) / 1000, word: `${m.ev.kind}${m.ev.what ? ` ${m.ev.what}` : ''}`, strength: v === 'confirmed' ? 0.9 : 0.8, why: `${m.ev.kind} in the picture (${m.ev.check!.why})` });
+      }
+      moments.sort((a, b) => a.t - b.t);
       const meta = new Map((await p.assets()).map((x) => [x.id, x]));
       const maxScale = Math.min(...srcs.map((s) => maxCameraScale(meta.get(s) ?? {}, draft.settings)));
       const handleDur = (id: string) => (c.assets[id]?.kind === 'image' ? Infinity : c.assets[id]?.dur ?? Infinity);
@@ -958,6 +975,47 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       const r = expandStory(o, timelineWords(draft, c.transcripts, placedS), c.transcripts, storedStory(draft));
       directNotes.push(r.note);
       return r.ops;
+    };
+    // `motion`: movement an agent saw, anchored to the source and checked against the picture and sound here.
+    const expandMotionOp = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const ff = (await ffmpegInfo()).ffmpeg;
+      const r = await expandMotion(o, {
+        placed: layout(draft), assets: c.assets, before: storedMotion(draft),
+        check: async (src, events, tracks) => {
+          const a = await p.asset(src).catch(() => undefined);
+          if (!a || a.kind !== 'video') { for (const e of events) e.check = { verdict: 'agent-only', t: e.t, dt: 0, why: 'not a video asset' }; return; }
+          const an = (await cachedFootage(p, [src])).get(src);
+          const words = (c.transcripts[src] ?? (await transcriptsFor(p, [src]))[src]) ?? [];
+          await checkMovement(ff, { file: a.path, fps: a.fps ?? 30, audio: a.audio, dur: a.dur }, events, tracks, {
+            ...(words.length && { speech: words.map((w) => [w.s, w.e] as [number, number]) }),
+            ...(an?.inferred.gestureCues && { gestures: an.inferred.gestureCues.map((g) => ({ t: g.apexT, kind: g.kind })) }),
+            ...(an?.observed.tracks && { tracks: an.observed.tracks.map((t) => ({ label: t.label, boxes: t.boxes })) }),
+          });
+        },
+      });
+      directNotes.push(r.note);
+      return r.ops;
+    };
+    // `reframe follow=motion:<what>`: crop keys that keep a recorded track centred (one reframe per clip showing it).
+    const expandFollowMotion = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const what = String(o.follow).slice(7).trim().toLowerCase();
+      const tracks = (storedMotion(draft)?.tracks ?? []).filter((t) => t.what.toLowerCase() === what && t.check?.verdict !== 'contradicted');
+      if (!tracks.length) throw new FrameError('E_NOT_FOUND', `reframe: no usable track '${what}'`, 'record it with the motion op (tracks), then check its verdict with video_inspect {what:"motion"}');
+      const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+      const clips = typeof o.clip === 'string' ? draft.clips.filter((x) => x.id === o.clip) : draft.clips;
+      const out: unknown[] = [];
+      for (const cl of clips) {
+        const a = meta.get(cl.src);
+        const tr = tracks.find((t) => t.src === cl.src);
+        if (!tr || !a?.w || !a.h) continue;
+        const keys = followFromTrack(tr, cl.in, cl.out, cropShare({ w: a.w, h: a.h }, { w: draft.settings.w, h: draft.settings.h }));
+        if (keys.length) out.push({ op: 'reframe', clip: cl.id, follow: keys });
+      }
+      if (!out.length) throw new FrameError('E_RANGE', `reframe: track '${what}' is not in ${typeof o.clip === 'string' ? `clip ${o.clip}` : 'any clip'}`);
+      directNotes.push(`reframe follows ${what} on ${out.length} clip(s)`);
+      return out;
     };
     // `visuals`: read what is said in the cut so far and decide the panels, the split/full layout and the captions.
     // Product pictures must be imported images; their width/height place a cursor on them.
@@ -1111,6 +1169,10 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         const asDirect = typeof raw === 'string' && raw.trim().split(' ')[0] === 'direct' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'direct' ? raw as Record<string, unknown> : undefined;
         const asStory = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'story' ? parseStoryString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'story' && !(raw as { labels?: unknown }).labels ? raw as Record<string, unknown> : undefined;
         if (asStory) { out.push(...await expandStoryOp(asStory, out)); continue; }
+        const asMotion = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'motion' ? parseMotionString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'motion' && !(raw as { set?: unknown }).set ? raw as Record<string, unknown> : undefined;
+        if (asMotion) { out.push(...await expandMotionOp(asMotion, out)); continue; }
+        const asReframe = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'reframe' && /\bfollow=motion:/.test(raw) ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'reframe' && typeof (raw as { follow?: unknown }).follow === 'string' && String((raw as { follow: string }).follow).startsWith('motion:') ? raw as Record<string, unknown> : undefined;
+        if (asReframe && typeof asReframe.follow === 'string' && asReframe.follow.startsWith('motion:')) { out.push(...await expandFollowMotion(asReframe, out)); continue; }
         if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
         const asVisuals = typeof raw === 'string' && raw.trim().split(' ')[0] === 'visuals' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'visuals' ? raw as Record<string, unknown> : undefined;
         if (asVisuals) { out.push(...await expandVisuals(asVisuals, out)); continue; }
@@ -1605,6 +1667,11 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
       findings.push(...structureFindings(fitStructure(read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role })), structure, dur)), ...rhythmFindings(tl, structure.rhythm));
     }
   }
+  // Movement agents recorded (the motion op) and FRAME checked: joins, graphics, the crop and effects against it.
+  if (storedMotion(tl)) {
+    const sizes = new Map((await p.assets()).map((a) => [a.id, a.w && a.h ? { w: a.w, h: a.h } : undefined]));
+    findings.push(...motionFindings(tl, (s) => sizes.get(s)));
+  }
   // A defect inside a panel FRAME planned (`visuals`) is fixed by planning the panels again with the same op:
   // the planner fits and colours them for this machine and these words.
   // A product screenshot too small to read is planned again showing less of it: its crop narrowed to what reads on a
@@ -1623,6 +1690,75 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   if (!v.fixOps.length) return { ...out, fixed: null };
   const applied = await edit(ctx, { ops: v.fixOps });
   return { ...out, fixed: { rev: applied.rev, ops: v.fixOps }, hint: 'render the new revision, then check it' };
+}
+
+/**
+ * A small copy of a take (source seconds) or of the cut (timeline seconds, no effects) for an agent's video reader, with
+ * the time and frame number burned into a corner: the agent reads exact times off the picture instead of estimating
+ * them. 480 px on the long side, the source's frame rate, sound kept; a draft encode made only when asked.
+ */
+async function watchCopy(p: Project, inp: { asset?: string; rev?: number; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+  const ff = (await ffmpegInfo()).ffmpeg;
+  const dir = path.join(p.root, '.tmep', 'watch');
+  await fsp.mkdir(dir, { recursive: true });
+  // drawtext reads the font from the working folder: no drive letter to escape in the filter.
+  const font = resolveFont('mono').file ?? resolveFont('regular').file;
+  if (font) await fsp.copyFile(font, path.join(dir, 'tc.ttf')).catch(() => undefined);
+  const hasFont = !!font && await exists(path.join(dir, 'tc.ttf'));
+  const stamp = (fps: number) => hasFont ? `,drawtext=fontfile=tc.ttf:text='%{pts\\:hms}  f%{n}':x=8:y=8:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=4,fps=${fps}` : `,fps=${fps}`;
+  const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart'];
+  const size = (w?: number, h?: number) => ((w ?? 16) >= (h ?? 9) ? 'scale=480:-2' : 'scale=-2:480');
+  let out: string, base: 'source' | 'timeline', dur: number, fps: number, write: string, src: string | undefined;
+  if (inp.asset) {
+    const a = await p.asset(inp.asset);
+    if (a.kind !== 'video') throw new FrameError('E_INPUT', `${a.id} is not a video`);
+    fps = Math.round(a.fps ?? 30) || 30; dur = a.dur; base = 'source'; src = a.id;
+    out = path.join(dir, `${a.id}.mp4`);
+    await run(ff, ['-v', 'error', '-y', '-i', a.path, '-vf', `${size(a.w, a.h)}${stamp(fps)}`, ...(a.audio ? [] : ['-an']), ...enc, path.basename(out)], { cwd: dir, timeoutMs: 600000, signal: inp.signal });
+    write = `motion ${a.id} 12.4=point@0.62,0.40 20.2=impact/ball (times as burned in: this take's own seconds)`;
+  } else {
+    const head = (await p.manifest()).head;
+    const rev = inp.rev ?? head;
+    const tl = await p.timeline(rev);
+    const placed = layout(tl);
+    if (!placed.length) throw new FrameError('E_STATE', 'the cut is empty', 'watch one take: video_inspect {what:"watch", asset:"v1"}');
+    if (placed.length > 150) throw new FrameError('E_RANGE', `the cut has ${placed.length} clips (watch copies take up to 150)`, 'watch the takes one by one: video_inspect {what:"watch", asset}');
+    const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+    fps = tl.settings.fps || 30; base = 'timeline';
+    const first = meta.get(placed[0]!.clip.src);
+    const [W, H] = (first?.w ?? 16) >= (first?.h ?? 9) ? [480, Math.round((480 * (first?.h ?? 9)) / (first?.w ?? 16) / 2) * 2] : [Math.round((480 * (first?.w ?? 9)) / (first?.h ?? 16) / 2) * 2, 480];
+    const args: string[] = ['-v', 'error', '-y'];
+    const chains: string[] = [];
+    let n = 0;
+    placed.forEach((q, i) => {
+      // Each clip shows from its start to the next clip's start (the later clip is on top in a transition).
+      const until = placed[i + 1]?.start ?? q.start + q.dur;
+      const len = Math.max(1 / fps, until - q.start);
+      const a = meta.get(q.clip.src);
+      if (!a) throw new FrameError('E_NOT_FOUND', `no asset ${q.clip.src}`);
+      const sp = q.clip.speed || 1;
+      const iv = n++;
+      args.push('-ss', String(Math.round(q.clip.in * 1000) / 1000), '-t', String(Math.round(len * sp * 1000) / 1000), ...(a.kind === 'image' ? ['-loop', '1'] : []), '-i', a.path);
+      let ia = iv;
+      if (!a.audio || a.kind !== 'video') { ia = n++; args.push('-f', 'lavfi', '-t', String(Math.round(len * 1000) / 1000), '-i', 'anullsrc=r=48000:cl=stereo'); }
+      chains.push(`[${iv}:v]setpts=(PTS-STARTPTS)/${sp},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},trim=duration=${Math.round(len * 1000) / 1000}[v${i}]`);
+      const tempo = sp !== 1 && ia === iv ? `,atempo=${sp}` : '';
+      chains.push(`[${ia}:a]asetpts=PTS-STARTPTS${tempo},aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${Math.round(len * 1000) / 1000}[a${i}]`);
+    });
+    const cat = placed.map((_, i) => `[v${i}][a${i}]`).join('') + `concat=n=${placed.length}:v=1:a=1[cv][ca]`;
+    chains.push(cat, `[cv]null${stamp(fps)}[ov]`);
+    out = path.join(dir, `cut-r${rev}.mp4`);
+    dur = Math.round(Math.max(...placed.map((q) => q.start + q.dur)) * 1000) / 1000;
+    await run(ff, [...args, '-filter_complex', chains.join(';'), '-map', '[ov]', '-map', '[ca]', ...enc, path.basename(out)], { cwd: dir, timeoutMs: 600000, signal: inp.signal });
+    write = 'motion 12.4=point@0.62,0.40 20.2=impact/ball (times as burned in: seconds of the cut; FRAME anchors them to the takes)';
+  }
+  return {
+    ok: 1, file: path.relative(p.root, out).replace(/\\/g, '/'), base, ...(src && { asset: src }), dur, fps, timecode: hasFont,
+    read: hasFont ? 'the corner shows the time (h:m:s.ms) and the frame number: write the times you read there' : 'no font found for the timecode: times are the video\'s own seconds',
+    write, kinds: MOTION_KINDS.join(', '),
+    event: '<t>[-<t1>]=<kind>[:<dir>][/<what>][@x,y]: x, y where the movement happens (frame fractions), what with underscores for spaces; tracks as JSON {op:"motion", tracks:[{what, keys:[{t,x,y}]}]}',
+    hint: 'FRAME checks every movement against the picture and sound and moves it to the frame it really happens on: read the verdicts with video_inspect {what:"motion"}',
+  };
 }
 
 /**
@@ -1661,6 +1797,8 @@ async function nextInspect(p: Awaited<ReturnType<typeof openProject>>): Promise<
     paper = `${story.structure}: ${story.labels.length} label(s), fit ${fit.score}${fit.missing.length ? `, missing ${fit.missing.join(', ')}` : ''}`;
   }
   add('paper edit', paperDone, paper, 'video_inspect {what:"sentences"}, then video_edit {ops:["story <structure> 1=hook 2-3=problem 7=cut"]}');
+  const moves = tl ? storedMotion(tl) : undefined;
+  add('movement', !!moves?.events.length || !!moves?.tracks.length, moves ? `${moves.events.length} movement(s), ${moves.tracks.length} track(s) recorded` : 'no movements recorded (optional: for footage where something moves)', 'video_inspect {what:"watch"}, watch it, then video_edit {ops:["motion 12.4=point@0.62,0.40 20.2=impact"]}', true);
   const look = tl ? await styleOpOfEdit(p, head) : undefined;
   add('visuals', !!look, look ? `${String(look.op)} ${String(look.style ?? '')}`.trim() : 'no visuals or direct op', 'video_edit {ops:["visuals <style>"]} (or "direct <style>")', true);
   const sheet = path.join(p.root, '.tmep', 'review', `frames-r${head}`, 'phone-sheet.png');
@@ -1968,6 +2106,35 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; st
     }
     case 'next':
       return nextInspect(p);
+    case 'watch':
+      return watchCopy(p, { asset: inp.asset, rev: inp.rev });
+    case 'motion': {
+      // Movement on the timeline: what agents reported with FRAME's verdict on each, and what FRAME found itself.
+      const tl = await p.timeline(inp.rev);
+      const placed = layout(tl);
+      const m = storedMotion(tl) ?? { events: [], tracks: [] };
+      const onTl = (src: string, t: number) => { const x = srcToTl(placed, src, t); return x === undefined ? undefined : Math.round(x * 1000) / 1000; };
+      const verdicts: Record<string, number> = {};
+      for (const e of m.events) verdicts[e.check?.verdict ?? 'unchecked'] = (verdicts[e.check?.verdict ?? 'unchecked'] ?? 0) + 1;
+      const used = [...new Set(tl.clips.map((c) => c.src))];
+      const own: string[] = [];
+      for (const [src, an] of await cachedFootage(p, used)) {
+        for (const g of an.inferred.gestureCues ?? []) {
+          const t = onTl(src, g.apexT);
+          if (t !== undefined) own.push(`${src} ${g.apexT}s ${g.kind} (cut ${t}s), hand landmarks, confidence ${g.confidence}`);
+        }
+      }
+      return {
+        rev: inp.rev ?? (await p.manifest()).head,
+        events: m.events.map((e) => eventLine(e, onTl(e.src, e.check && e.check.verdict !== 'contradicted' ? e.check.t : e.t))),
+        tracks: m.tracks.map((t) => `${t.src} ${t.what}: ${t.keys.length} keys ${t.keys[0]!.t}-${t.keys.at(-1)!.t}s${t.by ? ` by ${t.by}` : ''} — ${t.check ? `${t.check.verdict}: ${t.check.why}` : 'unchecked'}`),
+        verdicts,
+        frame: own.length ? own : 'FRAME found no gestures of its own (video_inspect {what:"footage", asset, semantic:true, gestures:true} looks for them)',
+        use: m.events.length || m.tracks.length
+          ? 'anchors "motion:<kind|N>" anywhere times go; cut … onAction=true; reframe <clip> follow=motion:<what>; direct puts effects on confirmed movements; contradicted ones are never used'
+          : 'no movements recorded: video_inspect {what:"watch"}, watch it, then video_edit {ops:["motion 12.4=point@0.62,0.40 20.2=impact"]}',
+      };
+    }
     case 'sentences': {
       // The paper edit's table: one numbered line per sentence of the cut, its role (labelled, or read from the language's
       // cues and signals) and the fit to a structure from the library.
@@ -2066,7 +2233,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; st
       };
     }
     default:
-      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|next|timeline|transcript|sentences|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|check|review|compare|footage|brief|library');
+      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|next|timeline|transcript|sentences|watch|motion|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|check|review|compare|footage|brief|library');
   }
 }
 
@@ -2348,7 +2515,7 @@ export function help(
         steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, until:"strategy"}', 'video_help {topic:"skills", need:"..."}', 'video_plan {mode:"produce", action:"revise", id, understanding?, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}', 'video_plan {mode:"produce", action:"approve", id, name}'],
         directEdit: ['video_plan {template|script|storyboard|intent}', 'video_render {preview:true}', 'video_edit {ops}', 'video_render {}'],
         sections: 'inspect selectively via action:"status" section: script | semantics | visual-plan | camera | audio | requirements | temporal | quality | critique',
-        tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end" | "gesture:kind|N"', 'Inspect selectively: video_inspect {what:"transcript|audio|diarization|matchcut|review", find:"..."}', 'Fetch only needed domain guides via video_help {topic:"skills", need:"..."}'],
+        tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end" | "gesture:kind|N" | "motion:kind|N"', 'Inspect selectively: video_inspect {what:"transcript|audio|diarization|matchcut|review", find:"..."}', 'Fetch only needed domain guides via video_help {topic:"skills", need:"..."}'],
       };
     case 'ops':
       return {
@@ -2365,12 +2532,12 @@ export function help(
         schema: DIRECTION_SCHEMA,
         versions: ['frame.direction/1', 'frame.direction/2'],
         beatKinds: BEAT_KINDS,
-        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', 'gesture-target', '{x,y}'],
+        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', 'gesture-target', 'motion-target', '{x,y}'],
         variants: ['auto', 'plate', 'bare', 'band', 'fullscreen', 'zoom'],
         rules: ['auto', 'none', 'underline', 'bar'],
         sizeTiers: ['auto', 'hero', 'headline', 'sub'],
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
-        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"}',
+        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"} | "motion:<kind|N>" | {motion:"impact"}',
         note: 'Anchors: section:"script"; missing UI: action:"capture". Use beat kind:"compose"|"scene" (help:"scene"), kind:"matchcut", direction.camera motivated|punch|fixed, push|pull|drift|punch|none, inspect what:"audio|diarization|matchcut".',
         section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',

@@ -3,7 +3,7 @@ name: index
 description: Route FRAME editing, creative craft, direction, post-production, and genre workflows selectively to the right executable skill.
 ---
 
-# FRAME Skills Index (39 Specialized Skills)
+# FRAME Skills Index (40 Specialized Skills)
 
 FRAME exposes **10 MCP tools**: `video_import`, `video_reference`, `video_transcribe`, `video_plan`, `video_edit`, `video_inspect`, `video_render`, `video_status`, `video_help`, `video_doctor`.
 Do **not** load every skill into context at once. Query selectively using:
@@ -13,6 +13,7 @@ Do **not** load every skill into context at once. Query selectively using:
 ## 1. Pipeline & Token Discipline
 - `directing-an-edit` — **Start here.** The director's method for any genre: understand the footage, decide what not to do, one design system, type in the frame's own space, inspect at phone size, critique, revise.
 - `edit-structures` — The paper edit in any language: numbered sentences (`video_inspect {what:"sentences"}`), story roles, a structure from the library, the `story` op, and the structure and rhythm findings; `what:"next"` shows the method's next step.
+- `agent-motion` — Movement a video-watching agent saw, made exact: a timecoded watch copy (`video_inspect {what:"watch"}`), the `motion` op, FRAME's verdict on each movement (`what:"motion"`), `motion:` anchors, cut on action, follow and pin to a track, and the motion findings.
 - `frame-production` — End-to-end stage lifecycle (`ingest -> final`), `understand`/`direction`, `capture`, `critique`, `approve`.
 - `token-optimization` — Compact handles, selective `video_inspect`, minimal responses, targeted skill retrieval.
 

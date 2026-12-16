@@ -33,6 +33,17 @@
     "tools": ["video_inspect", "video_edit"]
   },
   {
+    "slug": "agent-motion",
+    "category": "pipeline",
+    "title": "Agent Motion: Movement You Saw, Checked by FRAME",
+    "summary": "Watch a timecoded copy, record points, hits, entrances and tracks with the motion op, let FRAME check each against the picture and sound, then anchor effects, cuts, crops and graphics to the checked movements.",
+    "triggers": ["motion", "movement", "action", "gesture", "point", "impact", "hit", "track", "follow", "watch", "astra", "cut on action", "timecode", "sports", "hands"],
+    "genres": ["informative", "educational", "product", "vlog", "commercial", "sports"],
+    "stages": ["roughcut", "motion", "fine", "inspect", "correct"],
+    "beats": [],
+    "tools": ["video_inspect", "video_edit"]
+  },
+  {
     "slug": "token-optimization",
     "category": "pipeline",
     "title": "Token Optimization & Selective Context",
