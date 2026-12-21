@@ -121,3 +121,10 @@ test('score arithmetic: 100 - 12 per fix - 4 per advise, floored at 0', () => {
   const many = Array.from({ length: 10 }, (_, i) => txt(`t${i}`, 'one two three four five six seven eight nine ten eleven twelve thirteen', 0.5, 0.9));
   assert.equal(critiqueScene(scene({ styles: styles(20, '#777777'), layers: [bg('#777777'), ...many] })).score, 0);
 });
+
+test('density counts a card with its badge, icon and label as one item', async () => {
+  const { compileDiagram } = await import('../src/diagrams.ts');
+  const r = compileDiagram({ kind: 'flow', title: 'How it works', items: [{ label: 'Cut the silences' }, { label: 'Add captions' }, { label: 'Pick music' }] }, { duration: 6 });
+  const s = scene({ ...r.content, duration: 6 });
+  assert.equal(critiqueScene(s).findings.filter((f) => f.code === 'density').length, 0);
+});

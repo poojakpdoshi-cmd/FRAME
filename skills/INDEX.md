@@ -54,6 +54,7 @@ Do **not** load every skill into context at once. Query selectively using:
 | --- | --- | --- |
 | Software / UI walkthrough | `product-demo` | Captured genuine UI, region zooms + spotlights, glossary ASR |
 | Technical explainer | `informative-videos` | Clear hierarchy, calm or rhythmic pacing, diagrams/stats |
+| Faceless explainer (no footage) | `faceless-explainer` | One diagram per idea, cued builds, graphics critic |
 | Interview / multi-cam | `podcast` | Multi-source sync, `diarize` speaker cutaways/captions, `-16 LUFS` |
 | Essay / mini-doc | `documentary` | Narrative spine, contextual B-roll, J/L cuts, quiet headroom |
 | Launch / promo spot | `commercial` | Hook `<2 s`, rapid proof/compare, beat sync, CTA `end_card` |

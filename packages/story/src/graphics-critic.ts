@@ -97,6 +97,15 @@ class Model {
   isContainer(l: Layer) { return this.containerIds.has(l.id); }
   /** A countable item: content that is not a card behind another item. */
   isItem(l: Layer) { return this.isContent(l) && !this.isContainer(l); }
+  /** The unit a viewer reads: the outermost card containing this layer's centre, else the layer itself. */
+  unitOf(l: Layer): string {
+    let best: Layer | undefined;
+    for (const c of this.layers) {
+      if (c.id === l.id || !this.containerIds.has(c.id) || !this.isContent(c)) continue;
+      if (Math.abs(l.x - c.x) <= c.w / 2 && Math.abs(l.y - c.y) <= c.h / 2 && (!best || c.w * c.h > best.w * best.h)) best = c;
+    }
+    return best?.id ?? l.id;
+  }
   private groupPose(id: string | undefined, t: number, depth = 0): Pose {
     const g = id ? this.groups.get(id) : undefined;
     if (!g || depth > 4) return { x: 0, y: 0, s: 1, r: 0, o: 1 };
@@ -231,8 +240,8 @@ export function critiqueScene(spec: VisualScene, o: CriticOptions = {}): CriticR
   // 4. density
   let peak = 0, peakT = 0, peakIds: string[] = [];
   for (const t of grid) {
-    const items = shown(t).filter((l) => m.isItem(l));
-    if (items.length > peak) { peak = items.length; peakT = t; peakIds = items.map((l) => l.id); }
+    const items = [...new Set(shown(t).filter((l) => m.isItem(l)).map((l) => m.unitOf(l)))];
+    if (items.length > peak) { peak = items.length; peakT = t; peakIds = items; }
   }
   if (peak >= 6) add({ code: 'density', severity: peak > 7 ? 'fix' : 'advise', layers: peakIds, t: peakT, msg: `${peak} items are on screen together at ${peakT} s`, fix: `show at most 5 at once: split into ${Math.ceil(peak / 4)} beats of 3-4 items, or fade the earlier ones out before the next group enters` });
 
