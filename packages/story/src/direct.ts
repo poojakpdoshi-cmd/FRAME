@@ -75,8 +75,13 @@ const TAG = 'direct';
 /** A move under 0.6 s with motion blur hides upscaling: whips and pulls may go this much past the held-framing limit. */
 const BURST = 1.1;
 
+/** When a style says nothing about movements, a measured movement (impact, point…) takes a punch-in or a shake. */
+export const ACTION_RULE: EffectRule = { on: 'action', do: ['punch', 'shake'], min: 0.6 };
+
 export function planDirection(i: DirectInput): Direction {
-  const g = i.grammar;
+  const g0 = i.grammar;
+  // Movements in the picture are the strongest motivation an effect can have: they go first when the style has no rule.
+  const g = i.moments.some((m) => m.kind === 'action') && !g0.rules.some((r) => r.on === 'action') ? { ...g0, rules: [ACTION_RULE, ...g0.rules] } : g0;
   const clips = [...i.clips].sort((a, b) => a.start - b.start);
   const dur = clips.length ? clips.at(-1)!.start + clips.at(-1)!.dur : 0;
   const maxScale = i.maxScale ?? 1.15;

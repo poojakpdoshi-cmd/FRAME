@@ -299,6 +299,18 @@ export function paginate(
     if (p.words.length < 2 || shown >= 0.3) continue;
     if (next && fits([...p.words, ...next.words])) { next.words = [...p.words, ...next.words]; next.s = p.s; pages.splice(i--, 1); }
     else if (prev && fits([...prev.words, ...p.words])) { prev.words = [...prev.words, ...p.words]; prev.e = p.e; pages.splice(i--, 1); }
+    else if (prev && prev.words.length > 1) {
+      // Too wide to join whole ("comes up on GitHub." said in a quarter second after a pause): it takes the last words
+      // of the page before, the fewest that start it early enough to be read.
+      const end = next ? next.s : p.e + 0.5;
+      for (let k = 1; k < prev.words.length; k++) {
+        const ws = [...prev.words.slice(-k), ...p.words];
+        if (!fits(ws) || end - ws[0]!.s < 0.3) continue;
+        prev.words = prev.words.slice(0, -k); prev.e = prev.words.at(-1)!.e;
+        p.words = ws; p.s = ws[0]!.s;
+        break;
+      }
+    }
   }
   for (let i = 0; i < pages.length; i++) {
     const next = pages[i + 1];
@@ -473,7 +485,6 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
   const darkOnAccent = lum(c.accent) > 0.55;
   const highlight = hl === 'color' ? { color: c.accent } : hl === 'box' ? { box: c.accent, color: darkOnAccent ? '#0B0B0B' : '#FFFFFF' } : hl === 'scale' ? { scale: 1.12, color: c.accent } : undefined;
   const base = CAPTION_MOTION[motion];
-  const anim = base ? { ...base, ...(highlight && base.by === 'spoken' && { highlight }) } : undefined;
   const lineH = L.size * 1.22, pad = boxed ? Math.round(L.size * 0.28) : 0;
   const boxW = Math.min(1, (L.maxWidthPx + pad * 2 + L.size * 0.6) / W), boxH = Math.min(0.5, (lineH * 2 + pad * 2 + L.size * 0.3) / H);
   // Outline: default heavy black stroke; `stroke` scales it, and 0 removes it for ink-on-background captions.
@@ -481,7 +492,7 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
   const style = { id: 'cap', color: c.color, font, size: Math.round(L.size), upper: c.upper, ...(c.tracking !== undefined && { tracking: c.tracking }), ...strokeOf(c.stroke) };
   // Per-span overrides (authored decisions such as light captions over a dark insert) get their own style.
   const ranges = (c.ranges ?? []).filter((r) => r.to > r.from);
-  const rangeStyles = ranges.map((r, i) => ({ ...style, id: `cap${i + 1}`, ...(r.color && { color: r.color }), ...(r.stroke !== undefined && { strokeWidth: 0, ...strokeOf(r.stroke) }) }));
+  const rangeStyles = ranges.map((r, i) => ({ ...style, id: `cap${i + 1}`, ...(r.color && { color: r.color }), ...(r.stroke !== undefined && { strokeWidth: 0, ...strokeOf(r.stroke) }), ...(r.scale && r.scale > 1 && { size: Math.round(L.size * r.scale) }) }));
   const rangeOf = (t: number) => ranges.findIndex((r) => t >= r.from && t < r.to);
   const shadowOf = (on: boolean | undefined) => (on ? { shadow: { color: lum(c.color) > 0.5 ? '#000000A6' : '#FFFFFF59', blur: Math.round(L.size * 0.35), x: 0, y: Math.round(L.size * 0.06) } } : {});
   const out: SceneEntry[] = [];
@@ -489,8 +500,8 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
     const chunk = pages.slice(i0, i0 + 24);
     const t0 = Math.max(0, chunk[0]!.s - 0.02), t1 = Math.min(dur, Math.max(...chunk.map((p, k) => Math.min(pages[i0 + k + 1]?.s ?? dur, p.e + 0.35))));
     if (t1 - t0 < 0.05) continue;
-    const layers = chunk.map((p, k) => {
-      const next = pages[i0 + k + 1]?.s ?? dur;
+    const layers = chunk.map((p, kk) => {
+      const next = pages[i0 + kk + 1]?.s ?? dur;
       const end = Math.min(next, p.e + 0.35, dur);
       const pageSp = p.words.find((w) => w.speaker)?.speaker;
       const prefix = speakerPrefix(p.words, c);
@@ -499,15 +510,19 @@ export function captionScenes(tl: Timeline, words: TlWord[], dur: number, opts: 
       const pageColor = c.speakerColors && pageSp ? speakerHex(pageSp, c) : undefined;
       const ri = rangeOf(p.s), r = ri >= 0 ? ranges[ri] : undefined;
       const py = r?.y !== undefined ? Math.max(0.06, Math.min(0.94, r.y)) : L.y / H;
+      // A punch line: its own size and motion (its words land one by one, larger).
+      const k = r?.scale && r.scale > 1 ? r.scale : 1;
+      const pageBase = r?.motion ? CAPTION_MOTION[r.motion] : base;
+      const pageAnim = pageBase ? { ...pageBase, ...(highlight && pageBase.by === 'spoken' && { highlight }) } : undefined;
       return {
-        id: `p${i0 + k}`, kind: 'text', style: r ? `cap${ri + 1}` : 'cap', text, x: L.x / W, y: py, w: boxW, h: boxH,
+        id: `p${i0 + kk}`, kind: 'text', style: r ? `cap${ri + 1}` : 'cap', text, x: L.x / W, y: py, w: k > 1 ? Math.min(0.96, boxW * 1.08) : boxW, h: Math.min(0.5, boxH * k),
         start: Math.round((p.s - t0) * 1000) / 1000, end: Math.round((end - t0) * 1000) / 1000,
         wrap: true, maxLines: 2, overlap: true, ...(c.emphasis && { accentColor: r?.accent ?? c.accent }),
         ...(c.emphasisFont && { accentFont: c.emphasisFont }), ...(c.emphasis && c.emphasisBox && { accentBox: true }),
         ...(pageColor && { color: pageColor }),
         ...shadowOf(r?.shadow ?? c.shadow),
         ...(boxed && { bg: '#000000CC', pad, radius: Math.round(L.size * 0.3) }),
-        ...(anim && { anim: { ...anim, ...(next - p.e > 0.3 && { out: { at: Math.max(0.05, end - p.s - 0.14), d: 0.14, to: { o: 0 } } }) } }),
+        ...(pageAnim && { anim: { ...pageAnim, ...(next - p.e > 0.3 && { out: { at: Math.max(0.05, end - p.s - 0.14), d: 0.14, to: { o: 0 } } }) } }),
       };
     });
     out.push({ id: `captions-${out.length + 1}`, spec: { v: 1, at: Math.round(t0 * 1000) / 1000, duration: Math.round((t1 - t0) * 1000) / 1000, z: 90, styles: [style, ...rangeStyles], layers } as never });

@@ -63,17 +63,34 @@ import {
   parseAllowedRoots,
   resolveContainedPath,
   computeEnvelope,
+  quietAt,
+  retimeToVoice,
   parseOpString,
   addTransition,
+  storedMotion,
+  motionOnTimeline,
+  followFromTrack,
+  cropShare,
+  srcToTl,
+  MOTION_KINDS,
   type Envelope,
   type TakeEdge,
 } from '../../core/src/index.ts';
+import { eventLine, expandMotion, parseMotionString } from './motion-labels.ts';
+import { checkMovement } from '../../media/src/movement.ts';
+import { run } from '../../media/src/exec.ts';
 import { findMoments } from '../../story/src/moments.ts';
+import { expandStory, labelsBySentence, parseStoryString, storedStory } from './story-labels.ts';
+import { readingLang } from '../../speech/src/lexicon.ts';
+import { readStory, sentenceTable } from '../../story/src/story-read.ts';
+import { chooseStructure, fitStructure, type StructureFit } from '../../story/src/structure.ts';
+import { GENRES as STRUCTURE_GENRES, loadStructure, loadStructures } from '../../story/src/structures.ts';
 import { planDirection } from '../../story/src/direct.ts';
 import { maxCameraScale } from '../../story/src/camera.ts';
 import { probe, detectSilence, extractSpeechWav, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import { restoreVideo } from '../../media/src/restore.ts';
 import { takeEdges } from '../../media/src/settle.ts';
+import { presenterHead, type HeadBox } from '../../media/src/subject.ts';
 import { speechMap, alignAudit } from '../../media/src/speech.ts';
 import { analyzeReferenceReel, type ReferenceOptions, type ReferencePacing } from '../../media/src/reference.ts';
 import { colourStats, extractReferencePalette, styleFromAnalysis, type StyleProfile } from '../../media/src/style.ts';
@@ -84,7 +101,10 @@ import { sentences, speechStats, keywords, searchSentences } from '../../speech/
 import { planTimeline } from '../../story/src/planner.ts';
 import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
-import { judge, settleFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { judge, settleFindings, cutFindings, dropoutFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { rhythmFindings, structureFindings } from '../../render/src/craft-checks.ts';
+import { motionFindings } from '../../render/src/motion-checks.ts';
+import { audioEnvelope } from '../../media/src/speaker.ts';
 import { AUTO_GRAPHIC_PRESETS } from '../../story/src/autographics.ts';
 import { STRUCTURES } from '../../story/src/creative.ts';
 import { compileIntent } from '../../story/src/compiler.ts';
@@ -96,13 +116,14 @@ import { compilePreset, PRESET_KINDS, STYLE_PROFILES } from '../../story/src/pre
 import { TEMPLATES } from '../../story/src/templates.ts';
 import { gridPresenter } from '../../story/src/treatments.ts';
 import { BEAT_KINDS, DIRECTION_SCHEMA } from './direction.ts';
-import { discoverFontFamilies, FONT_ROLES, FONT_STACKS } from '../../motion/src/fonts.ts';
+import { discoverFontFamilies, FONT_ROLES, FONT_STACKS, resolveFont } from '../../motion/src/fonts.ts';
 import { PRESET_NAMES, presetCatalog } from '../../motion/src/presets.ts';
 import { compileScenes, diagnoseScenes, sceneRange } from '../../motion/src/scene.ts';
 import { applyCaptionFixes, captionScenes } from '../../motion/src/captions.ts';
-import { planVisuals, VISUALS_SCENE_PREFIX, VISUALS_TAG } from '../../story/src/visuals.ts';
+import { planVisuals, captionPaging, VISUALS_SCENE_PREFIX, VISUALS_TAG, type VScreen } from '../../story/src/visuals.ts';
 import { ICON_NAMES } from '../../motion/src/icons.ts';
 import { SFX, SFX_KINDS } from '../../render/src/sfx.ts';
+import { musicBedFile, barsFor, MUSIC_MOODS, MUSIC_MOOD_IDS } from '../../render/src/music-gen.ts';
 import { renderTimeline, contactSheet, reviewFrames, type RenderOptions } from '../../render/src/render.ts';
 import { runInspector } from '../../render/src/inspector.ts';
 import { reviewSampleTimes } from '../../render/src/review-sampling.ts';
@@ -119,7 +140,8 @@ import { beatGrid, pcm, SYNC_RATE } from '../../media/src/sync.ts';
 import { embedFile } from '../../media/src/semantic.ts';
 import { editingBrief, BRIEF_TASKS, type BriefTask } from '../../story/src/brief.ts';
 import { buildPlan, refreshPlan, applyOverrides, compilePlan, type EditPlan, type Override } from '../../story/src/plan.ts';
-import { computeShotMatch } from '../../render/src/color.ts';
+import { computeShotMatch, measureSignalStats, gradeToMatch, exposureCorrection, type LumaStats } from '../../render/src/color.ts';
+import { matchFraming } from '../../story/src/match.ts';
 import { startJob, waitJob, cancelJob, jobView, readJob } from '../../render/src/jobs.ts';
 
 export interface Ctx {
@@ -227,6 +249,7 @@ export async function importMedia(ctx: Ctx, inp: { paths: string[] }): Promise<R
       audio: pr.audio,
       vcodec: pr.vcodec,
       acodec: pr.acodec,
+      ...(pr.alead !== undefined && { alead: pr.alead }),
       size: statSync(file).size,
     });
     out.push(
@@ -306,14 +329,48 @@ export async function reference(ctx: Ctx, inp: { asset: string; style?: boolean 
 // ---------------------------------------------------------------- transcripts
 async function loadTranscript(p: Project, a: Asset): Promise<Transcript | undefined> {
   if (!a.tr) return undefined;
-  return readJsonOr<Transcript | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined);
+  return onPictureClock(await readJsonOr<Transcript | undefined>(p.cachePath('tr', `${a.tr}.json`), undefined), a);
+}
+
+/** The language the takes were transcribed in (the first that names one), for the story reader's lexicon. */
+async function spokenLang(p: Project, srcs: string[]): Promise<string | undefined> {
+  for (const id of srcs) {
+    const a = await p.asset(id).catch(() => undefined);
+    const tr = a && await loadTranscript(p, a);
+    if (tr?.lang && tr.lang !== 'und') return tr.lang;
+  }
+  return undefined;
+}
+
+const leads = new Map<string, number>();
+/** The asset's audio lead: measured at import, or probed once for assets imported before that. */
+async function leadOf(a: Asset): Promise<number> {
+  if (a.alead !== undefined) return a.alead;
+  if (!leads.has(a.path)) leads.set(a.path, a.audio && a.kind === 'video' ? ((await probe(a.path).catch(() => undefined))?.alead ?? 0) : 0);
+  return leads.get(a.path)!;
+}
+
+/**
+ * A transcript made before speech audio was put on the picture's clock has every word early by the audio's lead
+ * (0.3 s on a phone take: cuts clip word ends and the next take opens on silence). Its times move to the picture's clock.
+ * Imported subtitles already run on the player's clock and are left alone.
+ */
+export async function onPictureClock(tr: Transcript | undefined, a: Asset): Promise<Transcript | undefined> {
+  if (!tr || tr.clock === 'picture' || tr.engine === 'import') return tr;
+  const lead = await leadOf(a);
+  return lead ? { ...tr, words: tr.words.map((w) => ({ ...w, s: r2(w.s + lead, 3), e: r2(w.e + lead, 3) })), clock: 'picture' } : tr;
 }
 
 export async function transcriptsFor(p: Project, ids: Iterable<string>): Promise<Record<string, Word[] | undefined>> {
   const out: Record<string, Word[] | undefined> = {};
   for (const id of new Set(ids)) {
     const a = await p.asset(id);
-    out[id] = (await loadTranscript(p, a))?.words;
+    const tr = await loadTranscript(p, a);
+    const words = tr?.words;
+    // Each word starts where its voice does: a recogniser times some in the silence before them (a take's first word
+    // above all), which opened takes on silence and showed captions before the voice. Imported timings are a person's
+    // (or a script's) and are kept as given.
+    out[id] = words && a.audio && tr?.engine !== 'import' ? retimeToVoice(words, (await envelopesFor(p, [id]))[id]) : words;
   }
   return out;
 }
@@ -328,7 +385,8 @@ function transcriptKey(a: Asset, engine: string, inp: SpeechOptions, fileHash?: 
 }
 
 async function speechWav(p: Project, a: Asset, signal?: AbortSignal): Promise<string> {
-  const wav = p.cachePath('wav', `${a.hash}.wav`);
+  // `.pc`: on the picture's clock (older cached wavs dropped the audio's lead).
+  const wav = p.cachePath('wav', `${a.hash}.pc.wav`);
   if (await exists(wav)) return wav;
   const tmp = p.cachePath('wav', `${a.hash}.${randomUUID()}.tmp.wav`);
   try {
@@ -402,7 +460,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
   const fileHash = safeImportFile ? mediaHash(safeImportFile) : undefined;
   const key = transcriptKey(a, engine, inp, fileHash);
   const cacheFile = p.cachePath('tr', `${key}.json`);
-  let tr = inp.force ? undefined : await readJsonOr<Transcript | undefined>(cacheFile, undefined);
+  let tr = inp.force ? undefined : await onPictureClock(await readJsonOr<Transcript | undefined>(cacheFile, undefined), a);
   const cached = !!tr;
   const t0 = Date.now();
   const effectivePrompt = [inp.prompt, inp.glossary?.length ? `Vocabulary: ${inp.glossary.join(', ')}` : undefined].filter(Boolean).join('. ') || undefined;
@@ -420,7 +478,7 @@ export async function transcribe(ctx: Ctx, inp: { asset: string; engine?: string
       const rawWav = await speechWav(p, a, inp.signal);
       let cleanWav: string | undefined;
       const cleaned = async () => {
-        if (!cleanWav) { const out = p.cachePath('wav', `${a.hash}.clean.wav`); cleanWav = (await exists(out)) ? out : await cleanSpeechWav(ff, rawWav, out, inp.signal); }
+        if (!cleanWav) { const out = p.cachePath('wav', `${a.hash}.pc.clean.wav`); cleanWav = (await exists(out)) ? out : await cleanSpeechWav(ff, rawWav, out, inp.signal); }
         return cleanWav;
       };
       // Speech is measured once, on the original audio, so every attempt is judged against the same spans.
@@ -533,7 +591,7 @@ export async function transcribeBatch(ctx: Ctx, inp: SpeechOptions & { assets: s
           const key = transcriptKey(a, engine, inp);
           let tr: Transcript | undefined;
           try {
-            tr = await readJsonOr<Transcript | undefined>(reference(key), undefined);
+            tr = await onPictureClock(await readJsonOr<Transcript | undefined>(reference(key), undefined), a);
           } catch (error) {
             if (!(error instanceof SyntaxError)) throw error;
           }
@@ -694,7 +752,26 @@ async function opContext(p: Project, tl: Timeline) {
 }
 
 /** Speech-energy envelopes (10 ms RMS, dBFS) that `clean` reads pauses from; cached by asset hash. */
-async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
+/** The presenter's head in each video (cached per media): where a split frames the face. `null`: none found. */
+async function headsFor(p: Project, ids: Iterable<string>): Promise<Record<string, HeadBox | undefined>> {
+  const out: Record<string, HeadBox | undefined> = {};
+  let ff: string | undefined;
+  for (const id of new Set(ids)) {
+    const a = await p.asset(id).catch(() => undefined);
+    if (!a || a.kind !== 'video' || !a.w || !a.h) continue;
+    const key = p.cachePath('an', `${a.hash}-head1.json`);
+    let h = await readJsonOr<HeadBox | null | undefined>(key, undefined);
+    if (h === undefined) {
+      ff ??= (await ffmpegInfo()).ffmpeg;
+      h = (await presenterHead(ff, a.path, a.dur, a.w, a.h).catch(() => undefined)) ?? null;
+      await writeJson(key, h, false);
+    }
+    out[id] = h ?? undefined;
+  }
+  return out;
+}
+
+export async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
   const out: Record<string, Envelope | undefined> = {};
   let ff: string | undefined;
   for (const id of new Set(ids)) {
@@ -723,7 +800,7 @@ async function edgesFor(p: Project, ids: Iterable<string>): Promise<Record<strin
   for (const id of new Set(ids)) {
     const a = await p.asset(id).catch(() => undefined);
     if (!a || a.kind !== 'video' || !(a.dur > 0)) continue;
-    const key = p.cachePath('an', `${a.hash}-edges1.json`);
+    const key = p.cachePath('an', `${a.hash}-edges2.json`);
     let e = await readJsonOr<TakeEdge | undefined>(key, undefined);
     if (!e) {
       ff ??= (await ffmpegInfo()).ffmpeg;
@@ -848,7 +925,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
       // ... and the picture, for the ends of each take (unless every clean says edges=false).
       const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^\s*clean\b/.test(raw) && !/\bedges=(false|0|no)\b/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);
-      if (wantsEdges) c.edges = await edgesFor(p, base.clips.map((x) => x.src));
+      if (wantsEdges) c.edges = await edgesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
     }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
     const directNotes: string[] = [];
@@ -868,7 +945,14 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
         const a = Math.max(0, Math.floor(sw.s / env.hop)), b = Math.min(env.db.length, Math.ceil(sw.e / env.hop));
         return b > a ? Math.max(...env.db.slice(a, b)) : undefined;
       };
-      const moments = findMoments({ words, level, ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
+      const moments = findMoments({ words, level, lang: readingLang(words, await spokenLang(p, srcs)), ...(pack.effects.keyTerms && { keyTerms: pack.effects.keyTerms }) });
+      // Movements FRAME measured (motion op, confirmed or snapped) are moments too: the effect lands on the action.
+      for (const m of motionOnTimeline(draft, placedD)) {
+        const v = m.ev.check?.verdict;
+        if (v !== 'confirmed' && v !== 'snapped') continue;
+        moments.push({ kind: 'action', t: m.tlT, end: m.tlT1 ?? Math.round((m.tlT + 0.3) * 1000) / 1000, word: `${m.ev.kind}${m.ev.what ? ` ${m.ev.what}` : ''}`, strength: v === 'confirmed' ? 0.9 : 0.8, why: `${m.ev.kind} in the picture (${m.ev.check!.why})` });
+      }
+      moments.sort((a, b) => a.t - b.t);
       const meta = new Map((await p.assets()).map((x) => [x.id, x]));
       const maxScale = Math.min(...srcs.map((s) => maxCameraScale(meta.get(s) ?? {}, draft.settings)));
       const handleDur = (id: string) => (c.assets[id]?.kind === 'image' ? Infinity : c.assets[id]?.dur ?? Infinity);
@@ -882,7 +966,77 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       directNotes.push(`direct ${pack.id}: ${plan.placements.length} effects on ${moments.length} moments (${kinds}; max scale ${maxScale})`, ...plan.placements.map((x) => `  ${x.t}s ${x.moment} "${x.word}": ${x.effect} - ${x.why}`), ...plan.notes);
       return plan.ops;
     };
+    // `story`: number the sentences of the cut so far and anchor their roles to the source words.
+    const expandStoryOp = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const placedS = layout(draft);
+      const srcs = [...new Set(draft.clips.map((x) => x.src))];
+      Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
+      const r = expandStory(o, timelineWords(draft, c.transcripts, placedS), c.transcripts, storedStory(draft));
+      directNotes.push(r.note);
+      return r.ops;
+    };
+    // `motion`: movement an agent saw, anchored to the source and checked against the picture and sound here.
+    const expandMotionOp = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const ff = (await ffmpegInfo()).ffmpeg;
+      const r = await expandMotion(o, {
+        placed: layout(draft), assets: c.assets, before: storedMotion(draft),
+        check: async (src, events, tracks) => {
+          const a = await p.asset(src).catch(() => undefined);
+          if (!a || a.kind !== 'video') { for (const e of events) e.check = { verdict: 'agent-only', t: e.t, dt: 0, why: 'not a video asset' }; return; }
+          const an = (await cachedFootage(p, [src])).get(src);
+          const words = (c.transcripts[src] ?? (await transcriptsFor(p, [src]))[src]) ?? [];
+          await checkMovement(ff, { file: a.path, fps: a.fps ?? 30, audio: a.audio, dur: a.dur }, events, tracks, {
+            ...(words.length && { speech: words.map((w) => [w.s, w.e] as [number, number]) }),
+            ...(an?.inferred.gestureCues && { gestures: an.inferred.gestureCues.map((g) => ({ t: g.apexT, kind: g.kind })) }),
+            ...(an?.observed.tracks && { tracks: an.observed.tracks.map((t) => ({ label: t.label, boxes: t.boxes })) }),
+          });
+        },
+      });
+      directNotes.push(r.note);
+      return r.ops;
+    };
+    // `reframe follow=motion:<what>`: crop keys that keep a recorded track centred (one reframe per clip showing it).
+    const expandFollowMotion = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const what = String(o.follow).slice(7).trim().toLowerCase();
+      const tracks = (storedMotion(draft)?.tracks ?? []).filter((t) => t.what.toLowerCase() === what && t.check?.verdict !== 'contradicted');
+      if (!tracks.length) throw new FrameError('E_NOT_FOUND', `reframe: no usable track '${what}'`, 'record it with the motion op (tracks), then check its verdict with video_inspect {what:"motion"}');
+      const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+      const clips = typeof o.clip === 'string' ? draft.clips.filter((x) => x.id === o.clip) : draft.clips;
+      const out: unknown[] = [];
+      for (const cl of clips) {
+        const a = meta.get(cl.src);
+        const tr = tracks.find((t) => t.src === cl.src);
+        if (!tr || !a?.w || !a.h) continue;
+        const keys = followFromTrack(tr, cl.in, cl.out, cropShare({ w: a.w, h: a.h }, { w: draft.settings.w, h: draft.settings.h }));
+        if (keys.length) out.push({ op: 'reframe', clip: cl.id, follow: keys });
+      }
+      if (!out.length) throw new FrameError('E_RANGE', `reframe: track '${what}' is not in ${typeof o.clip === 'string' ? `clip ${o.clip}` : 'any clip'}`);
+      directNotes.push(`reframe follows ${what} on ${out.length} clip(s)`);
+      return out;
+    };
     // `visuals`: read what is said in the cut so far and decide the panels, the split/full layout and the captions.
+    // Product pictures must be imported images; their width/height place a cursor on them.
+    const screensOf = async (list: VScreen[]): Promise<VScreen[]> => {
+      const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+      return Promise.all(list.map(async (s) => {
+        const m = meta.get(s.asset);
+        if (m?.kind === 'video') {
+          // A screen recording: its clicks come from the op, or from the markers its capture wrote beside it (rec.json).
+          let clicks = s.clicks;
+          if (!clicks) {
+            const side = m.path.replace(/.[^.\/]+$/, '.json');
+            const j = await fsp.readFile(side, 'utf8').then((t) => JSON.parse(t) as { markers?: { t: number }[] }).catch(() => undefined);
+            clicks = j?.markers?.map((x) => x.t).filter((t) => Number.isFinite(t));
+          }
+          return { ...s, video: m.dur, ...(clicks?.length && { clicks }), ...(m.w && m.h && { aspect: m.w / m.h }) };
+        }
+        if (!m || m.kind !== 'image') throw new FrameError('E_INPUT', `visuals: screen ${s.asset} is not an imported image or screen recording`, 'frame import <screenshot.png|recording.mp4>, then name its id (i1…) in screens');
+        return { ...s, ...(m.w && m.h && { aspect: m.w / m.h }) };
+      }));
+    };
     const expandVisuals = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
       const pack = loadStylePack(String(o.style));
       const draft = applyOps(structuredClone(base), sofar, c).tl;
@@ -891,18 +1045,111 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       Object.assign(c.transcripts, await transcriptsFor(p, srcs.filter((s) => !(s in c.transcripts))));
       const words = timelineWords(draft, c.transcripts, placedV);
       const dur = duration(draft);
+      // The visuals set the captions' paging (whole phrases): the splits land on the pages as they will be.
+      const capWords = draft.captions.maxWords;
+      Object.assign(draft.captions, captionPaging(capWords));
       const pages = captionScenes(draft, words, dur)
         .flatMap((sc) => (sc.spec.layers as unknown as { start?: number }[]).map((l) => Math.round((Number(sc.spec.at) + (l.start ?? 0)) * 1000) / 1000))
         .sort((a, b) => a - b);
+      // One framing for every split: the head where the takes, weighted by how long each plays, put it.
+      const heads = await headsFor(p, srcs);
+      const head = (() => {
+        let wsum = 0, x = 0, y = 0, h = 0;
+        for (const q of placedV) { const b = heads[q.clip.src]; if (b) { wsum += q.dur; x += b.x * q.dur; y += b.y * q.dur; h += b.h * q.dur; } }
+        return wsum >= dur * 0.5 ? { x: Math.round((x / wsum) * 1000) / 1000, y: Math.round((y / wsum) * 1000) / 1000, h: Math.round((h / wsum) * 1000) / 1000 } : undefined;
+      })();
+      // Brand kit: its colour and font over the style pack's; its logo is an imported image.
+      const theme = { ...pack.look.theme, ...(typeof o.accent === 'string' && { accent: o.accent }),
+        ...(typeof o.font === 'string' && { fonts: { ...pack.look.theme.fonts, strong: o.font } }) };
+      const logoMeta = typeof o.logo === 'string' ? (await p.assets()).find((x) => x.id === o.logo) : undefined;
+      if (typeof o.logo === 'string' && logoMeta?.kind !== 'image') throw new FrameError('E_INPUT', `visuals: logo ${o.logo} is not an imported image`, 'frame import <logo.png>, then name its id in logo');
+      // The end card plays over the last frame, held: a freeze after the last clip (one, however often visuals re-runs).
+      const endD = typeof o.end === 'number' && o.end >= 1 ? o.end : 0;
+      const lastClip = draft.clips.at(-1);
+      const held = lastClip?.freeze && lastClip.mute ? lastClip.freeze : 0;
+      const r3e = (x: number) => Math.round(x * 1000) / 1000;
+      const fAt = r3e(Math.max(0, dur - held - 1 / draft.settings.fps)), fD = r3e(endD - held);
+      const hold: unknown[] = endD > held + 1e-3 ? [{ op: 'freeze', at: fAt, d: fD }] : [];
       const plan = planVisuals({
-        words: applyCaptionFixes(words, draft.captions.fix), dur, theme: pack.look.theme, pageStarts: pages,
-        hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: draft.captions.font ?? pack.look.captions.font,
+        ...(head && { head }),
+        words: applyCaptionFixes(words, draft.captions.fix), dur: Math.round((dur - held) * 1000) / 1000, theme, pageStarts: pages,
+        hookFull: pack.layout.hookFull[0], maxSplitRun: pack.layout.maxSplitRun, fps: draft.settings.fps, captionFont: (typeof o.font === 'string' ? o.font : undefined) ?? draft.captions.font ?? pack.look.captions.font,
+        ...(logoMeta && { logo: { asset: logoMeta.id, ...(logoMeta.w && logoMeta.h && { aspect: logoMeta.w / logoMeta.h }) } }),
+        ...(endD && { end: { d: endD, ...(typeof o.follow === 'string' && { follow: o.follow }) } }),
+        ...(o.progress === true && { progress: true }),
         ...(Array.isArray(o.names) && { names: o.names as string[] }), ...(typeof o.brand === 'string' && { brand: o.brand }),
+        ...(Array.isArray(o.screens) && { screens: await screensOf(o.screens as VScreen[]) }),
+        ...(o.site && typeof o.site === 'object' ? { site: o.site as { domain: string; title?: string } } : {}),
+        ...(typeof o.captionY === 'number' && { captionY: o.captionY }),
+        ...(typeof capWords === 'number' && { captionWords: capWords }),
       });
       directNotes.push(...plan.notes.map((x, k) => (k ? x : `${x} (${pack.id})`)));
       // Re-runnable: what an earlier `visuals` added goes first.
       const old = (draft.scenes ?? []).filter((s) => s.id.startsWith(VISUALS_SCENE_PREFIX)).map((s) => ({ op: 'remove', id: s.id }));
-      return [...old, { op: 'strip', tag: VISUALS_TAG }, ...plan.ops];
+      return [...old, { op: 'strip', tag: VISUALS_TAG }, ...hold, ...plan.ops];
+    };
+    // `music mood <m>`: no track to license, so FRAME synthesizes one as long as the cut (in whole bars) and imports it.
+    const expandMusic = async (o: Record<string, unknown>, sofar: unknown[]): Promise<Record<string, unknown>> => {
+      const mood = String(o.mood);
+      if (!MUSIC_MOODS[mood]) throw new FrameError('E_INPUT', `music: unknown mood ${mood}`, `one of ${MUSIC_MOOD_IDS.join(', ')}`);
+      const bpm = typeof o.bpm === 'number' ? o.bpm : MUSIC_MOODS[mood]!.bpm;
+      const total = duration(applyOps(structuredClone(base), sofar, c).tl);
+      const file = await musicBedFile(path.join(p.dir, 'gen'), mood, { bpm, bars: barsFor(total + 4, bpm) });
+      const pr = await probe(file);
+      const { asset } = await p.addAsset({ kind: 'audio', path: file, name: path.basename(file), hash: mediaHash(file), dur: pr.dur, audio: true, acodec: pr.acodec, size: statSync(file).size });
+      c.assets[asset.id] = { dur: asset.dur, kind: asset.kind, path: asset.path };
+      const { mood: _m, ...rest } = o;
+      return { ...rest, src: asset.id, bpm, resolveEnd: o.resolveEnd ?? true };
+    };
+    // `match`: the takes as one shoot. Look: each take's exposure and white balance to the reference take's, and a
+    // too-bright or blown picture corrected. Framing: each take's head to the size and place of the largest one's.
+    const expandMatch = async (o: Record<string, unknown>, sofar: unknown[]): Promise<unknown[]> => {
+      const draft = applyOps(structuredClone(base), sofar, c).tl;
+      const placedM = layout(draft);
+      const what = String(o.what ?? 'all'), maxScale = typeof o.max === 'number' ? o.max : 1.2;
+      const play = new Map<string, number>();
+      for (const q of placedM) if (!q.clip.freeze) play.set(q.clip.src, (play.get(q.clip.src) ?? 0) + q.dur);
+      const srcs = [...play.keys()];
+      if (srcs.length === 0) return [];
+      const ref = typeof o.ref === 'string' ? o.ref : srcs.reduce((a, b) => ((play.get(b) ?? 0) > (play.get(a) ?? 0) ? b : a));
+      const out: unknown[] = [];
+      if (what !== 'framing') {
+        const stats = new Map<string, LumaStats>();
+        for (const s of new Set([ref, ...srcs])) {
+          const a = await p.asset(s).catch(() => undefined);
+          if (!a || a.kind !== 'video') continue;
+          const used = draft.clips.filter((x) => x.src === s);
+          const r0 = used.length ? Math.min(...used.map((x) => x.in)) : 0, r1 = used.length ? Math.max(...used.map((x) => x.out)) : a.dur;
+          const key = p.cachePath('an', `${a.hash}-luma1-${Math.round(r0 * 10)}-${Math.round(r1 * 10)}.json`);
+          let st = await readJsonOr<LumaStats | undefined>(key, undefined);
+          if (!st) { st = await measureSignalStats(a.path, [r0, Math.max(r0 + 0.1, r1)]); await writeJson(key, st, false); }
+          stats.set(s, st);
+        }
+        const rs = stats.get(ref);
+        if (rs) {
+          const fix = exposureCorrection(rs);
+          for (const s of srcs) {
+            const st = stats.get(s);
+            if (!st) continue;
+            const m = s === ref ? {} : gradeToMatch(rs, st);
+            const own = exposureCorrection(st);
+            const exposure = Math.round(((m.exposure ?? 0) + (fix.exposure ?? 0)) * 100) / 100;
+            const grade = { ...m, ...(Math.abs(exposure) > 0.03 ? { exposure } : {}), ...(own.highlights !== undefined && { highlights: own.highlights }) };
+            // Contrast and saturation from a tiny sample swing too far: only white balance and light are matched.
+            delete (grade as Record<string, unknown>).contrast; delete (grade as Record<string, unknown>).saturation;
+            if (!Object.keys(grade).length) continue;
+            for (const x of draft.clips.filter((y) => y.src === s)) out.push({ op: 'color', clip: x.id, ...grade });
+            directNotes.push(`match look ${s}${s === ref ? ' (ref)' : ''}: luma ${Math.round(st.yAvg)}/${Math.round(st.yHigh)} -> ${JSON.stringify(grade)}`);
+          }
+        }
+      }
+      if (what !== 'look') {
+        const heads = await headsFor(p, srcs);
+        const plan = matchFraming(draft.clips.map((x) => ({ id: x.id, src: x.src, base: x.base })), heads, { maxScale, ...(typeof o.ref === 'string' && { ref: o.ref }) });
+        out.push(...plan.ops);
+        directNotes.push(...plan.notes);
+      }
+      return out;
     };
     const expandOps = async (rawList: unknown[]): Promise<unknown[]> => {
       const out: unknown[] = [];
@@ -920,9 +1167,19 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       })();
       for (const raw of rawList) {
         const asDirect = typeof raw === 'string' && raw.trim().split(' ')[0] === 'direct' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'direct' ? raw as Record<string, unknown> : undefined;
+        const asStory = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'story' ? parseStoryString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'story' && !(raw as { labels?: unknown }).labels ? raw as Record<string, unknown> : undefined;
+        if (asStory) { out.push(...await expandStoryOp(asStory, out)); continue; }
+        const asMotion = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'motion' ? parseMotionString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'motion' && !(raw as { set?: unknown }).set ? raw as Record<string, unknown> : undefined;
+        if (asMotion) { out.push(...await expandMotionOp(asMotion, out)); continue; }
+        const asReframe = typeof raw === 'string' && raw.trim().split(/\s+/)[0] === 'reframe' && /\bfollow=motion:/.test(raw) ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'reframe' && typeof (raw as { follow?: unknown }).follow === 'string' && String((raw as { follow: string }).follow).startsWith('motion:') ? raw as Record<string, unknown> : undefined;
+        if (asReframe && typeof asReframe.follow === 'string' && asReframe.follow.startsWith('motion:')) { out.push(...await expandFollowMotion(asReframe, out)); continue; }
         if (asDirect) { out.push(...await expandDirect(asDirect, out)); continue; }
         const asVisuals = typeof raw === 'string' && raw.trim().split(' ')[0] === 'visuals' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'visuals' ? raw as Record<string, unknown> : undefined;
         if (asVisuals) { out.push(...await expandVisuals(asVisuals, out)); continue; }
+        const asMatch = typeof raw === 'string' && raw.trim().split(' ')[0] === 'match' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'match' ? raw as Record<string, unknown> : undefined;
+        if (asMatch) { out.push(...await expandMatch(asMatch, out)); continue; }
+        const asMusic = typeof raw === 'string' && raw.trim().split(' ')[0] === 'music' ? parseOpString(raw) : raw && typeof raw === 'object' && (raw as { op?: unknown }).op === 'music' ? raw as Record<string, unknown> : undefined;
+        if (asMusic && typeof asMusic.mood === 'string' && !asMusic.src && !asMusic.off) { out.push(await expandMusic(asMusic, out)); continue; }
         if (raw && typeof raw === 'object') {
           const o = raw as Record<string, unknown>;
           if (o.op === 'matchcut' && o.mode !== 'legacy' && !o.align && typeof o.fromClip === 'string' && typeof o.toClip === 'string') {
@@ -1280,7 +1537,15 @@ async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, i
     const extra = footageFindings(tl, analyses, { constraints: inp.constraints as never, genre: inp.genre, goal: inp.goal as never });
     // Phase 7.3 editorial checks: objective defects vs advisories vs explicit preferences, with evidence.
     const sources = await transcriptsFor(p, tl.clips.map((c) => c.src));
-    const lib = (tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
+    // A stored transcript whose word times were spread over segments says so: the checks must know without being told.
+    let approx = false;
+    for (const id of new Set(tl.clips.map((c) => c.src))) if ((await loadTranscript(p, await p.asset(id)).catch(() => undefined))?.approx) approx = true;
+    const transcript = inp.transcript ?? (approx ? { approx: true } : undefined);
+    // The measured voice (the envelopes `clean` cut by): a cut in silence clips nothing, even inside a stretched word time.
+    const envs = await envelopesFor(p, tl.clips.map((c) => c.src));
+    // The side a cut removes must be silent; the kept side may still be decaying (20 ms).
+    const silentAt = (src: string, t: number, edge: 'in' | 'out') => !!envs[src] && quietAt(envs[src]!, t, edge === 'out' ? 0.02 : 0.05, edge === 'out' ? 0.05 : 0.02);
+    const lib =(tl.broll.length || tl.scenes?.length || inp.opportunities?.length ? (await readLibrary(p)).entries : []);
     const assetTerms = new Map<string, string[]>();
     for (const b of tl.broll) { const as = assets.get(b.src); const e = as && lib.find((x) => path.resolve(x.file) === path.resolve(as.path)); if (e) assetTerms.set(b.src, [...e.tags, ...(e.title ? [e.title] : []), ...(e.description ? [e.description] : []), ...(e.modelTags ?? [])]); }
     for (const sc of tl.scenes ?? []) for (const l of sc.spec.layers) {
@@ -1300,7 +1565,7 @@ async function qaInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProject>>, i
     });
     // Screen recordings are judged as interfaces (their text must be readable), not as footage.
     const qaAssets = new Map([...assets].map(([id, a]) => [id, { ...a, screen: lib.some((x) => (x.kind === 'screen-recording' || x.provenance === 'screen-capture') && path.resolve(x.file) === path.resolve(a.path)) }]));
-    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript: inp.transcript, opportunities, sources, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
+    const ed = await editorialFindings(tl, words, analyses, { constraints: inp.constraints, genre: inp.genre, goal: inp.goal, direction: inp.direction, glossary: inp.glossary, transcript, opportunities, sources, quietAt: silentAt, assetTerms, renderedPath, renderedRange: inp.renderedRange, assets: qaAssets, ffmpeg: (await ffmpegInfo()).ffmpeg });
     const findings = [...report.findings, ...extra, ...ed.findings];
     const objective = report.defects + ed.summary.objective;
     const hasPresenter = [...analyses.values()].some((a) => (a.inferred.presenter?.confidence ?? 0) >= 0.4);
@@ -1338,6 +1603,35 @@ async function styleOpOfEdit(p: Awaited<ReturnType<typeof openProject>>, rev?: n
   return undefined;
 }
 
+/** The `visuals` op with each screen that reads too small (an `unreadable-screenshot` defect) cropped to what reads. */
+export function tightenScreens(vis: Record<string, unknown>, findings: { code: string; severity: string; detail?: unknown }[]): Record<string, unknown> {
+  if (!Array.isArray(vis.screens)) return vis;
+  const keepOf = new Map<string, number>();
+  for (const f of findings) {
+    const dt = f.detail as { asset?: string; keep?: number } | undefined;
+    if (f.severity !== 'defect' || f.code !== 'unreadable-screenshot' || !dt?.asset || typeof dt.keep !== 'number' || dt.keep >= 1) continue;
+    keepOf.set(dt.asset, Math.min(keepOf.get(dt.asset) ?? 1, dt.keep));
+  }
+  if (!keepOf.size) return vis;
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  const screens = (vis.screens as { asset: string; crop?: { x: number; y: number; w: number; h: number }; point?: [number, number] }[]).map((s) => {
+    const keep = keepOf.get(s.asset);
+    if (keep === undefined) return s;
+    const c = s.crop ?? { x: 0.5, y: 0.5, w: 1, h: 1 };
+    const k = Math.max(0.05, keep * 0.95); // a little under: the estimate is a guess, not a measurement
+    const w = c.w * k, h = c.h * k;
+    // Around what the cursor clicks when it is inside the region shown now, else the region's centre.
+    const inside = s.point && Math.abs(s.point[0] - c.x) <= c.w / 2 && Math.abs(s.point[1] - c.y) <= c.h / 2;
+    const [px, py] = inside ? s.point! : [c.x, c.y];
+    const clamp = (v: number, half: number, lo: number, hi: number) => Math.min(hi - half, Math.max(lo + half, v));
+    // Inside the region shown now (and the picture).
+    const x = clamp(px, w / 2, Math.max(0, c.x - c.w / 2), Math.min(1, c.x + c.w / 2));
+    const y = clamp(py, h / 2, Math.max(0, c.y - c.h / 2), Math.min(1, c.y + c.h / 2));
+    return { ...s, crop: { x: r3(x), y: r3(y), w: r3(w), h: r3(h) } };
+  });
+  return { ...vis, screens };
+}
+
 /**
  * FRAME checks its own edit: the QA of the revision (and of its newest render, found by itself), read against what
  * the edit's style pack does on purpose, plus whether a shot shows the camera starting or stopping. A short verdict;
@@ -1354,10 +1648,35 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   let pack: ReturnType<typeof loadStylePack> | undefined;
   try { pack = style ? loadStylePack(style) : undefined; } catch { pack = undefined; }
   const edges = await edgesFor(p, tl.clips.map((c) => c.src));
-  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges)];
+  const placedC = layout(tl);
+  const cutSrcs = [...new Set(tl.clips.map((c) => c.src))];
+  const cutTrs = await transcriptsFor(p, cutSrcs);
+  const cutWords = timelineWords(tl, cutTrs, placedC);
+  const renderedFile = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file').catch(() => undefined) : found;
+  const heard = renderedFile ? await audioEnvelope((await ffmpegInfo()).ffmpeg, renderedFile, 0.02).catch(() => undefined) : undefined;
+  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords), ...(heard ? dropoutFindings(heard, 0.02) : [])];
+  // Once the editor has chosen a structure (the story op), the paper edit is checked against it, and the cut's rhythm.
+  const story = storedStory(tl);
+  if (story?.structure && cutWords.length) {
+    let structure: ReturnType<typeof loadStructure> | undefined;
+    try { structure = loadStructure(story.structure); } catch { structure = undefined; }
+    if (structure) {
+      const lang = await spokenLang(p, cutSrcs);
+      const read = readStory({ words: cutWords, lang, labels: labelsBySentence(cutWords, cutTrs, story) });
+      const dur = Math.max(0, ...placedC.map((x) => x.start + x.dur));
+      findings.push(...structureFindings(fitStructure(read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role })), structure, dur)), ...rhythmFindings(tl, structure.rhythm));
+    }
+  }
+  // Movement agents recorded (the motion op) and FRAME checked: joins, graphics, the crop and effects against it.
+  if (storedMotion(tl)) {
+    const sizes = new Map((await p.assets()).map((a) => [a.id, a.w && a.h ? { w: a.w, h: a.h } : undefined]));
+    findings.push(...motionFindings(tl, (s) => sizes.get(s)));
+  }
   // A defect inside a panel FRAME planned (`visuals`) is fixed by planning the panels again with the same op:
   // the planner fits and colours them for this machine and these words.
-  const vis = styleOp?.op === 'visuals' ? styleOp : undefined;
+  // A product screenshot too small to read is planned again showing less of it: its crop narrowed to what reads on a
+  // phone, around the point the cursor clicks (else its centre).
+  const vis = styleOp?.op === 'visuals' ? tightenScreens(styleOp, findings) : undefined;
   if (vis) for (const f of findings) if (f.severity === 'defect' && !f.fixOps?.length && new RegExp(`scene ${VISUALS_SCENE_PREFIX}`).test(f.msg)) f.fixOps = [vis];
   const v = judge(findings, tl, { intended: pack?.checks.intended });
   const rendered = inp.file ?? (found ? path.relative(p.root, found).replace(/\\/g, '/') : undefined);
@@ -1373,7 +1692,129 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   return { ...out, fixed: { rev: applied.rev, ops: v.fixOps }, hint: 'render the new revision, then check it' };
 }
 
-export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fix?: boolean; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
+/**
+ * A small copy of a take (source seconds) or of the cut (timeline seconds, no effects) for an agent's video reader, with
+ * the time and frame number burned into a corner: the agent reads exact times off the picture instead of estimating
+ * them. 480 px on the long side, the source's frame rate, sound kept; a draft encode made only when asked.
+ */
+async function watchCopy(p: Project, inp: { asset?: string; rev?: number; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+  const ff = (await ffmpegInfo()).ffmpeg;
+  const dir = path.join(p.root, '.tmep', 'watch');
+  await fsp.mkdir(dir, { recursive: true });
+  // drawtext reads the font from the working folder: no drive letter to escape in the filter.
+  const font = resolveFont('mono').file ?? resolveFont('regular').file;
+  if (font) await fsp.copyFile(font, path.join(dir, 'tc.ttf')).catch(() => undefined);
+  const hasFont = !!font && await exists(path.join(dir, 'tc.ttf'));
+  const stamp = (fps: number) => hasFont ? `,drawtext=fontfile=tc.ttf:text='%{pts\\:hms}  f%{n}':x=8:y=8:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=4,fps=${fps}` : `,fps=${fps}`;
+  const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart'];
+  const size = (w?: number, h?: number) => ((w ?? 16) >= (h ?? 9) ? 'scale=480:-2' : 'scale=-2:480');
+  let out: string, base: 'source' | 'timeline', dur: number, fps: number, write: string, src: string | undefined;
+  if (inp.asset) {
+    const a = await p.asset(inp.asset);
+    if (a.kind !== 'video') throw new FrameError('E_INPUT', `${a.id} is not a video`);
+    fps = Math.round(a.fps ?? 30) || 30; dur = a.dur; base = 'source'; src = a.id;
+    out = path.join(dir, `${a.id}.mp4`);
+    await run(ff, ['-v', 'error', '-y', '-i', a.path, '-vf', `${size(a.w, a.h)}${stamp(fps)}`, ...(a.audio ? [] : ['-an']), ...enc, path.basename(out)], { cwd: dir, timeoutMs: 600000, signal: inp.signal });
+    write = `motion ${a.id} 12.4=point@0.62,0.40 20.2=impact/ball (times as burned in: this take's own seconds)`;
+  } else {
+    const head = (await p.manifest()).head;
+    const rev = inp.rev ?? head;
+    const tl = await p.timeline(rev);
+    const placed = layout(tl);
+    if (!placed.length) throw new FrameError('E_STATE', 'the cut is empty', 'watch one take: video_inspect {what:"watch", asset:"v1"}');
+    if (placed.length > 150) throw new FrameError('E_RANGE', `the cut has ${placed.length} clips (watch copies take up to 150)`, 'watch the takes one by one: video_inspect {what:"watch", asset}');
+    const meta = new Map((await p.assets()).map((x) => [x.id, x]));
+    fps = tl.settings.fps || 30; base = 'timeline';
+    const first = meta.get(placed[0]!.clip.src);
+    const [W, H] = (first?.w ?? 16) >= (first?.h ?? 9) ? [480, Math.round((480 * (first?.h ?? 9)) / (first?.w ?? 16) / 2) * 2] : [Math.round((480 * (first?.w ?? 9)) / (first?.h ?? 16) / 2) * 2, 480];
+    const args: string[] = ['-v', 'error', '-y'];
+    const chains: string[] = [];
+    let n = 0;
+    placed.forEach((q, i) => {
+      // Each clip shows from its start to the next clip's start (the later clip is on top in a transition).
+      const until = placed[i + 1]?.start ?? q.start + q.dur;
+      const len = Math.max(1 / fps, until - q.start);
+      const a = meta.get(q.clip.src);
+      if (!a) throw new FrameError('E_NOT_FOUND', `no asset ${q.clip.src}`);
+      const sp = q.clip.speed || 1;
+      const iv = n++;
+      args.push('-ss', String(Math.round(q.clip.in * 1000) / 1000), '-t', String(Math.round(len * sp * 1000) / 1000), ...(a.kind === 'image' ? ['-loop', '1'] : []), '-i', a.path);
+      let ia = iv;
+      if (!a.audio || a.kind !== 'video') { ia = n++; args.push('-f', 'lavfi', '-t', String(Math.round(len * 1000) / 1000), '-i', 'anullsrc=r=48000:cl=stereo'); }
+      chains.push(`[${iv}:v]setpts=(PTS-STARTPTS)/${sp},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},trim=duration=${Math.round(len * 1000) / 1000}[v${i}]`);
+      const tempo = sp !== 1 && ia === iv ? `,atempo=${sp}` : '';
+      chains.push(`[${ia}:a]asetpts=PTS-STARTPTS${tempo},aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=${Math.round(len * 1000) / 1000}[a${i}]`);
+    });
+    const cat = placed.map((_, i) => `[v${i}][a${i}]`).join('') + `concat=n=${placed.length}:v=1:a=1[cv][ca]`;
+    chains.push(cat, `[cv]null${stamp(fps)}[ov]`);
+    out = path.join(dir, `cut-r${rev}.mp4`);
+    dur = Math.round(Math.max(...placed.map((q) => q.start + q.dur)) * 1000) / 1000;
+    await run(ff, [...args, '-filter_complex', chains.join(';'), '-map', '[ov]', '-map', '[ca]', ...enc, path.basename(out)], { cwd: dir, timeoutMs: 600000, signal: inp.signal });
+    write = 'motion 12.4=point@0.62,0.40 20.2=impact/ball (times as burned in: seconds of the cut; FRAME anchors them to the takes)';
+  }
+  return {
+    ok: 1, file: path.relative(p.root, out).replace(/\\/g, '/'), base, ...(src && { asset: src }), dur, fps, timecode: hasFont,
+    read: hasFont ? 'the corner shows the time (h:m:s.ms) and the frame number: write the times you read there' : 'no font found for the timecode: times are the video\'s own seconds',
+    write, kinds: MOTION_KINDS.join(', '),
+    event: '<t>[-<t1>]=<kind>[:<dir>][/<what>][@x,y]: x, y where the movement happens (frame fractions), what with underscores for spaces; tracks as JSON {op:"motion", tracks:[{what, keys:[{t,x,y}]}]}',
+    hint: 'FRAME checks every movement against the picture and sound and moves it to the frame it really happens on: read the verdicts with video_inspect {what:"motion"}',
+  };
+}
+
+/**
+ * The editing method as gates (the order the approved sessions worked in): which stages are done, the evidence, and the
+ * one command to run next. Cheap: it reads the project, it measures nothing.
+ */
+async function nextInspect(p: Awaited<ReturnType<typeof openProject>>): Promise<Record<string, unknown>> {
+  const stages: { stage: string; done: boolean; evidence: string; next: string; optional?: true }[] = [];
+  const add = (stage: string, done: boolean, evidence: string, next: string, optional?: true) => stages.push({ stage, done, evidence, next, ...(optional && { optional }) });
+  const assets = await p.assets();
+  const videos = assets.filter((a) => a.kind === 'video');
+  add('footage', videos.length > 0, `${videos.length} video asset(s)`, 'video_import {paths}');
+  // Research before editing: how viral videos of this type are cut, with sources (or the built-in rules, said aloud).
+  const guide = await readJsonOr<{ mode?: string; sources?: unknown[]; rules?: unknown[] } | undefined>(path.join(p.root, 'research', 'guide.json'), undefined);
+  add('research', !!guide, guide ? `research/guide.md: ${guide.mode} guide, ${guide.sources?.length ?? 0} source(s), ${guide.rules?.length ?? 0} rule(s)` : 'no research guide', 'video_research {action:"plan", genre, topic}: search each query, then video_research {action:"save", guide} (no web: offline:true, and tell the user)');
+  const head = (await p.manifest()).head;
+  const tl = head > 0 ? await p.timeline(head) : undefined;
+  const used = tl ? [...new Set(tl.clips.map((c) => c.src))] : videos.map((a) => a.id);
+  const untranscribed: string[] = [];
+  let lang: string | undefined;
+  for (const id of used) {
+    const a = assets.find((x) => x.id === id);
+    if (!a || a.kind !== 'video' || !a.audio) continue;
+    const tr = await loadTranscript(p, a);
+    if (!tr) untranscribed.push(id); else lang ??= tr.lang;
+  }
+  add('words', used.length > 0 && !untranscribed.length, untranscribed.length ? `no transcript: ${untranscribed.join(', ')}` : `transcribed${lang ? ` (${lang})` : ''}`, `video_transcribe {asset:"${untranscribed[0] ?? videos[0]?.id ?? 'v1'}"} and read the words`);
+  add('cut', !!tl?.clips.length, tl ? `rev ${head}: ${tl.clips.length} clip(s)` : 'no timeline', 'video_plan {template|script} or video_edit {ops:["keep v1 ..."]}');
+  const story = tl ? storedStory(tl) : undefined;
+  let paper = 'no structure chosen';
+  let paperDone = false;
+  if (tl && story?.structure) {
+    const trs = await transcriptsFor(p, used);
+    const placed = layout(tl);
+    const words = timelineWords(tl, trs, placed);
+    const read = readStory({ words, lang, labels: labelsBySentence(words, trs, story) });
+    const fit = fitStructure(read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role })), loadStructure(story.structure), Math.max(0, ...placed.map((x) => x.start + x.dur)));
+    paperDone = !fit.missing.length;
+    paper = `${story.structure}: ${story.labels.length} label(s), fit ${fit.score}${fit.missing.length ? `, missing ${fit.missing.join(', ')}` : ''}`;
+  }
+  add('paper edit', paperDone, paper, 'video_inspect {what:"sentences"}, then video_edit {ops:["story <structure> 1=hook 2-3=problem 7=cut"]}');
+  const moves = tl ? storedMotion(tl) : undefined;
+  add('movement', !!moves?.events.length || !!moves?.tracks.length, moves ? `${moves.events.length} movement(s), ${moves.tracks.length} track(s) recorded` : 'no movements recorded (optional: for footage where something moves)', 'video_inspect {what:"watch"}, watch it, then video_edit {ops:["motion 12.4=point@0.62,0.40 20.2=impact"]}', true);
+  const look = tl ? await styleOpOfEdit(p, head) : undefined;
+  add('visuals', !!look, look ? `${String(look.op)} ${String(look.style ?? '')}`.trim() : 'no visuals or direct op', 'video_edit {ops:["visuals <style>"]} (or "direct <style>")', true);
+  const sheet = path.join(p.root, '.tmep', 'review', `frames-r${head}`, 'phone-sheet.png');
+  const reviewed = head > 0 && await exists(sheet);
+  add('review', reviewed, reviewed ? path.relative(p.root, sheet).replace(/\\/g, '/') : `no review sheet for rev ${head}`, 'video_inspect {what:"review"}: look at the sheet and answer its questions');
+  const out = head > 0 ? await lastRender(p, head) : undefined;
+  add('render', !!out, out ? path.relative(p.root, out).replace(/\\/g, '/') : `no full render of rev ${head}`, 'video_render {}');
+  add('check', false, 'run after the render, and after every fix', 'video_inspect {what:"check"}: fix the defects (fix:true where offered), render, check again');
+  const first = stages.find((x) => !x.done && !x.optional) ?? stages.at(-1)!;
+  return { rev: head, stages: stages.map((x) => `${x.done ? 'done' : x.optional ? 'skip' : 'todo'} ${x.stage}: ${x.evidence}`), next: first.next };
+}
+
+export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; structure?: string; fix?: boolean; asset?: string; assets?: string[]; from?: number; to?: number; find?: string; max?: number; maxSegments?: number; maxFrames?: number; words?: boolean; rev?: number; scene?: string; spec?: unknown; file?: string; renderedRange?: [number, number]; targetLufs?: number; width?: number; task?: string; faces?: boolean; ocr?: boolean; temporalText?: boolean; semantic?: boolean; gestures?: boolean; force?: boolean; maxSeconds?: number; against?: string; at?: number[]; externalReviewCompleted?: boolean; reviewEvidence?: ReviewEvidence; constraints?: EditorialOptions['constraints']; transcript?: EditorialOptions['transcript']; opportunities?: EditorialOptions['opportunities']; genre?: string; goal?: EditorialOptions['goal']; direction?: EditorialOptions['direction']; glossary?: string[] }): Promise<Record<string, unknown>> {
   if (inp.what === 'footage' || inp.what === 'brief') {
     const p = await openProject(ctx.project, false);
     const task = (inp.task ?? 'generic') as BriefTask;
@@ -1666,6 +2107,68 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fi
       const r = styleCheck(tl, pack, { lufs, transcripts: await transcriptsFor(p, srcs), envelopes: await envelopesFor(p, srcs) });
       return { ok: r.ok ? 1 : 0, style: pack.id, findings: r.findings };
     }
+    case 'next':
+      return nextInspect(p);
+    case 'watch':
+      return watchCopy(p, { asset: inp.asset, rev: inp.rev });
+    case 'motion': {
+      // Movement on the timeline: what agents reported with FRAME's verdict on each, and what FRAME found itself.
+      const tl = await p.timeline(inp.rev);
+      const placed = layout(tl);
+      const m = storedMotion(tl) ?? { events: [], tracks: [] };
+      const onTl = (src: string, t: number) => { const x = srcToTl(placed, src, t); return x === undefined ? undefined : Math.round(x * 1000) / 1000; };
+      const verdicts: Record<string, number> = {};
+      for (const e of m.events) verdicts[e.check?.verdict ?? 'unchecked'] = (verdicts[e.check?.verdict ?? 'unchecked'] ?? 0) + 1;
+      const used = [...new Set(tl.clips.map((c) => c.src))];
+      const own: string[] = [];
+      for (const [src, an] of await cachedFootage(p, used)) {
+        for (const g of an.inferred.gestureCues ?? []) {
+          const t = onTl(src, g.apexT);
+          if (t !== undefined) own.push(`${src} ${g.apexT}s ${g.kind} (cut ${t}s), hand landmarks, confidence ${g.confidence}`);
+        }
+      }
+      return {
+        rev: inp.rev ?? (await p.manifest()).head,
+        events: m.events.map((e) => eventLine(e, onTl(e.src, e.check && e.check.verdict !== 'contradicted' ? e.check.t : e.t))),
+        tracks: m.tracks.map((t) => `${t.src} ${t.what}: ${t.keys.length} keys ${t.keys[0]!.t}-${t.keys.at(-1)!.t}s${t.by ? ` by ${t.by}` : ''} — ${t.check ? `${t.check.verdict}: ${t.check.why}` : 'unchecked'}`),
+        verdicts,
+        frame: own.length ? own : 'FRAME found no gestures of its own (video_inspect {what:"footage", asset, semantic:true, gestures:true} looks for them)',
+        use: m.events.length || m.tracks.length
+          ? 'anchors "motion:<kind|N>" anywhere times go; cut … onAction=true; reframe <clip> follow=motion:<what>; direct puts effects on confirmed movements; contradicted ones are never used'
+          : 'no movements recorded: video_inspect {what:"watch"}, watch it, then video_edit {ops:["motion 12.4=point@0.62,0.40 20.2=impact"]}',
+      };
+    }
+    case 'sentences': {
+      // The paper edit's table: one numbered line per sentence of the cut, its role (labelled, or read from the language's
+      // cues and signals) and the fit to a structure from the library.
+      const tl = await p.timeline(inp.rev);
+      const placed = layout(tl);
+      const srcs = [...new Set(tl.clips.map((x) => x.src))];
+      const trs = await transcriptsFor(p, srcs);
+      const words = timelineWords(tl, trs, placed);
+      if (!words.length) throw new FrameError('E_NO_TRANSCRIPT', 'the cut has no words', 'transcribe the takes first');
+      const lang = await spokenLang(p, srcs);
+      const stored = storedStory(tl);
+      const read = readStory({ words, lang, labels: labelsBySentence(words, trs, stored) });
+      const dur = Math.max(0, ...placed.map((x) => x.start + x.dur));
+      const units = read.sentences.map((x) => ({ t0: x.t0, t1: x.t1, role: x.role }));
+      const want = inp.structure ?? stored?.structure;
+      const brief = (f: StructureFit) => ({ id: f.id, score: f.score, missing: f.missing, beats: f.beats.map((b) => `${b.role} ${b.t0.toFixed(1)}-${b.t1.toFixed(1)}`), findings: f.findings.map((x) => `${x.code}: ${x.msg}`) });
+      const fit = want ? { structure: brief(fitStructure(units, loadStructure(want), dur)) } : (() => {
+        const ch = chooseStructure(units, loadStructures(inp.genre && (STRUCTURE_GENRES as readonly string[]).includes(inp.genre) ? inp.genre : 'talking-head'), dur);
+        return { ...(ch.best && { structure: brief(ch.best) }), alternatives: ch.fits.slice(1, 3).map((f) => `${f.id} ${f.score}`), ...(ch.open && { open: 'the best two fit about as well: choose one in the story op' }) };
+      })();
+      const table = sentenceTable(read.sentences), max = inp.max ?? 4000;
+      const lines: string[] = [];
+      let used = 0;
+      for (const l of table) { used += l.length + 1; if (used > max) break; lines.push(l); }
+      return {
+        lang: read.lang, ...(read.lexicon ? {} : { lexicon: 'none: roles come from signals and your labels' }),
+        sentences: lines, ...(lines.length < table.length && { more: table.length - lines.length }),
+        ...fit,
+        hint: 'label in any language: edit "story <structure> 1=hook 2-3=problem 7=cut" (role~0.6 is FRAME\'s reading, (role?) a guess too weak to use)',
+      };
+    }
     case 'qa':
       return qaInspect(ctx, p, inp);
     case 'check':
@@ -1733,7 +2236,7 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; fi
       };
     }
     default:
-      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|timeline|transcript|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|review|compare|footage|brief|library');
+      throw new FrameError('E_INPUT', `unknown inspect target "${what}"`, 'what: project|assets|next|timeline|transcript|sentences|watch|motion|silence|speech|audio|diarization|matchcut|diff|log|jobs|scenes|qa|check|review|compare|footage|brief|library');
   }
 }
 
@@ -2010,12 +2513,12 @@ export function help(
     case 'workflow':
       return {
         start: 'Read frame://skills/directing-an-edit (or skills/directing-an-edit/SKILL.md) first. You are the editor: FRAME measures and renders; you decide and you look.',
-        directed: ['video_import {paths}', 'video_transcribe {asset} and read the words', 'video_inspect {what:"brief", asset, task}', 'decide: point, what not to add, one design system', 'video_plan {script|storyboard|intent} or video_edit {ops}', 'video_render {preview:true}', 'video_inspect {what:"review"}: look at the sheet, answer its questions', 'video_edit fixes -> re-render -> video_inspect {what:"compare"}', 'video_render {}'],
+        directed: ['video_import {paths}', 'video_transcribe {asset} and read the words', 'video_inspect {what:"brief", asset, task}', 'video_inspect {what:"sentences"}: the paper edit. Label it in any language: video_edit {ops:["story <structure> 1=hook 2-3=problem 7=cut"]}', 'decide: point, what not to add, one design system', 'video_plan {script|storyboard|intent} or video_edit {ops}', 'video_render {preview:true}', 'video_inspect {what:"review"}: look at the sheet, answer its questions', 'video_edit fixes -> re-render -> video_inspect {what:"compare"}', 'video_render {}'],
         autoDraft: 'the produce pipeline below makes an automatic draft from genre defaults; treat it as a first pass to direct and revise, not a finished edit',
         steps: ['video_import {paths}', 'video_transcribe {asset, glossary?}', 'video_plan {mode:"produce", asset|assets, genre, goal, until:"strategy"}', 'video_help {topic:"skills", need:"..."}', 'video_plan {mode:"produce", action:"revise", id, understanding?, direction?}', 'video_inspect {what:"review"}', 'video_plan {mode:"produce", action:"critique", id, findings}', 'video_plan {mode:"produce", action:"resume", id, until:"final"}', 'video_plan {mode:"produce", action:"approve", id, name}'],
         directEdit: ['video_plan {template|script|storyboard|intent}', 'video_render {preview:true}', 'video_edit {ops}', 'video_render {}'],
         sections: 'inspect selectively via action:"status" section: script | semantics | visual-plan | camera | audio | requirements | temporal | quality | critique',
-        tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end" | "gesture:kind|N"', 'Inspect selectively: video_inspect {what:"transcript|audio|diarization|matchcut|review", find:"..."}', 'Fetch only needed domain guides via video_help {topic:"skills", need:"..."}'],
+        tips: ['Refer to media by asset id (v1, a1, i1); never paste transcripts', 'Times accept anchors: seconds | "@phrase" | "w:N" | "c:ID" | "end" | "gesture:kind|N" | "motion:kind|N"', 'Inspect selectively: video_inspect {what:"transcript|audio|diarization|matchcut|review", find:"..."}', 'Fetch only needed domain guides via video_help {topic:"skills", need:"..."}'],
       };
     case 'ops':
       return {
@@ -2032,12 +2535,12 @@ export function help(
         schema: DIRECTION_SCHEMA,
         versions: ['frame.direction/1', 'frame.direction/2'],
         beatKinds: BEAT_KINDS,
-        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', 'gesture-target', '{x,y}'],
+        placements: ['auto', 'top', 'upper', 'center', 'lower', 'free', 'gesture-target', 'motion-target', '{x,y}'],
         variants: ['auto', 'plate', 'bare', 'band', 'fullscreen', 'zoom'],
         rules: ['auto', 'none', 'underline', 'bar'],
         sizeTiers: ['auto', 'hero', 'headline', 'sub'],
         textMotions: ['auto', 'mask-rise', 'typewriter', 'pop-emph', 'highlight-sweep'],
-        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"}',
+        anchoring: '"@spoken phrase" | "w:N" | "c:clip" | seconds | {sentence:"src:n"} | "gesture:<kind|N>" | {gesture:"pointing"} | "motion:<kind|N>" | {motion:"impact"}',
         note: 'Anchors: section:"script"; missing UI: action:"capture". Use beat kind:"compose"|"scene" (help:"scene"), kind:"matchcut", direction.camera motivated|punch|fixed, push|pull|drift|punch|none, inspect what:"audio|diarization|matchcut".',
         section: 'section beat {at, change cut-in|wipe|band, to?, title?, quiet?}: a visual section change inside continuous speech (held reframe; wipe/band hide the step); freeze beat with title = freeze-frame + kinetic title',
         behind: 'beat behind:true (or scene spec behind:true) composites the graphic BEHIND the on-screen person using a neural matte (optional matte model via video_doctor models); without it the graphic is drawn in front and the render reports why',

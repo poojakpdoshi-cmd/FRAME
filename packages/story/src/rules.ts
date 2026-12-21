@@ -23,7 +23,7 @@ export interface Proposal {
 
 const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}%$.']+/gu, '').replace(/\.$/, '');
 
-interface Sent {
+export interface Sent {
   words: TlWord[];
   s: number;
   e: number;

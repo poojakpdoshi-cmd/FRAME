@@ -71,8 +71,60 @@ export function settleFindings(tl: Timeline, edges: Record<string, TakeEdge | un
   return out;
 }
 
+/** A shot shorter than this flashes past: no one reads it as a shot. */
+export const FLASH_SHOT = 0.4;
+/** Talk with no word for this long, inside the edit (not its ends), is dead air a cut should have taken out. */
+export const DEAD_AIR = 0.5;
+/** The op that cuts dead air down to a breath, from the audio. */
+export const CLEAN_PAUSES_OP = { op: 'clean', maxPause: 0.3, edges: false } as const;
+
+/**
+ * The rhythm of the cut: a shot too short to see (a sliver of a take left between two cuts) is a defect; a stretch
+ * with no word, inside the edit, is an advisory (a pause can be meant). `words` are timeline words in order.
+ */
+export function cutFindings(tl: Timeline, words: { w: string; s: number; e: number }[]): CheckFinding[] {
+  const out: CheckFinding[] = [];
+  const placed = layout(tl);
+  for (const p of placed) {
+    const c = p.clip as typeof p.clip & { hold?: number; freeze?: number };
+    if (c.hold !== undefined || c.freeze) continue;
+    if (p.dur < FLASH_SHOT - 1e-6 && placed.length > 1) out.push({ code: 'flash-shot', severity: 'defect', msg: `${c.id} plays ${r2(p.dur)} s of ${c.src} (${r2(c.in)}–${r2(c.out)} s): a shot this short flashes past; join it to a neighbour or cut it`, at: [r2(p.start), r2(p.start + p.dur)] });
+  }
+  for (let k = 1; k < words.length; k++) {
+    const a = words[k - 1]!, b = words[k]!;
+    if (b.s - a.e >= DEAD_AIR) out.push({ code: 'dead-air', severity: 'advisory', msg: `${r2(b.s - a.e)} s with no word between "${a.w}" and "${b.w}": a short-form cut keeps about 0.15 s`, at: [r2(a.e), r2(b.s)], fixOps: [{ ...CLEAN_PAUSES_OP }] });
+  }
+  return out;
+}
+
+/** Digital silence (dB): a recording's room never measures this low; only missing audio does. */
+const DIGITAL_SILENCE = -90;
+/** The shortest hole in the sound that is heard as one (s). */
+const DROPOUT = 0.08;
+
+/**
+ * Holes in the rendered sound: digital silence between stretches that have a room. A take whose audio stream starts
+ * after its picture (phones: ~0.3 s) plays nothing when a clip opens inside that lead; the room tone vanishes and
+ * comes back, heard as the sound cutting out. `env` is the rendered audio's level (dB) every `hop` seconds.
+ */
+export function dropoutFindings(env: number[], hop: number): CheckFinding[] {
+  const out: CheckFinding[] = [];
+  const room = (k0: number, k1: number) => { const v = env.slice(Math.max(0, k0), Math.max(0, k1)).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)]! : -Infinity; };
+  const side = Math.round(0.5 / hop), edge = Math.round(0.3 / hop);
+  for (let k = edge; k < env.length - edge; k++) {
+    if (!(env[k]! <= DIGITAL_SILENCE)) continue;
+    let j = k;
+    while (j < env.length && env[j]! <= DIGITAL_SILENCE) j++;
+    if ((j - k) * hop >= DROPOUT - 1e-9 && j < env.length - edge && room(k - side, k) > DIGITAL_SILENCE + 10 && room(j, j + side) > DIGITAL_SILENCE + 10) {
+      out.push({ code: 'audio-dropout', severity: 'defect', msg: `the sound drops to digital silence for ${r2((j - k) * hop)} s at ${r2(k * hop)} s: a clip opens before its take's audio starts (or the source has a gap); start it at the voice`, at: [r2(k * hop), r2(j * hop)] });
+    }
+    k = j;
+  }
+  return out;
+}
+
 /** Advisories that measure nothing on their own (shown last). */
-const LOW = new Set(['contrast-not-measured']);
+const LOW = new Set(['contrast-not-measured', 'agent-motion-unchecked']);
 
 /**
  * The verdict: defects kept, intended advisories counted with their reason, the rest ranked and capped.

@@ -92,3 +92,30 @@ Real camera footage has more detail, so bitrates will be higher.
   on format fixtures; the adapters themselves have not been run here.
 - GPU encoders (NVENC/QSV/VideoToolbox) and Windows/macOS render timings (CI runs the e2e
   suite on those OSes once the workflow runs on GitHub).
+
+## 5. Self-check evaluation
+
+`node bench/self-check/eval.ts` (writes `bench/results/self-check.json`; renders nothing). It asks two questions of
+the self-check (`check`): does it catch the faults FRAME's own reels shipped with, and does it leave alone the good
+edits that look like them? Each case rebuilds one at timeline level and runs the same checks `check` runs.
+
+| Case | Kind | Where it comes from |
+|---|---|---|
+| camera-start-at-take-join | fault | reel rated 2/10 (2026-12-09): the presenter starting the camera at every take join |
+| focus-pulse-blurs-face | fault | reel rated 4/10 (2026-12-09): a focus pulse blurred the whole frame, face included, mid-sentence |
+| captions-run-ahead-unflagged | fault | captions 0.5–1.1 s ahead of the voice: words spread over segments, nothing marked approximate |
+| captions-run-ahead-flagged | fault | the same, with the transcript marked approximate |
+| cut-through-word | fault | an in point inside a word |
+| clean-talking-head, j-cut-over-word, held-first-steady-frame, focus-pull-over-a-pause, masked-privacy-blur, measured-timing-with-even-words | good edit | the deliberate technique that resembles each fault |
+
+| | Faults caught | Good edits wrongly flagged |
+|---|---|---|
+| Before (main at 524e918) | 3/5 | 0/6 |
+| After (`blurred-face`, `interpolated-timing`, stored `approx` passed to the checks) | 5/5 | 0/6 |
+
+The spread-timing detector was also run on six real takes transcribed by whisper.cpp (114 words): 0 measured words
+flagged; the same sentences spread over their segments by FRAME's own fallback: 114/114 caught.
+
+Limits: the corpus was written by the people who wrote the checks, so it is a regression guard and a recall floor
+for known faults, not independent evidence of editing quality. Eleven cases and six takes are small samples. Faults
+that only show in rendered pixels (a cut on motion, contrast on a real frame) are not in it.

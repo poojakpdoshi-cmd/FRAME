@@ -1,0 +1,220 @@
+{
+  "clips": 5,
+  "reports": {
+    "real": 9,
+    "omitted": 5,
+    "madeUp": 10
+  },
+  "timing": {
+    "events": 8,
+    "agentMeanError": 0.278,
+    "frameMeanError": 0.017,
+    "agentWithin2Frames": 0,
+    "frameWithin2Frames": 1,
+    "verdicts": {
+      "confirmed": 0,
+      "snapped": 8,
+      "agent-only": 0,
+      "contradicted": 0
+    }
+  },
+  "realContradicted": 0,
+  "madeUp": {
+    "contradicted": 8,
+    "agentOnly": 2,
+    "wronglyAccepted": 0
+  },
+  "tracks": {
+    "trueConfirmed": 2,
+    "mirroredContradicted": 1,
+    "pairs": 2
+  },
+  "msPerReport": 442,
+  "results": [
+    {
+      "clip": "cross-and-hit",
+      "kind": "start-move",
+      "truth": 1.5,
+      "reported": 1.61,
+      "verdict": "snapped",
+      "measured": 1.543,
+      "why": "movement starts at 1.543 s (-0.067 s from the report)"
+    },
+    {
+      "clip": "cross-and-hit",
+      "kind": "impact",
+      "truth": 5,
+      "reported": 4.81,
+      "verdict": "snapped",
+      "measured": 5,
+      "why": "sound onset (+60 dB) at 5 s (+0.19 s from the report)"
+    },
+    {
+      "clip": "two-crossings",
+      "kind": "stop-move",
+      "truth": 2.2,
+      "reported": 2.64,
+      "verdict": "snapped",
+      "measured": 2.207,
+      "why": "movement stops at 2.207 s (-0.433 s from the report)"
+    },
+    {
+      "clip": "two-crossings",
+      "kind": "start-move",
+      "truth": 4.5,
+      "reported": 5.06,
+      "verdict": "snapped",
+      "measured": 4.527,
+      "why": "movement starts at 4.527 s (-0.533 s from the report)"
+    },
+    {
+      "clip": "two-crossings",
+      "kind": "stop-move",
+      "truth": 6,
+      "reported": 5.89,
+      "verdict": "snapped",
+      "measured": 5.99,
+      "why": "movement stops at 5.99 s (+0.1 s from the report)"
+    },
+    {
+      "clip": "sound-only",
+      "kind": "impact",
+      "truth": 5.5,
+      "reported": 5.31,
+      "verdict": "snapped",
+      "measured": 5.5,
+      "why": "sound onset (+60 dB) at 5.5 s (+0.19 s from the report)"
+    },
+    {
+      "clip": "flash-only",
+      "kind": "peak",
+      "truth": 3,
+      "reported": 2.85,
+      "verdict": "snapped",
+      "measured": 3.05,
+      "why": "picture change peak at 3.05 s (+0.2 s from the report)"
+    },
+    {
+      "clip": "still-then-cross",
+      "kind": "still",
+      "truth": 2,
+      "reported": 2.2,
+      "verdict": "confirmed",
+      "measured": 2.2,
+      "why": "no block changes within 0.3 s of 2.2 s"
+    },
+    {
+      "clip": "still-then-cross",
+      "kind": "stop-move",
+      "truth": 6,
+      "reported": 5.53,
+      "verdict": "snapped",
+      "measured": 5.997,
+      "why": "movement stops at 5.997 s (+0.467 s from the report)"
+    },
+    {
+      "clip": "cross-and-hit",
+      "kind": "point",
+      "madeUp": true,
+      "reported": 6.6,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 6.6 s"
+    },
+    {
+      "clip": "cross-and-hit",
+      "kind": "impact",
+      "madeUp": true,
+      "reported": 2.5,
+      "verdict": "agent-only",
+      "why": "the picture moves near 2.5 s, but no sound or sharp change was measured"
+    },
+    {
+      "clip": "two-crossings",
+      "kind": "gesture",
+      "madeUp": true,
+      "reported": 3.3,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 3.3 s"
+    },
+    {
+      "clip": "two-crossings",
+      "kind": "still",
+      "madeUp": true,
+      "reported": 5.2,
+      "verdict": "contradicted",
+      "why": "the picture keeps moving around 5.2 s"
+    },
+    {
+      "clip": "sound-only",
+      "kind": "look",
+      "madeUp": true,
+      "reported": 3.8,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 3.8 s"
+    },
+    {
+      "clip": "sound-only",
+      "kind": "impact",
+      "madeUp": true,
+      "reported": 7,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 7 s"
+    },
+    {
+      "clip": "flash-only",
+      "kind": "turn",
+      "madeUp": true,
+      "reported": 1.2,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 1.2 s"
+    },
+    {
+      "clip": "flash-only",
+      "kind": "reach",
+      "madeUp": true,
+      "reported": 4.5,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 4.5 s"
+    },
+    {
+      "clip": "still-then-cross",
+      "kind": "enter",
+      "madeUp": true,
+      "reported": 1,
+      "verdict": "contradicted",
+      "why": "nothing moves or sounds within 0.75 s of 1 s"
+    },
+    {
+      "clip": "still-then-cross",
+      "kind": "impact",
+      "madeUp": true,
+      "reported": 5,
+      "verdict": "agent-only",
+      "why": "the picture moves near 5 s, but no sound or sharp change was measured"
+    },
+    {
+      "clip": "cross-and-hit",
+      "which": "true",
+      "verdict": "confirmed",
+      "agree": 1
+    },
+    {
+      "clip": "cross-and-hit",
+      "which": "mirrored",
+      "verdict": "contradicted",
+      "agree": 0.333
+    },
+    {
+      "clip": "two-crossings",
+      "which": "true",
+      "verdict": "confirmed",
+      "agree": 1
+    },
+    {
+      "clip": "two-crossings",
+      "which": "mirrored",
+      "verdict": "agent-only",
+      "agree": 0.5
+    }
+  ]
+}

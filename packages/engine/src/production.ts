@@ -32,6 +32,7 @@ import { analyzeMatchCut, type MatchCutAnalysis } from '../../media/src/matchcut
 import { parseAllowedRoots } from '../../core/src/security.ts';
 import { parseOpString } from '../../core/src/ops.ts';
 import * as api from './api.ts';
+import { readGuide } from './research.ts';
 import type { ReviewEvidence, ReviewerKind, InspectedFrameEvidence } from '../../render/src/creative-qa.ts';
 import { SUBJECTIVE_REVIEW_CODES } from '../../render/src/creative-qa.ts';
 import {
@@ -758,6 +759,8 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             baseRev: origHead,
             pause: s.pacing.removePausesOver,
             pad: s.pacing.padding,
+            tight: s.pacing.tightPause, ...(s.graphics.perMinute !== undefined && { graphicsPerMinute: s.graphics.perMinute }),
+            env: (await api.envelopesFor(p, [pr.asset]))[pr.asset],
           });
           const motionItems = itemsFor('motion', vPlan, s, totalDur / 60).filter((i) => i.kind === 'graphic');
           varOps = compilePlan({ ...vPlan, items: motionItems }, (id) => importedByLib.get(id) ?? id, { ranges, timeline: tlBase })
@@ -1011,7 +1014,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
               ...((pr.constraints.design?.fonts || dirArt?.fonts) && { fonts: { ...pr.constraints.design?.fonts, ...dirArt?.fonts } }),
             }
           : undefined;
-        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: { ...pr.constraints, ...dirNamed, ...(mergedDesign && { design: mergedDesign }) } }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding });
+        pr.strategy = direct({ genre: pr.genre, goal: pr.goal, constraints: { ...pr.constraints, ...dirNamed, ...(mergedDesign && { design: mergedDesign }) } }, a, words, { transcriptApprox: approx, transcriptUnverified: unverified, reference: pr.style, assetTerms, music, understanding, guide: await readGuide(p.root) });
         // Duration-weighted multi-source captionBand vote when multiple video sources exist.
         if (pr.assets && pr.assets.length > 1) {
           let upperSec = 0, lowerSec = 0;
@@ -1063,7 +1066,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           if (pr.assets) {
             pr.plan = creativeSourcePlan(await p.timeline(), analyses, wordsBy, pr.sourceUnderstanding ?? {}, s, lib, (await p.manifest()).head, pr.genre);
           } else {
-            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding, tight: s.pacing.tightPause, ...(s.graphics.perMinute !== undefined && { graphicsPerMinute: s.graphics.perMinute }), env: (await api.envelopesFor(p, [pr.asset]))[pr.asset] });
             pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
             const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
             const keptRanges = chunks.filter((c) => c.src === pr.asset).map((c) => c.range);
@@ -1125,7 +1128,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           return { ...res, sources: pr.assets!.length, chapters: pr.longform.chapters.length, cutaways: cut.length, seconds: Math.round(total * 10) / 10 };
         }
         const lib = (await api.readLibrary(p)).entries;
-        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding, tight: s.pacing.tightPause, ...(s.graphics.perMinute !== undefined && { graphicsPerMinute: s.graphics.perMinute }), env: (await api.envelopesFor(p, [pr.asset]))[pr.asset] });
         pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.
@@ -1943,7 +1946,11 @@ function buildCaptionOp(
     ...(font && { font }),
     ...(size !== undefined && { size }),
     ...(upper !== undefined && { upper }),
-    ...(dirCap?.engine && { engine: dirCap.engine }), ...(dirCap?.motion && { motion: dirCap.motion }), ...(dirCap?.highlight && { highlight: dirCap.highlight }),
+    ...(dirCap?.engine && { engine: dirCap.engine }),
+    ...((dirCap?.motion ?? s.captions.motion) && { motion: dirCap?.motion ?? s.captions.motion }),
+    ...((dirCap?.highlight ?? s.captions.highlight) && { highlight: dirCap?.highlight ?? s.captions.highlight }),
+    ...(!dirCap?.style && s.captions.maxWords && { maxWords: s.captions.maxWords }),
+    ...(!dirCap?.font && s.captions.emphasisFont && { emphasisFont: s.captions.emphasisFont }),
   };
 }
 

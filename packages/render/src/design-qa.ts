@@ -154,7 +154,8 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
     // ---- interface legibility at its displayed size: screenshots, and video layers known to be screen recordings.
     // Objective when body text lands below the phone floor and the capture stays up long enough to be read (≥ 1.5 s);
     // a shorter whole-screen glimpse can be a deliberate establishing shot and stays advisory.
-    for (const l of layers.filter((x) => (x.kind === 'image' || (x.kind === 'video' && o.assets?.get(x.asset ?? '')?.screen)) && x.asset)) {
+    // A thumbnail shown in passing (`glance`) is not there to be read.
+    for (const l of layers.filter((x) => (x.kind === 'image' || (x.kind === 'video' && o.assets?.get(x.asset ?? '')?.screen)) && x.asset && !(x as { glance?: boolean }).glance)) {
       const src = o.assets?.get(l.asset!);
       if (!src?.w || !src.h) continue;
       const [srcW, srcH] = [src.w, src.h];
@@ -173,7 +174,9 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
       const severelyShrunk = (k < 0.45 && shown < 760) || (denseDesktopUi && k < 0.56 && shown < 900);
       const tinyPortraitText = portrait && l.w < 0.72 && effSrcW >= 800 && shown / OW < 0.72;
       const hasSiblingComposeStack = layers.some((sl) => sl.id !== l.id && (sl.id === 'cpanel' || sl.id.startsWith('ct')));
-      const uiPt = phonePt(uiTextPx(effSrcW, effSrcH, shown), OW, OH);
+      const page = (l as { page?: number }).page; // the page's CSS width, when the capture says
+      const uiPt = phonePt(uiTextPx(srcW, srcH, shown, cropW ?? 1, page), OW, OH);
+      const keep = readableCropWidth(srcW, srcH, shown, OW, OH, undefined, cropW ?? 1, page);
       const span = Number.isFinite(d) ? d : e.spec.duration; // scene span when timing resolves, else its declared duration
       const dwell = Math.max(0, Math.min(span, l.end ?? span) - (l.start ?? 0));
       if ((severelyShrunk && (!cropH || cropH >= 0.75 || glyphPx < 22)) || (glyphPx < 15 && k < 0.65 && shown < 950) || tinyPortraitText || uiPt < PHONE_PT.comfortable) {
@@ -187,7 +190,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
         add({
           code: 'unreadable-screenshot',
           class: uiPt < PHONE_PT.floor && dwell >= 1.5 ? 'objective' : 'advisory',
-          msg: `scene ${e.id}: ${l.asset} (${effSrcW}×${effSrcH} px) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)}%); its body text is ≈${uiPt} pt on a phone (readable ≥ ${PHONE_PT.comfortable} pt). Crop to ≈${Math.round(readableCropWidth(effSrcW, effSrcH, shown, OW, OH) * 100)}% of its width around the part being discussed`,
+          msg: `scene ${e.id}: ${l.asset} (${effSrcW}×${effSrcH} px) is shown ${Math.round(shown)} px wide (${Math.round(k * 100)}%); its body text is ≈${uiPt} pt on a phone (readable ≥ ${PHONE_PT.comfortable} pt). Crop to ≈${Math.round(keep * 100)}% of its width around the part being discussed`,
           evidence: ['displayed width / source width', `estimated UI body text ${uiPt} pt on phone`, `on screen ${r2(dwell)} s`],
           at,
           ...(!hasSiblingComposeStack && widerW > l.w + 0.08 && {
@@ -200,7 +203,7 @@ export async function designFindings(tl: Timeline, words: TlWord[], analyses: Ma
               },
             }],
           }),
-          detail: { scene: e.id, layer: l.id, scale: r2(k), glyphPx, uiPt },
+          detail: { scene: e.id, layer: l.id, asset: l.asset, scale: r2(k), glyphPx, uiPt, keep: r2(keep) },
         });
       }
       if (l.fit === 'cover' && Math.abs(l.w * OW / (l.h * OH) - srcW / srcH) > 0.15) add({ code: 'cropped-screenshot', class: 'advisory', msg: `scene ${e.id}: ${l.asset} is cover-cropped; parts of the interface are cut`, evidence: [`box aspect ${r2((l.w * OW) / (l.h * OH))} vs source ${r2(srcW / srcH)}`], at });

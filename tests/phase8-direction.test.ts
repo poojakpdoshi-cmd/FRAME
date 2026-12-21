@@ -20,7 +20,7 @@ test('production: story structure and verified creative revisions', { timeout: 4
     const src = path.join(dir, 'talk.mp4');
     await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=32', '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000:duration=32', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src] });
     await api.importMedia(ctx, { paths: [src] });
-    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.3 }));
+    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.2 + 0.03 * ((i * 7) % 4) }));
     const words = [...w('Today I want to explain how compound interest works for normal people.', 0.3), ...w('The first thing you need is a regular saving habit.', 5), ...w('The first thing you need is a monthly saving habit every month.', 9),
       ...w('Why do most people never start investing at all?', 13.5), ...w('Because they think they need a lot of money to begin.', 17.3), ...w('In fact you can start with a small amount each week.', 21.5), ...w('That is why starting early matters more than starting big.', 26)];
     const truth = path.join(dir, 'words.json'); await writeFile(truth, JSON.stringify({ words }));

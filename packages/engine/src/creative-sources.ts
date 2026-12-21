@@ -49,7 +49,7 @@ export function creativeSourcePlan(tl: Timeline, analyses: Map<string, FootageAn
       ...(understanding[id]?.segments && { segments: understanding[id].segments }),
       framing: s.framing,
       zooms: s.zooms.allowed,
-      design: s.design,
+      design: s.design, ...(s.graphics.perMinute !== undefined && { graphicsPerMinute: s.graphics.perMinute }),
     })];
   });
   // Virtual second-camera shot-ladder alternation across consecutive same-scale clips so joined clips never repeat one medium shot.

@@ -155,3 +155,14 @@ test('frame {src} targets every clip cut from a source, whatever its clip id', (
   assert.ok(v2.every((c) => c.base === 1 && !c.flip));
   assert.throws(() => applyOps(baseTl(), [{ op: 'frame', src: 'v9', base: 1.2 }], ctx), /no clip cut from source "v9"/);
 });
+
+test('a freeze in the reel\'s last frames holds its last frame after it: no frame of motion after the still', () => {
+  const { tl } = applyOps(baseTl(), [{ op: 'freeze', at: 12 - 2 / 30, d: 2.5 }], ctx);
+  assert.equal(tl.clips.length, 3);
+  const last = tl.clips.at(-1)!;
+  assert.equal(last.freeze, 2.5);
+  assert.equal(last.mute, true);
+  assert.ok(Math.abs(last.out - 6) < 1e-9 && Math.abs(last.in - (6 - 1 / 30)) < 1e-9, `the last frame (${last.in}-${last.out})`);
+  assert.ok(Math.abs(tl.clips[1]!.out - 6) < 1e-9, 'the clip plays to its end');
+  assert.ok(Math.abs(duration(tl) - 14.5) < 1 / 30 + 1e-9, `${duration(tl)}`);
+});

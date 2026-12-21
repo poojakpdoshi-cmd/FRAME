@@ -201,7 +201,13 @@ const content = {
     obj({ ...layer, kind: oneOf(['image', 'video'] as const), asset: id, in: num({ min: 0, max: 86400 }).default(0),
       fit: oneOf(['contain', 'cover'] as const).default('contain'),
       radius: num({ min: 0, max: 500 }).default(0),
-      crop: obj({ x: fraction, y: fraction, w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional() }),
+      crop: obj({ x: fraction, y: fraction, w: num({ min: 0.05, max: 1 }), h: num({ min: 0.05, max: 1 }) }).optional(),
+      /** The crop's centre moves to (x, y) from `at` over `d` seconds (layer time): a page scrolled, as a screen recording would show it. Image layers only. */
+      pan: obj({ x: fraction.optional(), y: fraction.optional(), at: num({ min: 0, max: 3600 }).default(0), d: num({ min: 0.05, max: 3600 }), e: easing }).optional(),
+      /** A capture of a page: the width, in CSS px, the page was laid out at (its text is judged at that size). */
+      page: num({ min: 200, max: 4000 }).optional(),
+      /** Shown in passing (a thumbnail of what was shown large before): not read, so not judged for legibility. */
+      glance: bool().optional() }),
     obj({
       ...layer, kind: oneOf(['chart'] as const),
       chartType: oneOf(['bar', 'hbar', 'line', 'ring'] as const),

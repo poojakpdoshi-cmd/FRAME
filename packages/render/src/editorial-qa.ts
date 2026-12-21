@@ -9,7 +9,7 @@
  *
  * A report with no objective findings is not evidence of creative quality; the summary says so.
  */
-import { layout, resolveRef, type Timeline, type TlWord } from '../../core/src/index.ts';
+import { layout, motionOnTimeline, resolveRef, type Timeline, type TlWord } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
@@ -20,6 +20,7 @@ import { designFindings } from './design-qa.ts';
 import { avFindings } from './av-qa.ts';
 import { sceneRange } from '../../motion/src/scene.ts';
 import { creativeOpportunities, hasStrongSpokenHook, isRestrainedIntent } from './creative-qa.ts';
+import { speechWithin, spreadTiming, wholeFrameBlur } from './perceptual-qa.ts';
 
 export type EditorialClass = 'objective' | 'advisory' | 'preference';
 export interface EditorialFinding {
@@ -42,6 +43,8 @@ export interface EditorialOptions {
   assetTerms?: Map<string, string[]>;
   /** Source transcripts (source time) by asset id, for cut-through-word checks. */
   sources?: Record<string, { w: string; s: number; e: number }[] | undefined>;
+  /** Whether a source's measured audio is silent around a source time: a cut there clips no word, whatever the word times say. */
+  quietAt?: (src: string, t: number, edge: 'in' | 'out') => boolean;
   renderedPath?: string;
   renderedRange?: [number, number];
   ffmpeg?: string;
@@ -84,7 +87,31 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     const aIn = Math.max(0, p.clip.in - (p.clip.jcut ?? 0) * sp), aOut = p.clip.out + (p.clip.lcut ?? 0) * sp;
     for (const [edge, t, tlT] of [['in', aIn, p.start], ['out', aOut, p.start + p.dur]] as const) {
       const w = src.find((x) => t > x.s + 0.04 && t < x.e - 0.04);
+      // The voice is measured silent at the cut: the word's recorded end ran past its sound.
+      if (w && o.quietAt?.(p.clip.src, t, edge)) continue;
       if (w) add({ code: 'clipped-word', class: 'objective', msg: `clip ${p.clip.id} ${edge} point ${r2(t)} s cuts through "${w.w}" (${r2(w.s)}–${r2(w.e)} s)`, evidence: [`source word ${r2(w.s)}–${r2(w.e)} s; cut at ${r2(t)} s`], at: [r2(Math.max(0, tlT - 0.5)), r2(tlT + 0.5)], fixOps: [{ op: 'trim', clip: p.clip.id, [edge]: r2(edge === 'in' ? Math.max(0, w.s - 0.05) : w.e + 0.05) }], detail: { clip: p.clip.id, edge } });
+    }
+  }
+
+  // ---- a whole-frame blur while someone talks (objective over a known presenter): the face people watch goes soft.
+  // Over a pause, or confined by a mask, the same blur is a deliberate accent and is not reported.
+  for (const p of placed) {
+    for (const b of wholeFrameBlur(p.clip, p.dur)) {
+      const a0 = p.start + b.from, a1 = p.start + b.to;
+      const talk = speechWithin(words, a0, a1);
+      if (talk < 0.12) continue;
+      const pres = analyses.get(p.clip.src)?.inferred.presenter;
+      const face = (pres?.confidence ?? 0) >= 0.4;
+      const what = b.kind === 'focus' ? 'a focus pull' : 'a gaussian blur';
+      add({
+        code: face ? 'blurred-face' : 'blur-over-speech',
+        class: face ? 'objective' : 'advisory',
+        msg: `clip ${p.clip.id}: ${what} softens the whole frame${face ? ', the presenter’s face included,' : ''} for ${r2(talk)} s of speech (${r2(a0)}–${r2(a1)} s)`,
+        evidence: [`blur ${r2(a0)}–${r2(a1)} s over "${spoken(a0, a1).slice(0, 60)}"`, ...(face ? [`presenter ${pres!.basis} (confidence ${pres!.confidence})`] : ['no presenter analysis: run inspect footage to know whether a face is in frame'])],
+        at: [r2(a0), r2(a1)],
+        ...(b.tag && { fixOps: [{ op: 'strip', tag: b.tag, clip: p.clip.id, kind: b.kind }] }),
+        detail: { clip: p.clip.id },
+      });
     }
   }
 
@@ -102,6 +129,18 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     if (fast.length > pages.length * 0.2) add({ code: 'caption-fast', class: 'advisory', msg: `${fast.length}/${pages.length} caption pages exceed 22 characters/s (subtitle guidelines: ≤ 20 cps for adults)`, evidence: [`median page ${r2(median(pages.map((pg) => pg.e - pg.s)))} s`], at: [r2(fast[0]!.s), r2(fast.at(-1)!.e)] });
     const low = words.filter((w) => (w.p ?? 1) < 0.5);
     if (low.length) add({ code: 'low-confidence-caption', class: 'advisory', msg: `${low.length} captioned words have recogniser confidence < 0.5: review them`, evidence: low.slice(0, 6).map((w) => `"${w.w}" at ${r2(w.s)} s (p=${r2(w.p!)})`) });
+    // Spread timing whose flag was lost: read the words themselves (a flagged transcript is reported just below).
+    if (!o.transcript?.approx) {
+      const used = new Set(placed.map((p) => p.clip.src));
+      const spread = [...used].map((id) => ({ id, ...spreadTiming(o.sources?.[id] ?? words.filter((w) => w.src === id)) })).filter((x) => x.share >= 0.3);
+      if (spread.length) add({
+        code: 'interpolated-timing',
+        class: c.captions === true ? 'preference' : 'objective',
+        msg: `captions follow word times that were spread over whole phrases, not measured (${spread.map((x) => `${x.id}: ${Math.round(x.share * 100)} % of words`).join(', ')}): they can run up to a second off the voice`,
+        evidence: [...spread.flatMap((x) => x.spans.slice(0, 2).map(([a, b]) => `${x.id} source ${r2(a)}–${r2(b)} s: word lengths proportional to their letters, no pauses`)), 'transcribe again with a word-timestamp engine (whisper.cpp with -ml 1 / faster-whisper word_timestamps / parakeet)'],
+        fixOps: [],
+      });
+    }
     if (o.transcript?.unverified || o.transcript?.approx) add({ code: 'unverified-captions', class: c.captions === true ? 'preference' : 'objective', msg: `burned-in captions (${c.captions === true ? 'explicitly requested' : 'not reviewed'}) come from ${o.transcript.unverified ?? 'an approximate transcript'} without measured caption-grade accuracy`, evidence: ['docs/phase-7/INTELLIGENCE.md: only Parakeet-TDT measured caption-grade (FLEURS-en WER 9.6 %)'], fixOps: [] });
     // Competing text: BOTH tl.gfx AND tl.scenes text layers sharing screen with captions for > 1.5 s.
     for (const g of tl.gfx) {
@@ -269,10 +308,12 @@ export async function editorialFindings(tl: Timeline, words: TlWord[], analyses:
     if (comparison && val === comparison[1] && String(g.props?.label ?? '').includes(comparison[2]!)) add({ code: 'collapsed-comparison-graphic', class: 'advisory', msg: `graphic ${g.id} folds the second comparison value into a stat label; compare a labelled two-value chart or captions alone`, evidence: [`spoken comparison ${comparison[1]} → ${comparison[2]}`, `value "${v}", label "${g.props?.label}"`], at: [r2(t), r2(t + g.d)], detail: { scene: g.id } });
   }
 
-  // ---- SFX without a visual cause (advisory): not within 0.3 s of a cut, graphic, zoom or b-roll start
-  const events = [...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map((s) => s.a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
+  // ---- SFX without a visual cause (advisory): not within 0.3 s of a cut, graphic, zoom, b-roll start or a movement
+  // in the picture FRAME measured (the motion op)
+  const moved = motionOnTimeline(tl, placed).filter((m) => m.ev.check?.verdict === 'confirmed' || m.ev.check?.verdict === 'snapped').map((m) => m.tlT);
+  const events = [...moved, ...placed.slice(1).map((p) => p.start), ...tl.gfx.map((g) => at(g.ref)), ...sceneSpans.map((s) => s.a), ...tl.broll.map((b) => at(b.ref)), ...placed.flatMap((p) => p.clip.zoom.map((z) => p.start + (z.s - p.clip.in) / p.clip.speed))].filter((x): x is number => x !== undefined);
   const loose = tl.sfx.filter((s) => { const t = at(s.ref); return t !== undefined && !events.some((e) => Math.abs(e - t) <= 0.3); });
-  if (loose.length) add({ code: 'unmotivated-sfx', class: 'advisory', msg: `${loose.length} sound effect(s) do not coincide with any cut, graphic, zoom or b-roll`, evidence: loose.slice(0, 4).map((s) => `${s.kind} at ${r2(at(s.ref)!)} s`) });
+  if (loose.length) add({ code: 'unmotivated-sfx', class: 'advisory', msg: `${loose.length} sound effect(s) do not coincide with any cut, graphic, zoom, b-roll or movement`, evidence: loose.slice(0, 4).map((s) => `${s.kind} at ${r2(at(s.ref)!)} s`) });
 
   // ---- density, repetition, under-designed check, and pacing (advisory, or preference/objective)
   const zooms = placed.reduce((n, p) => n + p.clip.zoom.length, 0), trans = placed.filter((p) => p.clip.trans).length;

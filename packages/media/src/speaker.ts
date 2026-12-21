@@ -9,6 +9,7 @@
  * (1.2 s), so brief reactions or noise do not flip the speaker.
  */
 import { spawn } from 'node:child_process';
+import { PICTURE_CLOCK } from './ffmpeg.ts';
 
 export interface MouthSample { t: number; box: [number, number, number, number]; jaw: number; gap: number }
 /** `t0`/`t1`: when the track counts as on screen (samples ± 0.15 s, never across a cut). */
@@ -53,7 +54,7 @@ export function faceTracks(frames: { t: number; mouths?: [number, number, number
 /** Audio RMS (dB) every `hop` seconds from a 16 kHz mono decode. */
 export function audioEnvelope(ffmpeg: string, file: string, hop = 0.1, maxSeconds = 1800): Promise<number[]> {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpeg, ['-v', 'error', '-t', String(maxSeconds), '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const p = spawn(ffmpeg, ['-v', 'error', '-t', String(maxSeconds), '-i', file, '-vn', '-af', PICTURE_CLOCK, '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     const per = Math.round(16000 * hop), out: number[] = [];
     let acc = 0, n = 0, carry: Buffer = Buffer.alloc(0);
     p.stdout.on('data', (b: Buffer) => {

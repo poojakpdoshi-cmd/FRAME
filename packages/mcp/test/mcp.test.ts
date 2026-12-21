@@ -53,7 +53,7 @@ test('tool names satisfy the strictest client rules (Claude/Antigravity/OpenAI r
     assert.ok(`frame${name}`.length <= 60, 'Cursor server+tool');
     assert.equal((t.inputSchema as Record<string, unknown>).type, 'object');
   }
-  assert.ok(toolList().length <= 10, 'small tool surface');
+  assert.ok(toolList().length <= 11, 'small tool surface');
 });
 
 test('legacy era: initialize -> tools/list -> tools/call (+ input errors are tool errors)', async () => {

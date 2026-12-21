@@ -1,0 +1,228 @@
+{
+ "schema": "frame.lexicon/1",
+ "lang": "en",
+ "name": "English",
+ "script": "Latin",
+ "cues": {
+  "word.number": {
+   "re": "^(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|hundred|thousand|million|billion|half|double|triple|twice)$",
+   "note": "moments.ts, verbatim"
+  },
+  "word.enumerator": {
+   "re": "^(first|second|third|fourth|fifth|next|finally|lastly)$",
+   "note": "moments.ts, verbatim"
+  },
+  "reveal.moment": {
+   "re": "\\b(i (developed|built|made|created|launched)|introducing|meet|here's (how|why|the)|the (solution|answer|fix|trick) is)\\b",
+   "note": "moments.ts, verbatim"
+  },
+  "conclusion": {
+   "re": "^(so|that's why|which means|now) ",
+   "note": "moments.ts, verbatim"
+  },
+  "word.turn": {
+   "re": "^(but|however|instead|although|yet)$",
+   "note": "moments.ts, verbatim"
+  },
+  "word.claim": {
+   "re": "^(never|always|best|worst|only|nobody|everyone|trash|impossible|guaranteed|biggest|fastest|free|secret|mistake|wrong)$",
+   "note": "moments.ts, verbatim"
+  },
+  "word.cta": {
+   "re": "^(follow|subscribe|comment|share|save|download|dm)$",
+   "note": "moments.ts, verbatim"
+  },
+  "cta": {
+   "re": "\\b(follow|subscribe|comments?|tell me|link in|share|save this|try it|use it|download|sign up|get started|let me know|check out|dm me)\\b",
+   "flags": "i",
+   "note": "creative.ts CTA"
+  },
+  "reveal": {
+   "re": "\\b((i|we) (have )?(developed|built|made|created|launched|designed|wrote)|(i|we)'ve (built|made|created|launched)|introducing|meet|here's (how|why|the)|the (solution|answer|fix|trick) is)\\b",
+   "flags": "i"
+  },
+  "problem": {
+   "re": "\\b(too much|too many|trash|worse|worst|broken|broke|wrong|expensive|waste|wasted|bad|terrible|useless|lock-?in|problems?|mistakes?|struggl\\w*|issues?|pain|annoying|hard to)\\b",
+   "flags": "i",
+   "note": "visuals.ts NEG_RE plus mistake/struggle/issue"
+  },
+  "stakes": {
+   "re": "\\b(if you don't|otherwise|you('ll| will) lose|costs? you|at risk|before it's too late)\\b",
+   "flags": "i"
+  },
+  "promise": {
+   "re": "\\b(in this video|today i('ll| will| am going to|'m going to)|i('ll| will) show you|let me show you|here's how|by the end|you('ll| will) learn|i('m| am) going to show)\\b",
+   "flags": "i"
+  },
+  "turn": {
+   "re": "^(but|however|instead|although|yet|actually|the truth is|turns out)\\b",
+   "flags": "i"
+  },
+  "example": {
+   "re": "\\b(for example|for instance|like when|imagine|say you|let's say)\\b",
+   "flags": "i",
+   "note": "creative.ts EXAMPLE"
+  },
+  "result": {
+   "re": "\\b(so the|that's why|that is why|which means|the result|in short|bottom line|the point is|so if you|that is how|now you can)\\b",
+   "flags": "i",
+   "note": "creative.ts PAYOFF plus now-you-can"
+  },
+  "step": {
+   "re": "^(first(ly)?|second(ly)?|third(ly)?|fourth|fifth|next|then|after that|finally|lastly|step (one|two|three|four|five|\\d+))\\b",
+   "flags": "i"
+  },
+  "recap": {
+   "re": "\\b(to recap|in summary|to sum up|quick recap|so to summarize|let's recap|to summarise)\\b",
+   "flags": "i"
+  },
+  "proof": {
+   "re": "\\b(benchmark|latency|faster|slower|saved|reduced|doubled|tripled|tested|tests?|measured|results?|grew|increased|cut (our|the|my|your)|percent|per cent)\\b",
+   "flags": "i",
+   "note": "understanding.ts PROOF plus results/grew"
+  },
+  "comparison": {
+   "re": "\\b(vs\\.?|versus|compared to|instead of|rather than|on one hand|difference between|whereas|unlike|before and after)\\b",
+   "flags": "i",
+   "note": "understanding.ts COMPARE"
+  },
+  "demo": {
+   "re": "\\b(look|watch|this (button|screen|page|panel|tab|app|tool)|right here|as you can see|let me show|i'll show|click|tap|drag|select|upload)\\b",
+   "flags": "i",
+   "note": "understanding.ts DEICTIC and ACTION, narrowed"
+  },
+  "objection": {
+   "re": "\\b(you might (think|say)|but what about|the catch|you're probably wondering|you may ask)\\b",
+   "flags": "i"
+  },
+  "myth": {
+   "re": "\\b(myth|people (think|say|believe)|you('ve| have) been told|everyone says|most people)\\b",
+   "flags": "i"
+  },
+  "lesson": {
+   "re": "\\b(the lesson|what i learned|the takeaway|the key is|remember this|moral)\\b",
+   "flags": "i"
+  },
+  "hook": {
+   "re": "\\b(why|how|secret|mistake|mistakes|never|always|stop|best|worst|nobody|everyone|truth|wrong|actually|instead|don't|biggest|only|first|imagine|what if)\\b",
+   "flags": "i",
+   "note": "creative.ts HOOK_WORDS"
+  }
+ },
+ "numbers": {
+  "one": 1,
+  "two": 2,
+  "three": 3,
+  "four": 4,
+  "five": 5,
+  "six": 6,
+  "seven": 7,
+  "eight": 8,
+  "nine": 9,
+  "ten": 10,
+  "eleven": 11,
+  "twelve": 12,
+  "fifteen": 15,
+  "twenty": 20
+ },
+ "stop": [
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "but",
+  "so",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "it",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "been",
+  "this",
+  "that",
+  "these",
+  "those",
+  "i",
+  "you",
+  "he",
+  "she",
+  "we",
+  "they",
+  "me",
+  "my",
+  "your",
+  "our",
+  "their",
+  "his",
+  "her",
+  "them",
+  "us",
+  "do",
+  "does",
+  "did",
+  "have",
+  "has",
+  "had",
+  "not",
+  "no",
+  "can",
+  "could",
+  "will",
+  "would",
+  "should",
+  "just",
+  "very",
+  "really",
+  "also",
+  "about",
+  "into",
+  "over",
+  "than",
+  "too",
+  "there",
+  "here",
+  "what",
+  "which",
+  "who",
+  "when",
+  "where",
+  "why",
+  "how",
+  "all",
+  "any",
+  "some",
+  "more",
+  "most",
+  "such",
+  "own",
+  "same",
+  "other",
+  "each",
+  "both",
+  "up",
+  "down",
+  "out",
+  "off",
+  "then",
+  "only"
+ ],
+ "fillers": [
+  "um",
+  "umm",
+  "uh",
+  "uhh",
+  "erm",
+  "er",
+  "ah",
+  "hmm",
+  "mm",
+  "uhm"
+ ]
+}

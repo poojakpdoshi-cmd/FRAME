@@ -18,7 +18,7 @@ test('production: routes, sections, approved profiles and staleness', { timeout:
     const ctx: api.Ctx = { project: dir, detail: 'minimal' };
     const mk = async (name: string, hz: number) => { const f = path.join(dir, `${name}.mp4`); await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=30', '-f', 'lavfi', '-i', `sine=frequency=${hz}:sample_rate=48000:duration=30`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', f] }); return f; };
     await api.importMedia(ctx, { paths: [await mk('a', 300), await mk('b', 400)] });
-    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.3 }));
+    const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.35, e: s0 + i * 0.35 + 0.2 + 0.03 * ((i * 7) % 4) }));
     const words = [...w('Today I want to explain how compound interest works for normal people.', 0.3), ...w('Why do most people never start investing at all?', 6), ...w('Because they think they need a lot of money to begin.', 10), ...w('That is why starting early matters more than starting big.', 15)];
     for (const [asset, ws] of [['v1', words], ['v2', words.map((x) => (x.w === 'investing' ? { ...x, w: 'saving' } : x))]] as const) {
       const f = path.join(dir, `${asset}.json`); await writeFile(f, JSON.stringify({ words: ws })); await api.transcribe(ctx, { asset, file: f });

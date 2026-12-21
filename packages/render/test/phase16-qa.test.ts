@@ -18,8 +18,10 @@ import { ffmpeg, ffmpegInfo } from '../../media/src/ffmpeg.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { produce, reviewGate } from '../../engine/src/production.ts';
 
+// Uneven word lengths, as a word-timestamp recogniser measures them: evenly split words are spread timing, which the
+// editorial checks report (interpolated-timing) and these tests are not about.
 const wordsFrom = (text: string, t0 = 0, step = 0.5) =>
-  text.split(' ').map((w, i) => ({ w, s: t0 + i * step, e: t0 + i * step + step * 0.8 }));
+  text.split(' ').map((w, i) => ({ w, s: t0 + i * step, e: t0 + i * step + step * (0.5 + 0.1 * ((i * 7) % 4)) }));
 
 const makeScene = (id: string, raw: Record<string, unknown>): SceneEntry => {
   const parsed = visualSceneSchema.parse({ v: 1, ...raw });
