@@ -31,3 +31,4 @@ export function shape(detail: Detail, core: Record<string, unknown>, std?: Recor
 /** Release version, read from the root package.json (falls back when run from an unusual layout). */
 export const VERSION: string = (() => { try { return (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string }).version; } catch { return '0.0.0-unknown'; } })();
 export const PROTOCOL = 'tmep/1';
+export * from './transgen.ts';

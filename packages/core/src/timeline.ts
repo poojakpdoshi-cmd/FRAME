@@ -1,3 +1,4 @@
+import type { GenSpec } from './transgen.ts';
 /**
  * Declarative, non-destructive timeline model.
  *
@@ -49,6 +50,10 @@ export interface Transition {
   feather?: number;
   /** Flash/bumper tint hex colour (#RRGGBB) for bumper-flash transitions. */
   bumperColor?: string;
+  /** Generated mask transition (type 'gen'). */
+  gen?: GenSpec;
+  /** Directional motion blur over the join: 'h' horizontal, 'v' vertical. */
+  blur?: 'h' | 'v';
   /** Handle footage this transition added to the previous clip's out / this clip's in (s), so it can be reverted. */
   hOut?: number;
   hIn?: number;

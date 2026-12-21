@@ -8,7 +8,7 @@
  * resume. Audio is built separately, in bounded stages, and muxed in at the end (audio.ts).
  */
 import path from 'node:path';
-import { type Timeline, type Placed, type Clip, type BRoll, type Effect, type FxMask, type FxBlend, resolveRef, speedRampSegments } from '../../core/src/index.ts';
+import { type Timeline, type Placed, type Clip, type BRoll, type Effect, type FxMask, type FxBlend, resolveRef, genTransitionExpr, speedRampSegments } from '../../core/src/index.ts';
 import { compileFx, compileOverlayFx, transformFilter } from './effects.ts';
 import { colorFilterChain, inputConversion } from './color.ts';
 
@@ -276,7 +276,11 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       const m = `clip((${Pe}*(1+${n3(f)})-(${normExpr}))/${n3(f)},0,1)`;
       return `A*(1-${m})+B*${m}`;
     };
-    if (rawTr === 'wipe-circle') {
+    if (rawTr === 'gen' && p.clip.trans?.gen) {
+      const gs = p.clip.trans.gen;
+      const expr = genTransitionExpr(gs.feather === undefined && feather > 0 ? { ...gs, feather } : gs, Pe);
+      g.push(`[${cur}][v${j}]xfade=transition=custom:expr='${expr}':duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
+    } else if (rawTr === 'wipe-circle') {
       const expr = feather > 0.001
         ? softMix('hypot(X-W/2,Y-H/2)/hypot(W/2,H/2)')
         : `if(lt(hypot(X-W/2,Y-H/2),${Pe}*hypot(W/2,H/2)),B,A)`;
@@ -309,6 +313,13 @@ export function unitArgs(tl: Timeline, unit: Unit, media: Record<string, MediaRe
       g.push(`[${cur}][v${j}]xfade=transition=${tr}:duration=${n3(d)}:offset=${n3(off)}[x${j}]`);
     }
     cur = `x${j}`;
+    const blurDir = p.clip.trans?.blur;
+    if (blurDir) {
+      // Directional motion blur only while the join is on screen.
+      const sz = blurDir === 'h' ? `sizeX=${Math.max(2, Math.round(W / 40))}:sizeY=1` : `sizeX=1:sizeY=${Math.max(2, Math.round(H / 40))}`;
+      g.push(`[${cur}]avgblur=${sz}:enable='between(t,${n3(off)},${n3(off + d)})'[xw${j}]`);
+      cur = `xw${j}`;
+    }
   }
   // Behind-subject compositing: the subject (original pixels × matte) is drawn again after the behind layers.
   let fg: string | undefined;

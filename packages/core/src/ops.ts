@@ -35,6 +35,7 @@ import { r2 } from './util.ts';
 import { visualSceneSchema, type VisualScene } from './scene.ts';
 import { isFiller, planPace, type Envelope, type PaceCut } from './pace.ts';
 import { settleEdges, type TakeEdge } from './edges.ts';
+import { validateGen, GEN_SHAPES, type GenSpec } from './transgen.ts';
 import { motionOnTimeline, type StoredMotion } from './motion.ts';
 import {
   FX_KINDS, FX_PRESETS, PULSE_KINDS, isPulse, EASES, BLEND_MODES, EFFECT_CHAINS, TRANSITION_PRESETS,
@@ -58,7 +59,7 @@ const ratio = oneOf(['9:16', '16:9', '1:1', '4:5'] as const);
 const fit = oneOf(['cover', 'contain', 'blur'] as const);
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
-export const TRANSITIONS = ['fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'slideup', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown', 'circleopen', 'zoomin', 'radial', 'luma', 'none', ...Object.keys(TRANSITION_PRESETS)] as const;
+export const TRANSITIONS = ['fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'slideup', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown', 'circleopen', 'zoomin', 'radial', 'luma', 'none', 'gen', ...Object.keys(TRANSITION_PRESETS)] as const;
 
 export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
   /** `onAction`: move the cut by up to 0.3 s onto a recorded movement (motion op) so the action hides the join. */
@@ -78,6 +79,7 @@ export const OP_SCHEMAS: Record<string, Schema<Record<string, unknown>>> = {
     op: str(), type: oneOf(TRANSITIONS), d: num({ min: 0, max: 2 }).default(0.35), clip: str().optional(), at: anchor.optional(), all: bool().default(false),
     ease: oneOf(['linear', 'io', 'out'] as const).optional(),
     feather: num({ min: 0, max: 0.3 }).optional(),
+    gen: any().optional(),
     bumperColor: str({ pattern: /^#[0-9a-fA-F]{6}$/ }).optional(),
     tag: str({ min: 1 }).optional(),
   }),
@@ -454,7 +456,7 @@ export function addTransition(
   d: number,
   transcripts: Record<string, Word[] | undefined>,
   srcDur: (id: string) => number,
-  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string; tag?: string },
+  meta?: { ease?: 'linear' | 'io' | 'out'; feather?: number; bumperColor?: string; tag?: string; gen?: GenSpec; blur?: 'h' | 'v' },
 ): number {
   const c = tl.clips[i];
   const prev = tl.clips[i - 1];
@@ -485,6 +487,8 @@ export function addTransition(
     ...(meta?.feather !== undefined && { feather: meta.feather }),
     ...(meta?.bumperColor && { bumperColor: meta.bumperColor }),
     ...(meta?.tag && { tag: meta.tag }),
+    ...(meta?.gen && { gen: meta.gen }),
+    ...(meta?.blur && { blur: meta.blur }),
   };
   return td;
 }
@@ -942,9 +946,18 @@ function applyOne(tl: Timeline, op: Record<string, unknown>, ctx: OpContext, cre
       let applied = 0, first = 0;
       // A still image can be held as long as needed, so its handle is unlimited.
       const handleDur = (id: string) => (ctx.assets[id]?.kind === 'image' ? Infinity : ctx.assets[id]?.dur ?? Infinity);
+      let gen: GenSpec | undefined = preset?.gen;
+      if (op.gen !== undefined) {
+        const v = validateGen(op.gen);
+        if (!v.ok) throw new FrameError('E_INPUT', `invalid gen transition: ${v.errors.join('; ')}`, `shape: ${GEN_SHAPES.join(', ')}`);
+        gen = v.spec;
+      }
+      if (type === 'gen' && !gen) throw new FrameError('E_INPUT', "transition type 'gen' needs a gen spec", "gen: { shape: 'linear', angle: 0, feather: 0.2 }");
       const trMeta = {
         ...(op.ease !== undefined && { ease: op.ease as 'linear' | 'io' | 'out' }),
-        ...(op.feather !== undefined && { feather: op.feather as number }),
+        ...(op.feather !== undefined ? { feather: op.feather as number } : preset?.feather !== undefined ? { feather: preset.feather } : {}),
+        ...(type === 'gen' && gen && { gen }),
+        ...(preset?.blur && { blur: preset.blur }),
         ...(op.bumperColor !== undefined && { bumperColor: op.bumperColor as string }),
         ...(op.tag !== undefined && { tag: op.tag as string }),
       };

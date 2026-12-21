@@ -1,3 +1,4 @@
+import type { GenSpec } from './transgen.ts';
 /**
  * Professional effects model (Phase 2.3): keyframed transforms and shape masks attached to clips.
  *
@@ -195,6 +196,9 @@ export interface TransitionPreset {
   type: string;
   d: number;
   luma?: boolean;
+  gen?: GenSpec;
+  blur?: 'h' | 'v';
+  feather?: number;
 }
 
 export const TRANSITION_PRESETS: Record<string, TransitionPreset> = {
@@ -213,6 +217,23 @@ export const TRANSITION_PRESETS: Record<string, TransitionPreset> = {
   'wipe-split': { type: 'wipe-split', d: 0.45 },
   'wipe-band': { type: 'wipe-band', d: 0.45 },
   'bumper-flash': { type: 'bumper-flash', d: 0.3 },
+  'whip-blur-left': { type: 'smoothleft', d: 0.3, blur: 'h' },
+  'whip-blur-right': { type: 'smoothright', d: 0.3, blur: 'h' },
+  'whip-blur-up': { type: 'smoothup', d: 0.3, blur: 'v' },
+  'whip-blur-down': { type: 'smoothdown', d: 0.3, blur: 'v' },
+  'soft-wipe-left': { type: 'gen', d: 0.45, gen: { shape: 'linear', angle: 180, feather: 0.2 } },
+  'soft-wipe-right': { type: 'gen', d: 0.45, gen: { shape: 'linear', angle: 0, feather: 0.2 } },
+  'soft-wipe-up': { type: 'gen', d: 0.45, gen: { shape: 'linear', angle: 270, feather: 0.2 } },
+  'soft-wipe-down': { type: 'gen', d: 0.45, gen: { shape: 'linear', angle: 90, feather: 0.2 } },
+  'angle-wipe': { type: 'gen', d: 0.45, gen: { shape: 'linear', angle: 30, feather: 0.12 } },
+  'blinds-h': { type: 'gen', d: 0.5, gen: { shape: 'blinds', angle: 90, count: 8, feather: 0.08 } },
+  'blinds-v': { type: 'gen', d: 0.5, gen: { shape: 'blinds', angle: 0, count: 8, feather: 0.08 } },
+  'venetian': { type: 'gen', d: 0.55, gen: { shape: 'blinds', angle: 90, count: 16, feather: 0.03 } },
+  'checker': { type: 'gen', d: 0.5, gen: { shape: 'checker', count: 6, feather: 0.05 } },
+  'diamond-iris': { type: 'gen', d: 0.5, gen: { shape: 'diamond', feather: 0.1 } },
+  'clock-wipe': { type: 'gen', d: 0.55, gen: { shape: 'clock', feather: 0.05 } },
+  'pixel-dissolve': { type: 'gen', d: 0.4, gen: { shape: 'pixel', count: 24, feather: 0.06 } },
+  'shutter-split': { type: 'gen', d: 0.4, gen: { shape: 'split', feather: 0.02 } },
 };
 
 /** Solve 1D cubic Bezier B_x(t)=p -> B_y(t) for normalized control points P1(x1,y1), P2(x2,y2). */
