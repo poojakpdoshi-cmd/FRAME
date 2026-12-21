@@ -24,7 +24,7 @@ for (const kind of SFX_KINDS) {
     const bytes: Buffer[] = [];
     for (let v = 0; v < def.variants.length; v++) {
       const file = await sfxFile(dir, kind, v);
-      assert.ok(file.endsWith(`${kind}-v2-${v}.wav`));
+      assert.match(path.basename(file), new RegExp(`^${kind}-[0-9a-f]{8}\\.wav$`));
       const m = await measureSfx(file);
       assert.ok(m.peakDb >= -1.6 && m.peakDb <= -0.4, `${kind}#${v} peak ${m.peakDb}`);
       assert.ok(m.dur >= def.dur * 0.8 && m.dur <= def.dur * 1.25, `${kind}#${v} dur ${m.dur} vs ${def.dur}`);

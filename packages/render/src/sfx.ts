@@ -5,6 +5,7 @@
  * so repeated cues do not sound identical. Generated once per kind/variant, peak-normalized to
  * -1 dBFS (so a cue's volume keeps its meaning) and cached as WAV.
  */
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { exists } from '../../core/src/index.ts';
@@ -79,12 +80,12 @@ const pop = (v: number): string => {
 };
 
 const click = (v: number): string => {
-  const f1 = [2300, 2700, 1900][v]!; const L = scale(0.09, v);
+  const L = scale(0.09, v);
   return build([
-    noise({ seed: 31 + v, d: L, a: 0.8, chain: `bandpass=f=${[3000, 3600, 2500][v]}:width_type=q:w=0.7`, env: tr(520, 0.001) }),
-    expr(`${tr(130)}*(0.6*sin(2*PI*${f1}*t)+0.35*sin(2*PI*${f1 * 0.52}*t))`, L),
-    expr(`${tr(160, 0.0015)}*0.5*sin(2*PI*${[420, 520, 360][v]}*t)`, L),
-  ], { L, echo: '0.9:0.35:7|13:0.2|0.1', hp: 200, lpR: 8000, haas: 0.4, fo: 0.015 });
+    noise({ seed: 31 + v, d: L, a: 0.8, chain: `bandpass=f=${[2600, 3200, 2200][v]}:width_type=q:w=0.7`, env: tr(500, 0.001) }),
+    noise({ seed: 35 + v, d: L, a: 0.8, chain: 'highpass=f=5000', env: `0.35*${tr(900, 0.001)}` }),
+    expr(`${tr(140, 0.0015)}*0.5*sin(2*PI*${[300, 360, 260][v]}*t)`, L),
+  ], { L, hp: 120, lpR: 8000, haas: 0.3, fo: 0.015 });
 };
 
 const ding = (v: number): string => {
@@ -122,21 +123,25 @@ const riser = (v: number): string => {
 };
 
 const swoosh = (v: number): string => {
-  const L = scale(0.32, v); const fs = [[2400, 5200], [3000, 6000], [1900, 4400]][v]!;
+  const L = scale(0.35, v);
+  const fs = [[700, 1600, 3200], [900, 2000, 3800], [600, 1400, 2800]][v]!;
+  const q = [0.8, 0.9, 1][v]!;
+  // asymmetric swell: fast attack, slower release, peak near 55% of the length, staggered per band
+  const swell = (p: number, wa: number, wb: number): string => `exp(-pow((t-${f(p)})/(${f(wa)}+${f(wb - wa)}*gte(t,${f(p)})),2))`;
   return build([
-    noise({ seed: 111 + v, d: L, a: 0.7, chain: `bandpass=f=${fs[0]}:width_type=q:w=0.9`, env: bump(L * 0.38, 0.07) }),
-    noise({ seed: 121 + v, d: L, a: 0.5, chain: `bandpass=f=${fs[1]}:width_type=q:w=1.0`, env: `0.8*${bump(L * 0.52, 0.06)}` }),
-    expr(`0.12*${bump(L * 0.45, 0.08)}*sin(2*PI*(${fs[0]! * 0.6}*t+${[1500, 1800, 1200][v]}*t*t))`, L),
-  ], { L, echo: '0.85:0.35:19|37:0.2|0.1', hp: 500, lpR: 9500, haas: [1.2, 0.9, 1.5][v], widen: 1.9, fo: 0.1 });
+    noise({ seed: 111 + v, d: L, a: 0.8, chain: `bandpass=f=${fs[0]}:width_type=q:w=${q}`, env: `0.7*${swell(L * 0.5, 0.07, 0.1)}` }),
+    noise({ seed: 121 + v, d: L, a: 0.8, chain: `bandpass=f=${fs[1]}:width_type=q:w=${q}`, env: `0.9*${swell(L * 0.55, 0.06, 0.09)}` }),
+    noise({ seed: 131 + v + 10, d: L, a: 0.8, chain: `bandpass=f=${fs[2]}:width_type=q:w=${q}`, env: `0.8*${swell(L * 0.6, 0.05, 0.08)}` }),
+  ], { L, hp: 150, lpR: 7500, haas: [0.8, 0.6, 0.7][v], widen: 1.5, fo: 0.1 });
 };
 
 const uiClick = (v: number): string => {
-  const L = scale(0.07, v); const f1 = [3100, 3600, 2700][v]!;
+  const L = scale(0.07, v);
   return build([
-    noise({ seed: 131 + v, d: L, a: 0.8, chain: `bandpass=f=${[4200, 5000, 3600][v]}:width_type=q:w=0.8`, env: tr(650, 0.001) }),
-    expr(`${tr(170)}*(0.55*sin(2*PI*${f1}*t)+0.3*sin(2*PI*${f1 * 0.47}*t))`, L),
-    expr(`${tr(220, 0.0015)}*0.45*sin(2*PI*${[700, 820, 600][v]}*t)`, L),
-  ], { L, echo: '0.9:0.3:5|11:0.18|0.1', hp: 250, lpR: 9000, haas: 0.3, fo: 0.012 });
+    noise({ seed: 131 + v, d: L, a: 0.8, chain: `bandpass=f=${[3800, 4500, 3300][v]}:width_type=q:w=0.8`, env: tr(800, 0.001) }),
+    noise({ seed: 135 + v, d: L, a: 0.8, chain: 'highpass=f=6500', env: `0.4*${tr(1200, 0.001)}` }),
+    expr(`${tr(220, 0.0015)}*0.3*sin(2*PI*${[520, 600, 460][v]}*t)`, L),
+  ], { L, hp: 200, lpR: 9000, haas: 0.3, fo: 0.012 });
 };
 
 const impact = (v: number): string => {
@@ -181,16 +186,29 @@ const ambience = (v: number): string => {
 };
 
 const typing = (v: number): string => {
-  const L = scale(0.7, v);
-  const times = [[0, 0.11, 0.2, 0.36, 0.47], [0, 0.09, 0.23, 0.31], [0, 0.14, 0.25, 0.33, 0.52]][v]!;
-  const amps = [1, 0.8, 0.95, 0.7, 0.9];
-  const evs: Ev[] = times.map((t, i) => ({ t, a: amps[i]!, f: [1500, 1250, 1750, 1400, 1650][(i + v) % 5]! }));
-  return build([
-    noise({ seed: 211 + v, d: L, a: 0.9, chain: `bandpass=f=${[2800, 3400, 2400][v]}:width_type=q:w=0.8`, env: evEnv(evs, 380, 0.001) }),
-    expr(evTone(evs, 260, [[1, 0.5], [1.004, 0.3], [0.5, 0.35, 1.4]], 0.0015), L),
-    expr(evTone(evs.map((e) => ({ ...e, f: 190 + e.t * 40 })), 110, [[1, 0.6], [1.006, 0.4]], 0.002), L),
-    noise({ seed: 221 + v, d: L, a: 0.3, chain: 'highpass=f=6000', env: evEnv(evs, 520, 0.001) }),
-  ], { L, drive: 1.2, echo: '0.85:0.3:9|19:0.2|0.1', hp: 120, lpR: 9000, haas: 0.5, widen: 1.5, fo: 0.08 });
+  const L = scale(0.9, v);
+  // hand-picked, irregular 60-150 ms spacing per variant; one heavier "space bar" key per variant
+  const times = [
+    [0, 0.11, 0.2, 0.34, 0.43, 0.56, 0.64],
+    [0, 0.08, 0.19, 0.27, 0.41, 0.5, 0.6, 0.72],
+    [0, 0.13, 0.2, 0.33, 0.46, 0.52, 0.66],
+  ][v]!;
+  const spaceIdx = [3, 5, 2][v]!;
+  let seed = 7919 * (v + 1);
+  const rnd = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const keys = times.map((t, i) => {
+    const space = i === spaceIdx;
+    const a = space ? 1 : +(0.55 + 0.45 * rnd()).toFixed(3);
+    const rel = t + 0.025 + 0.015 * rnd();
+    const centre = [1800, 2300, 2900, 2100, 2600][(i + v) % 5]!;
+    return { t, a, space, rel, centre, thock: space ? 120 : 150 + 110 * rnd() };
+  });
+  const noiseLayers = keys.map((k, i) => noise({
+    seed: 211 + v * 10 + i, d: L, a: 0.9, chain: `bandpass=f=${k.centre}:width_type=q:w=0.8`,
+    env: evEnv([{ t: k.t, a: k.a }, { t: k.rel, a: 0.35 * k.a }], 450, 0.001),
+  }));
+  const thock = expr(evTone(keys.map((k) => ({ t: k.t, a: k.space ? 0.9 : 0.55 * k.a, f: k.thock })), 120, [[1, 1]], 0.002), L);
+  return build([...noiseLayers, thock], { L, drive: 1.2, hp: 80, lpR: 8000, haas: 0.5, widen: 1.5, fo: 0.08 });
 };
 
 const mouseClick = (v: number): string => {
@@ -207,14 +225,13 @@ const mouseClick = (v: number): string => {
 };
 
 const notification = (v: number): string => {
-  const L = scale(0.6, v); const notes = [[880, 1318.5], [659.25, 987.8], [988, 1480]][v]!;
-  const gap = [0.13, 0.15, 0.11][v]!;
+  const L = scale(0.6, v); const notes = [[784, 1046.5], [659.25, 987.8], [880, 1318.5]][v]!;
+  const gap = [0.09, 0.11, 0.08][v]!;
   const evs: Ev[] = [{ t: 0, a: 0.8, f: notes[0] }, { t: gap, a: 1, f: notes[1] }];
   return build([
-    expr(evTone(evs, 7, [[1, 0.55], [1.004, 0.3], [2.01, 0.15, 1.8], [3.0, 0.05, 2.4]], 0.003), L),
-    expr(`0.25*(${evTone(evs.map((e) => ({ ...e, f: (e.f ?? 1000) / 2 })), 9, [[1, 0.6], [1.005, 0.4]], 0.004)})`, L),
-    noise({ seed: 241 + v, d: L, a: 0.25, chain: 'highpass=f=4000', env: evEnv(evs, 320, 0.001) }),
-  ], { L, echo: '0.85:0.45:31|59|97:0.28|0.18|0.1', hp: 200, lpR: 10000, haas: 0.8, widen: 1.6, fo: 0.15 });
+    expr(evTone(evs, 12, [[1, 0.6], [3.93, 0.12, 3.5], [9.2, 0.04, 4]], 0.004), L),
+    noise({ seed: 241 + v, d: L, a: 0.15, chain: 'bandpass=f=2000:width_type=q:w=1', env: evEnv(evs, 600, 0.001) }),
+  ], { L, echo: '0.85:0.4:45|85:0.12|0.06', hp: 200, lpR: 7000, haas: 0.6, widen: 1.4, fo: 0.15 });
 };
 
 const shutter = (v: number): string => {
@@ -281,7 +298,7 @@ export const SFX: Record<string, SfxDef> = {
   chime: def('warm harmonic resolve (end card / section close)', 1.1, chime),
   tick: def('subtle rhythmic tick (stepped list / countdown)', 0.07, tick),
   ambience: def('soft airy swell (section breather / b-roll texture)', 1.0, ambience),
-  typing: def('3-5 quick keyboard clacks (typing on screen, text appearing, chat)', 0.7, typing),
+  typing: def('6-8 soft keyboard keystrokes with a heavier space bar (typing on screen, text appearing, chat)', 0.9, typing),
   'mouse-click': def('two-part plastic mouse click, press then release (screen recordings, cursor clicks)', 0.15, mouseClick),
   notification: def('soft two-note UI ping (message/alert, app notification)', 0.6, notification),
   shutter: def('camera shutter, noise burst plus mechanical click pair (photo/screenshot moment)', 0.3, shutter),
@@ -314,7 +331,8 @@ export async function sfxFile(cacheDir: string, kind: string, variant = 0): Prom
   const def = SFX[kind];
   if (!def) throw new Error(`unknown sfx ${kind}`);
   const n = ((Math.trunc(variant) % def.variants.length) + def.variants.length) % def.variants.length;
-  const file = path.join(cacheDir, `${kind}-v2-${n}.wav`);
+  // name carries a hash of the graph so any change to a variant regenerates instead of serving stale audio
+  const file = path.join(cacheDir, `${kind}-${createHash('sha1').update(def.variants[n]!).digest('hex').slice(0, 8)}.wav`);
   if (await exists(file)) return file;
   await mkdir(cacheDir, { recursive: true });
   const tmp = tmpFor(file, '.wav');
