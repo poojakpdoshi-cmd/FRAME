@@ -56,11 +56,13 @@ test('versus, change, stat, counted lists and loops each pick their own diagram'
 
 test('the first scene is a headline hook and the last line stays a call to action', () => {
   for (const script of [SAMPLE, 'Attention is short. 85% of viewers decide in the first second.', 'First, record the clip. Then, cut the silences. Finally, add captions. And a long closing explanation sentence here.']) {
-    assert.equal(diagramOf(planScript(script), 0).kind, 'headline');
+    // the hook is big type: a headline, or a character scene that carries the same title
+    const first = diagramOf(planScript(script), 0);
+    assert.ok(first.kind === 'headline' || (first.kind === 'scene' && first.title), first.kind);
   }
   const plan = planScript(SAMPLE);
   const last = plan.storyboard.scenes.length - 1;
-  assert.equal(diagramOf(plan, last).kind, 'headline');
+  assert.ok(['headline', 'scene'].includes(diagramOf(plan, last).kind));
   assert.equal(plan.storyboard.scenes[last]!.transition, 'fade');
   assert.ok(plan.storyboard.scenes.slice(0, last).every((scene) => scene.transition === 'cut'));
   assert.match(diagramOf(plan, 0).title!, /\*creators\*/);

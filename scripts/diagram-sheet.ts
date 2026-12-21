@@ -1,5 +1,6 @@
 /**
- * Contact sheet: one still per diagram kind at 85% of a 6 s scene, 540x960, then a 4x3 grid of all twelve.
+ * Contact sheet: one still per diagram kind at 85% of a 6 s scene, 540x960, then a grid of all of them.
+ *   SCENES=1 instead draws character scenes (SCENE_EXAMPLES) to outputs/scene-sheet.
  *   node scripts/diagram-sheet.ts [theme] [ratio]
  * Stills go to outputs/diagram-sheet/<kind>.png and the grid to outputs/diagram-sheet/sheet.png. Frames are drawn with the
  * same path as a render (compileScenes -> VectorRun -> drawVectorFrame); only the one frame is rasterised.
@@ -34,20 +35,34 @@ export const EXAMPLES: Record<DiagramKind, DiagramSpec> = {
   venn: { kind: 'venn', title: 'Finding your niche', items: [{ label: 'What people want' }, { label: 'What you know' }], center: { label: 'Your niche' } },
   'before-after': { kind: 'before-after', title: 'The editing workflow', items: [{ label: 'Hours of editing for every clip' }, { label: 'Rendered in minutes' }] },
   headline: { kind: 'headline', title: 'Stop editing *manually*', items: [{ label: 'Let the engine do the repetitive work' }] },
+  scene: { kind: 'scene', title: 'Launch *faster*', items: [{ label: 'Ship the first version this week' }], character: { action: 'present' }, prop: 'rocket' },
 };
 
 const ratios: Record<string, [Ratio, number, number]> = { '9:16': ['9:16', 540, 960], '1:1': ['1:1', 540, 540], '16:9': ['16:9', 960, 540] };
+
+export const SCENE_EXAMPLES: DiagramSpec[] = [
+  { kind: 'scene', title: 'Editing every reel *by hand*?', character: { action: 'stressed' }, items: [] },
+  { kind: 'scene', title: 'Launch *faster*', items: [{ label: 'Ship the first version this week' }], character: { action: 'present' }, prop: 'rocket' },
+  { kind: 'scene', title: 'What if it edited itself?', character: { action: 'think', look: 2, side: 'left' }, prop: 'lightbulb', items: [] },
+  { kind: 'scene', items: [{ label: 'Record it on your phone' }], character: { action: 'hold', look: 1 }, prop: 'phone' },
+  { kind: 'scene', title: '*1M* views', character: { action: 'celebrate', look: 4 }, prop: 'trophy', items: [] },
+  { kind: 'scene', items: [{ label: 'Follow for part two' }], character: { action: 'wave', look: 3, side: 'left' } },
+  { kind: 'scene', title: 'Nobody tells you this', character: { action: 'shrug', look: 5 }, items: [{ label: 'Consistency beats talent' }] },
+  { kind: 'scene', title: 'Look at the *numbers*', character: { action: 'point' }, prop: 'chart', items: [] },
+];
 
 async function main(): Promise<void> {
   const theme = process.argv[2] ?? 'midnight';
   const [ratio, W, H] = ratios[process.argv[3] ?? '9:16'] ?? ratios['9:16']!;
   if (!THEMES[theme]) throw new Error(`unknown theme ${theme}`);
-  const out = path.resolve('outputs/diagram-sheet');
+  const scenes = !!process.env.SCENES;
+  const out = path.resolve(scenes ? 'outputs/scene-sheet' : 'outputs/diagram-sheet');
+  const list = scenes ? SCENE_EXAMPLES.map((d, i) => ({ name: `scene${i}-${d.character!.action}`, d })) : DIAGRAM_KINDS.map((k) => ({ name: k, d: EXAMPLES[k] }));
   mkdirSync(out, { recursive: true });
   const { createCanvas } = canvasModule();
   const stills: ReturnType<typeof createCanvas>[] = [];
-  for (const kind of DIAGRAM_KINDS) {
-    const { content, notes } = compileDiagram(EXAMPLES[kind], { duration: 6, theme, ratio: ratio as '9:16' | '1:1' | '16:9' });
+  for (const { name: kind, d } of list) {
+    const { content, notes } = compileDiagram(d, { duration: 6, theme, ratio: ratio as '9:16' | '1:1' | '16:9' });
     const spec = { v: 1, at: 0, duration: 6, ratio, ...content };
     const parsed = visualSceneSchema.parse(spec);
     if (!parsed.ok) throw new Error(`${kind}: ${JSON.stringify(parsed.issues)}`);
@@ -70,7 +85,7 @@ async function main(): Promise<void> {
     stills.push(canvas);
     console.log(`${kind}: ${content.layers.length} layers${notes.length ? `, notes: ${notes.join(' | ')}` : ''}`);
   }
-  const sheet = createCanvas(W * 4, H * 3);
+  const sheet = createCanvas(W * 4, H * Math.ceil(stills.length / 4));
   const sctx = sheet.getContext('2d');
   stills.forEach((s, i) => sctx.drawImage(s, (i % 4) * W, Math.floor(i / 4) * H));
   writeFileSync(path.join(out, 'sheet.png'), sheet.encodeSync('png'));

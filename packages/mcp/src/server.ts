@@ -332,7 +332,7 @@ export class McpServer {
         }
         if (a.storyboard !== undefined) return api.storyboard(ctx, a.storyboard);
         if (typeof a.script === 'string') {
-          const plan = api.planScript(a.script, { wpm: a.wpm as number | undefined, narration: a.narration as string | undefined, ...(a.theme !== undefined && { theme: a.theme as string }) });
+          const plan = api.planScript(a.script, { wpm: a.wpm as number | undefined, narration: a.narration as string | undefined, ...(a.theme !== undefined && { theme: a.theme as string }), ...(a.characters !== undefined && { characters: a.characters as boolean }) });
           const res = await api.storyboard(ctx, plan.storyboard);
           return plan.warnings.length ? { ...res, warn: plan.warnings } : res;
         }

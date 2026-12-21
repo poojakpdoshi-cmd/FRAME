@@ -10,12 +10,16 @@ import { ease as easeAt, FrameError, type Ease } from '../../core/src/index.ts';
 import { canvasModule, ensureCanvasFont, parseAccentMarkup, wrapMeasuredText } from '../../motion/src/vector.ts';
 import { resolveFont } from '../../motion/src/fonts.ts';
 import { ICONS, iconFor } from '../../motion/src/icons.ts';
+import { CHARACTER_ACTIONS, compileCharacter, EXPRESSIONS, type CharacterAction, type Expression } from './character.ts';
+import { compileProp, PROP_NAMES, propPalette, type PropName } from './props.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------------------------------------------
 
-export type DiagramKind = 'flow' | 'cycle' | 'hub' | 'timeline' | 'compare' | 'stat' | 'list' | 'funnel' | 'tree' | 'venn' | 'before-after' | 'headline';
+export type DiagramKind = 'flow' | 'cycle' | 'hub' | 'timeline' | 'compare' | 'stat' | 'list' | 'funnel' | 'tree' | 'venn' | 'before-after' | 'headline' | 'scene';
+/** An animated person for a `scene`: what they do, their face, a LOOKS index, and the side the content is on. */
+export interface DiagramCharacter { action: CharacterAction; expression?: Expression; look?: number; side?: 'left' | 'right' }
 export interface DiagramItem { label: string; icon?: string; note?: string; value?: number; good?: boolean; /** seconds into the scene this item should appear */ cue?: number }
 export interface DiagramSpec {
   kind: DiagramKind; title?: string; items: DiagramItem[];
@@ -24,6 +28,8 @@ export interface DiagramSpec {
   /** compare columns */
   columns?: [DiagramItem[], DiagramItem[]];
   columnTitles?: [string, string]; unit?: string; prefix?: string; focus?: 'sequential' | 'none';
+  /** scene: the character, and an illustrated object beside them (or in their hand for action hold) */
+  character?: DiagramCharacter; prop?: PropName;
 }
 export interface DiagramTheme {
   bg: [string, string]; card: string; cardEdge: string; text: string; muted: string; accent: string; accent2: string;
@@ -93,7 +99,7 @@ export function themeFromDesign(d: { text?: string; accent?: string; accent2?: s
 // Limits and validation
 // ---------------------------------------------------------------------------------------------------------------
 
-export const DIAGRAM_KINDS: readonly DiagramKind[] = ['flow', 'cycle', 'hub', 'timeline', 'compare', 'stat', 'list', 'funnel', 'tree', 'venn', 'before-after', 'headline'];
+export const DIAGRAM_KINDS: readonly DiagramKind[] = ['flow', 'cycle', 'hub', 'timeline', 'compare', 'stat', 'list', 'funnel', 'tree', 'venn', 'before-after', 'headline', 'scene'];
 /** Item counts and label lengths per kind, chosen so a scene stays inside the 32-layer cap and every label can fit. */
 export const DIAGRAM_LIMITS: Record<DiagramKind, { min: number; max: number; labelChars: number }> = {
   flow: { min: 2, max: 6, labelChars: 48 },
@@ -108,9 +114,10 @@ export const DIAGRAM_LIMITS: Record<DiagramKind, { min: number; max: number; lab
   venn: { min: 2, max: 3, labelChars: 24 },
   'before-after': { min: 2, max: 2, labelChars: 64 },
   headline: { min: 0, max: 2, labelChars: 120 },
+  scene: { min: 0, max: 1, labelChars: 60 },
 };
 
-const SPEC_KEYS = new Set(['kind', 'title', 'items', 'center', 'columns', 'columnTitles', 'unit', 'prefix', 'focus']);
+const SPEC_KEYS = new Set(['kind', 'title', 'items', 'center', 'columns', 'columnTitles', 'unit', 'prefix', 'focus', 'character', 'prop']);
 const ITEM_KEYS = new Set(['label', 'icon', 'note', 'value', 'good', 'cue']);
 const CTRL = /[\x00-\x09\x0b-\x1f\x7f]/;
 
@@ -169,6 +176,19 @@ export function validateDiagram(spec: unknown): { ok: true; spec: DiagramSpec } 
   if (s.columnTitles !== undefined && !(Array.isArray(s.columnTitles) && s.columnTitles.length === 2 && s.columnTitles.every((t) => typeof t === 'string' && t.length > 0 && t.length <= 24))) errors.push('diagram.columnTitles: two strings of at most 24 characters');
   if ((kind === 'hub' || kind === 'tree') && !s.center && !s.title) errors.push(`diagram.center: ${kind} needs a center (or a title to use as the root)`);
   if (kind === 'headline' && !s.title && !items.length) errors.push('diagram.title: headline needs a title or one item');
+  if (s.character !== undefined || kind === 'scene') {
+    const ch = s.character as Record<string, unknown> | undefined;
+    if (kind !== 'scene') errors.push('diagram.character: only scene uses a character');
+    else if (!ch || typeof ch !== 'object') errors.push('diagram.character: scene needs {action, expression?, look?, side?}');
+    else {
+      for (const k of Object.keys(ch)) if (!['action', 'expression', 'look', 'side'].includes(k)) errors.push(`diagram.character.${k}: unknown field`);
+      if (!(CHARACTER_ACTIONS as readonly unknown[]).includes(ch.action)) errors.push(`diagram.character.action: one of ${CHARACTER_ACTIONS.join(', ')}`);
+      if (ch.expression !== undefined && !(EXPRESSIONS as readonly unknown[]).includes(ch.expression)) errors.push(`diagram.character.expression: one of ${EXPRESSIONS.join(', ')}`);
+      if (ch.look !== undefined && !(Number.isInteger(ch.look) && (ch.look as number) >= 0)) errors.push('diagram.character.look: a whole number (a LOOKS index)');
+      if (ch.side !== undefined && ch.side !== 'left' && ch.side !== 'right') errors.push('diagram.character.side: "left" or "right"');
+    }
+  }
+  if (s.prop !== undefined && (kind !== 'scene' || !(PROP_NAMES as readonly unknown[]).includes(s.prop))) errors.push(`diagram.prop: scene only, one of ${PROP_NAMES.join(', ')}`);
   // Cues must rise: item i cannot appear before item i-1.
   const cues = items.map((it) => (it as DiagramItem | undefined)?.cue).filter((c): c is number => typeof c === 'number');
   if (cues.some((c, i) => i && c < cues[i - 1]!)) errors.push('diagram.items: cue times must not decrease');
@@ -1222,6 +1242,84 @@ function buildHeadline(c: C, reg: Region): void {
   camera(c);
 }
 
+// --- Scene: an animated character, an illustrated object, a speech bubble ------------------------------------
+
+function buildScene(c: C, reg: Region): void {
+  const { th, spec } = c;
+  const ch = spec.character!;
+  const prop = spec.prop;
+  const holds = ch.action === 'hold' && !!prop;
+  const bubble = spec.items[0]?.label;
+  const side = ch.side ?? 'right';
+  const sN = side === 'right' ? 1 : -1;
+  const rw = reg.x1 - reg.x0, rh = reg.y1 - reg.y0;
+  const besideProp = !!prop && !holds;
+  // the figure: tall, standing on the bottom of the region; pushed to one side when something sits beside it
+  const bottomY = reg.y1 - 10;
+  const cx = besideProp || bubble ? reg.x0 + rw / 2 - sN * rw * (besideProp ? 0.14 : 0.16) : reg.x0 + rw / 2;
+  // the rig's box is 3 wide to 4 tall (room for a reaching arm) and must stay inside the region
+  const height = Math.min(rh * (bubble ? 0.7 : prop ? 0.82 : 0.98), c.fr.landscape ? rh * 0.92 : 1150, (2 * Math.min(cx - reg.x0, reg.x1 - cx) - 4) / 0.75);
+  const tChar = r3(0.1 * c.u);
+  // a soft disc behind the figure separates it from the wall (faint: decoration, not content)
+  const discD = Math.min(height * 0.78, 2 * (cx - reg.x0) - 8, 2 * (reg.x1 - cx) - 8);
+  add(c, { id: 'disc', kind: 'ellipse', ...px(c, { cx, cy: bottomY - height * 0.47, w: discD, h: discD }), fill: mix(th.card, th.accent, 0.35), opacity: 0.25, overlap: true },
+    [{ t: 0, s: 0.7, o: 0 }, { t: r3(0.5 * c.u), s: 1, o: 1, e: 'out' }, ...exitKeys(c)]);
+  const res = compileCharacter({ action: ch.action, ...(ch.expression && { expression: ch.expression }), ...(ch.look !== undefined && { look: ch.look }), side },
+    { cx, bottom: bottomY, height, W: c.W, H: c.H, tIn: tChar, D: c.D, theme: th, seed: `${spec.title ?? ''}|${bubble ?? ''}|${ch.action}` });
+  for (const l of res.layers) c.layers.push(l);
+  c.notes.push(...res.notes);
+  const cues = [tChar];
+  let anchor: { x: number; y: number } | undefined;
+  if (prop) {
+    const size = holds ? height * 0.26 : Math.min(rw * 0.36, height * 0.42);
+    const pcx = holds ? res.hand.x + sN * size * 0.18 : reg.x0 + rw / 2 + sN * rw * 0.28;
+    const pcy = holds ? res.hand.y - size * 0.32 : bottomY - height * 0.5;
+    const tProp = r3(Math.min(c.D * 0.5, (holds ? 0.75 : 0.55) * c.u + 0.25));
+    const pr = compileProp(prop, { cx: pcx, cy: pcy, size, W: c.W, H: c.H, tIn: tProp, D: c.D, palette: propPalette(th), idPrefix: 'prop' });
+    for (const l of pr.layers) c.layers.push(l);
+    anchor = pr.top;
+    cues.push(tProp);
+    c.notes.push(`prop: ${prop}`);
+  }
+  if (bubble) {
+    const bw = Math.min(rw * (besideProp ? 0.5 : 0.56), 600);
+    const fit = fitText(th.bodyFont, bubble, bw - 64, 300, { max: 60, min: 44, maxLines: 4 });
+    if (fit.truncated) c.notes.push(`bubble "${bubble}" truncated`);
+    const bh = Math.ceil(fit.lines.length * fit.size * LH + 56);
+    const headTop = res.head.y - res.head.r;
+    let bcx: number, bcy: number;
+    if (anchor && besideProp) { bcx = anchor.x; bcy = anchor.y - 40 - bh / 2; }
+    else { bcx = res.head.x + sN * (res.head.r + bw / 2 - 10); bcy = headTop - bh / 2 - 30; }
+    bcx = clamp(bcx, reg.x0 + bw / 2, reg.x1 - bw / 2);
+    bcy = clamp(bcy, reg.y0 + bh / 2, reg.y1 - bh / 2);
+    const tB = r3(Math.min(c.D * 0.6, 0.9 * c.u + 0.3));
+    const pop: K[] = [{ t: 0, s: 0.6, o: 0 }, { t: tB, s: 0.6, o: 0 }, { t: r3(tB + 0.4), s: 1, o: 1, e: 'back' }, ...exitKeys(c)];
+    const box: Rect = { cx: bcx, cy: bcy, w: bw, h: bh };
+    const dark = luminance(th.bg[0]) < 0.2;
+    const fill = dark ? '#FFFFFF' : th.card;
+    // tail toward the speaker's head (or down to the object)
+    const tx = anchor && besideProp ? bcx : res.head.x + sN * res.head.r * 0.6;
+    const ty = anchor && besideProp ? anchor.y - 8 : headTop + res.head.r * 0.4;
+    const bx = clamp(tx, bcx - bw / 2 + 50, bcx + bw / 2 - 50), by = bottom(box) - 4;
+    const tipY = Math.min(ty, by + 70);
+    if (tipY > by + 16) {
+      const x0 = Math.min(bx - 26, tx) - 2, x1 = Math.max(bx + 26, tx) + 2, y0 = by - 2, y1 = tipY + 2;
+      const tr: Rect = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+      const n = (x: number, y: number) => `${r3(x - left(tr))} ${r3(y - top(tr))}`;
+      add(c, { id: 'tail', kind: 'path', ...px(c, tr), view: { w: r3(tr.w), h: r3(tr.h) }, d: `M${n(bx - 24, by)} L${n(bx + 24, by)} L${n(tx, tipY)} Z`, fill, stroke: 0, overlap: true }, pop);
+    }
+    add(c, { id: 'bubble', kind: 'rrect', ...px(c, box), radius: 34, fill, strokeColor: dark ? '#FFFFFF' : th.cardEdge, strokeWidth: 2, shadow: c.shadow, overlap: false }, pop);
+    const ink = contrast('#1F2430', fill) >= 4.5 ? '#1F2430' : th.text;
+    textLayer(c, 'say', fit.truncated ? fit.lines.join('\n') : bubble, { ...box, w: bw - 64, h: bh - 40 }, {
+      role: th.bodyFont, size: fit.size, color: ink, maxLines: fit.lines.length, ellipsis: fit.truncated,
+      keys: [{ t: 0, o: 0 }, { t: r3(tB + 0.15), o: 0 }, { t: r3(tB + 0.45), o: 1, e: 'out' }, ...exitKeys(c)],
+    });
+    cues.push(tB);
+  }
+  c.cues = cues;
+  camera(c);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------------------------------------
@@ -1276,6 +1374,7 @@ function buildDiagram(spec: DiagramSpec, o: DiagramOptions, th: DiagramTheme, ra
     case 'venn': buildVenn(c, reg); break;
     case 'before-after': buildBeforeAfter(c, reg); break;
     case 'headline': buildHeadline(c, reg); break;
+    case 'scene': buildScene(c, reg); break;
   }
   // Fit the scene's layer cap: drop what a viewer misses least, in order.
   const drops: [string, (l: Obj) => boolean][] = [

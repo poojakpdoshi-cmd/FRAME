@@ -236,7 +236,7 @@ const content = {
       cap: oneOf(['round', 'butt', 'square'] as const).default('round'),
       draw: arr(drawKey, { min: 1, max: 12 }).optional(),
       /** Shape morph targets: the path becomes each `d` at time `t` (structures may differ). */
-      morph: arr(morphKey, { min: 1, max: 8 }).optional() }),
+      morph: arr(morphKey, { min: 1, max: 32 }).optional() }),
   ]), { min: 1, max: 32 }),
 };
 

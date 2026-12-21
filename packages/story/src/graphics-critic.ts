@@ -92,13 +92,16 @@ class Model {
   end(l: Layer) { return Math.min(this.dur, (l as { end?: number }).end ?? this.dur); }
   visibleAt(l: Layer, t: number) { return t >= (l.start ?? 0) - 1e-9 && t < this.end(l) - 1e-9; }
   background(l: Layer) { return isFullBleed(l) && isShape(l); }
-  /** Content: not the background, not faint decoration, not a connector line. */
-  isContent(l: Layer) { return !isFullBleed(l) && (l.opacity ?? 1) > 0.25 && l.kind !== 'path'; }
+  /** Content: not the background, not faint decoration, not a connector line (a filled path is an illustration: content). */
+  isContent(l: Layer) { return !isFullBleed(l) && (l.opacity ?? 1) > 0.25 && (l.kind !== 'path' || !!(l as { fill?: string }).fill); }
   isContainer(l: Layer) { return this.containerIds.has(l.id); }
   /** A countable item: content that is not a card behind another item. */
   isItem(l: Layer) { return this.isContent(l) && !this.isContainer(l); }
   /** The unit a viewer reads: the outermost card containing this layer's centre, else the layer itself. */
   unitOf(l: Layer): string {
+    // the parts of one illustration (a character, a prop) read as one thing
+    const art = /^(char|prop)\d*-/.exec(l.id);
+    if (art) return art[1]!;
     let best: Layer | undefined;
     for (const c of this.layers) {
       if (c.id === l.id || !this.containerIds.has(c.id) || !this.isContent(c)) continue;
@@ -280,7 +283,14 @@ export function critiqueScene(spec: VisualScene, o: CriticOptions = {}): CriticR
     flush(ts.length ? r2(ts[ts.length - 1]! + STEP) : lo);
   }
 
-  const items = m.layers.filter((l) => m.isItem(l));
+  // one entry per illustration: a character's limbs or a prop's parts are one item, judged by its first part
+  const seenArt = new Set<string>();
+  const items = m.layers.filter((l) => m.isItem(l)).filter((l) => {
+    const art = /^(char|prop)\d*-/.exec(l.id)?.[1];
+    if (!art) return true;
+    if (seenArt.has(art)) return false;
+    seenArt.add(art); return true;
+  });
   const enters = items.map((l) => ({ l, t: m.entrance(l) }));
 
   // 6. all-at-once

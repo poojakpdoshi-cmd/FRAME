@@ -1,4 +1,6 @@
 import { arr, bool, num, obj, oneOf, str, union, FrameError, visualSceneSchema, visualSceneContent } from '../../core/src/index.ts';
+import { CHARACTER_ACTIONS, EXPRESSIONS } from './character.ts';
+import { PROP_NAMES } from './props.ts';
 import { compileDiagram, DIAGRAM_KINDS, THEMES, themeFromDesign, type DiagramSpec } from './diagrams.ts';
 
 const label = str({ min: 1, max: 48, pattern: /^(?=.*\S)[^\x00-\x1f\x7f]+$/ });
@@ -17,6 +19,8 @@ export const diagramSchema = obj({
   center: diagramItem.optional(), columns: arr(arr(diagramItem, { min: 1, max: 3 }), { min: 2, max: 2 }).optional(),
   columnTitles: arr(str({ min: 1, max: 24 }), { min: 2, max: 2 }).optional(), unit: str({ max: 16 }).optional(), prefix: str({ max: 8 }).optional(),
   focus: oneOf(['sequential', 'none'] as const).optional(),
+  character: obj({ action: oneOf(CHARACTER_ACTIONS), expression: oneOf(EXPRESSIONS).optional(), look: num({ int: true, min: 0, max: 99 }).optional(), side: oneOf(['left', 'right'] as const).optional() }).optional(),
+  prop: oneOf(PROP_NAMES).optional(),
 });
 
 export const storyboardSchema = obj({
