@@ -14,6 +14,7 @@
  * The verdict is short on purpose: an agent (or the owner) reads a few lines, not forty findings.
  */
 import { layout, type Timeline, type TakeEdge } from '../../core/src/index.ts';
+import { critiqueScene } from '../../story/src/graphics-critic.ts';
 
 export interface CheckFinding {
   code: string;
@@ -66,6 +67,24 @@ export function settleFindings(tl: Timeline, edges: Record<string, TakeEdge | un
     if (E.tailMove > 0 && pic[1] > E.tail + F / 2) {
       const d = Math.min(p.dur, (pic[1] - Math.max(E.tail, pic[0])) / sp);
       out.push({ code: 'camera-stopping', severity: 'defect', msg: `${c.id} shows ${c.src} ${r2(Math.max(E.tail, pic[0]))}–${r2(pic[1])} s while the camera is being stopped (steady until ${r2(E.tail)} s)`, at: [r2(p.start + p.dur - d), r2(p.start + p.dur)], fixOps: [{ ...CLEAN_EDGES_OP }] });
+    }
+  }
+  return out;
+}
+
+/**
+ * The graphics critic's `fix` findings on the timeline's visual scenes, as advisories (a design lead's note, not a
+ * defect: the scene still renders). Code `graphics-<critic code>`; `at` is the scene's start when it has a number.
+ */
+export function graphicsFindings(tl: Timeline): CheckFinding[] {
+  const out: CheckFinding[] = [];
+  for (const { id, spec } of tl.scenes ?? []) {
+    let r: ReturnType<typeof critiqueScene>;
+    try { r = critiqueScene(spec, { ...(tl.settings?.w && { W: tl.settings.w }), ...(tl.settings?.h && { H: tl.settings.h }) }); } catch { continue; }
+    const t0 = typeof spec.at === 'number' ? spec.at : undefined;
+    for (const f of r.findings) {
+      if (f.severity !== 'fix') continue;
+      out.push({ code: `graphics-${f.code}`, severity: 'advisory', msg: `scene ${id}: ${f.msg}. Fix: ${f.fix}`, ...(t0 !== undefined && { at: [r2(t0), r2(t0 + spec.duration)] as [number, number] }) });
     }
   }
   return out;

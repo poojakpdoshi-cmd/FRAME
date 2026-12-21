@@ -79,6 +79,7 @@ import {
 import { eventLine, expandMotion, parseMotionString } from './motion-labels.ts';
 import { checkMovement } from '../../media/src/movement.ts';
 import { run } from '../../media/src/exec.ts';
+import { critiqueSequence } from '../../story/src/graphics-critic.ts';
 import { findMoments } from '../../story/src/moments.ts';
 import { expandStory, labelsBySentence, parseStoryString, storedStory } from './story-labels.ts';
 import { readingLang } from '../../speech/src/lexicon.ts';
@@ -101,7 +102,7 @@ import { sentences, speechStats, keywords, searchSentences } from '../../speech/
 import { planTimeline } from '../../story/src/planner.ts';
 import { loadStylePack } from '../../story/src/style-pack.ts';
 import { styleCheck } from '../../render/src/style-qa.ts';
-import { judge, settleFindings, cutFindings, dropoutFindings, type CheckFinding } from '../../render/src/self-check.ts';
+import { judge, settleFindings, cutFindings, graphicsFindings, dropoutFindings, type CheckFinding } from '../../render/src/self-check.ts';
 import { rhythmFindings, structureFindings } from '../../render/src/craft-checks.ts';
 import { motionFindings } from '../../render/src/motion-checks.ts';
 import { audioEnvelope } from '../../media/src/speaker.ts';
@@ -1654,7 +1655,7 @@ async function selfCheckInspect(ctx: Ctx, p: Awaited<ReturnType<typeof openProje
   const cutWords = timelineWords(tl, cutTrs, placedC);
   const renderedFile = inp.file ? await resolveSafePath(inp.file, p.root, ctx.outRoots ?? [p.root], 'qa file').catch(() => undefined) : found;
   const heard = renderedFile ? await audioEnvelope((await ffmpegInfo()).ffmpeg, renderedFile, 0.02).catch(() => undefined) : undefined;
-  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords), ...(heard ? dropoutFindings(heard, 0.02) : [])];
+  const findings = [...(qa.findings as CheckFinding[]), ...settleFindings(tl, edges), ...cutFindings(tl, cutWords), ...graphicsFindings(tl), ...(heard ? dropoutFindings(heard, 0.02) : [])];
   // Once the editor has chosen a structure (the story op), the paper edit is checked against it, and the cut's rhythm.
   const story = storedStory(tl);
   if (story?.structure && cutWords.length) {
@@ -1847,6 +1848,14 @@ export async function inspect(ctx: Ctx, inp: { what?: string; style?: string; st
   }
   if (inp.what === 'library' && ['add', 'licence', 'verify'].includes(String((inp as { action?: string }).action))) throw new FrameError('E_INPUT', 'inspect is read-only: add assets with video_import {library:{…}}; licence/verify via the CLI (frame library licence|verify)');
   if (inp.what === 'library') { const x = inp as { action?: LibraryInput['action']; kind?: string; minScore?: number; product?: string; like?: string; at?: number }; return library(ctx, { action: x.action ?? 'list', query: inp.find, kind: x.kind, max: inp.max, asset: inp.asset, minScore: x.minScore, product: x.product, like: x.like, at: x.at }); }
+  if (inp.what === 'graphics') {
+    const p = await openProject(ctx.project, false);
+    const tl = await p.timeline(inp.rev);
+    const specs = (tl.scenes ?? []).filter(({ id }) => inp.scene === undefined || id === inp.scene);
+    if (inp.scene !== undefined && !specs.length) throw new FrameError('E_NOT_FOUND', `scene ${inp.scene} not found`);
+    const r = critiqueSequence(specs.map((s) => s.spec), { W: tl.settings.w, H: tl.settings.h });
+    return { ok: 1, scenes: specs.map((s, i) => ({ id: s.id, ...r.perScene[i]! })), score: r.score, findings: r.findings, hint: r.findings.length ? 'each finding names the layers and a fix; apply with the scene op, then inspect {what:"graphics"} again' : 'no findings' };
+  }
   if (inp.what === 'scenes') {
     const p = await openProject(ctx.project, false);
     const tl = await p.timeline(inp.rev);

@@ -19,10 +19,10 @@ test('storyboard compiles ordered frame timing and validates the strict plan', (
   const { scenes, frames } = compileStoryboard(board);
   assert.equal(frames, 42);
   assert.deepEqual(scenes.map(({ spec }) => [spec.at, spec.duration]), [[0, 19 / 30], [19 / 30, 23 / 30]]);
-  // The connector draws down step by step, reaching the second step centre (half the path).
-  assert.ok(scenes[0]!.spec.layers.some((layer) => layer.kind === 'path' && (layer.draw?.length ?? 0) > 2
-    && Math.abs(layer.draw!.at(-1)!.to! - .5) < .01));
-  assert.ok(scenes[1]!.spec.layers.some((layer) => layer.kind === 'text' && layer.keys?.length === 2));
+  // The flow connector draws on in steps toward the last card (now one path layer with arrowheads).
+  assert.ok(scenes[0]!.spec.layers.some((layer) => layer.kind === 'path' && layer.id === 'links' && (layer.draw?.length ?? 0) >= 3
+    && layer.draw!.every((k, n, all) => !n || (k.t > all[n - 1]!.t && k.to! >= all[n - 1]!.to!))));
+  assert.ok(scenes[1]!.spec.layers.some((layer) => layer.kind === 'text' && layer.id === 'headline' && layer.anim?.by === 'word'));
   assert.throws(() => compileStoryboard({ ...board, typo: true }), /typo/);
   assert.throws(() => compileStoryboard({ ...board, script: '  ' }), /script/);
   assert.throws(() => compileStoryboard({ ...board, scenes: [{ ...board.scenes[0], frames: 8.5 }] }), /integer/);
@@ -67,7 +67,8 @@ test('CLI renders animated storyboard with optional narration and reuses its cac
   assert.notEqual(frames[19], frames[38]);
   const rasterDir = p.cachePath('vectors');
   const rasters = await readdir(rasterDir);
-  assert.equal(rasters.length, 1);
+  // both scenes are now diagram scenes drawn on the canvas (before, only one of them needed a raster)
+  assert.equal(rasters.length, 2);
   const second = await api.storyboard(ctx, { ...board, script: 'Revised notes.', narration: 'a1' });
   const rendered = await api.render(ctx, { rev: second.rev, out: 'cached.mp4', parallel: 1, wait: 60 });
   assert.equal(rendered.state, 'done');
