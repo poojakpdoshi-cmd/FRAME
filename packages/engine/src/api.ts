@@ -1771,6 +1771,9 @@ async function nextInspect(p: Awaited<ReturnType<typeof openProject>>): Promise<
   const assets = await p.assets();
   const videos = assets.filter((a) => a.kind === 'video');
   add('footage', videos.length > 0, `${videos.length} video asset(s)`, 'video_import {paths}');
+  // Research before editing: how viral videos of this type are cut, with sources (or the built-in rules, said aloud).
+  const guide = await readJsonOr<{ mode?: string; sources?: unknown[]; rules?: unknown[] } | undefined>(path.join(p.root, 'research', 'guide.json'), undefined);
+  add('research', !!guide, guide ? `research/guide.md: ${guide.mode} guide, ${guide.sources?.length ?? 0} source(s), ${guide.rules?.length ?? 0} rule(s)` : 'no research guide', 'video_research {action:"plan", genre, topic}: search each query, then video_research {action:"save", guide} (no web: offline:true, and tell the user)');
   const head = (await p.manifest()).head;
   const tl = head > 0 ? await p.timeline(head) : undefined;
   const used = tl ? [...new Set(tl.clips.map((c) => c.src))] : videos.map((a) => a.id);

@@ -13,6 +13,7 @@ import { storyDecision } from './creative.ts';
 import type { Understanding, Opportunity, Segment, StructuredGoal } from './understanding.ts';
 import { designSystem, presenterBox, sectionShotScale, SHOT_SCALE, type Design, type DesignOptions } from './treatments.ts';
 import type { StyleProfile } from '../../media/src/style.ts';
+import { citeGuide, guideSettings, type ResearchGuide } from './research.ts';
 
 export const STRATEGY_SCHEMA = 'frame.strategy/1';
 export const GENRES = ['informative', 'cinematic', 'sports', 'podcast', 'product', 'educational', 'generic'] as const;
@@ -84,14 +85,14 @@ export interface Strategy {
   target?: number;
   ratio: string;
   glossary?: string[];
-  pacing: { removePausesOver: number; padding: number; cutsPerMinuteGoal?: number };
+  pacing: { removePausesOver: number; padding: number; cutsPerMinuteGoal?: number; /** Pauses inside kept speech are cut down to this (from the research guide). */ tightPause?: number };
   zooms: { allowed: boolean; perMinute: number; on: 'strong-moments' | 'event-candidates' | 'none' };
   jumpCuts: 'punch-alternate' | 'leave';
   graphics: { allowed: boolean; kinds: string[] };
-  captions: { burn: boolean; position: 'upper' | 'lower'; reason: string; style?: string; emphasis?: boolean; emphasisWords?: string[]; color?: string; accent?: string; font?: string; size?: number; upper?: boolean };
+  captions: { burn: boolean; position: 'upper' | 'lower'; reason: string; style?: string; maxWords?: number; motion?: string; highlight?: string; emphasisFont?: string; emphasis?: boolean; emphasisWords?: string[]; color?: string; accent?: string; font?: string; size?: number; upper?: boolean };
   transitions: { allowed: boolean; kinds: string[] };
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
-  sfx: { allowed: boolean; kind?: string; on: 'graphic-entrances' | 'none' };
+  sfx: { allowed: boolean; kind?: string; kinds?: string[]; perMinute?: number; on: 'graphic-entrances' | 'none' };
   /** Phase 12: one design system (style profile, accent, density budget) for every graphic of the production. */
   design?: Design;
   /** Phase 11+: segment-level understanding, separate measured evidence, and production context. */
@@ -110,7 +111,7 @@ export interface Strategy {
   audio: { compress: boolean; music?: string };
   assets: { allowed: boolean };
   effectBudgetPerMinute: number;
-  decisions: { what: string; why: string; source: 'policy' | 'footage' | 'user' | 'reference' }[];
+  decisions: { what: string; why: string; source: 'policy' | 'footage' | 'user' | 'reference' | 'research' }[];
   /** Choices left to the user or an external agent (never guessed). */
   open: string[];
 }
@@ -141,7 +142,7 @@ export function captionBand(a: FootageAnalysis): 'upper' | 'lower' {
   return upper < lower ? 'upper' : 'lower';
 }
 
-export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[]; audio?: { bpm?: number; mood?: string; energy?: string } }[]; understanding?: Understanding } = {}): Strategy {
+export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s: number; e: number }[], opts: { transcriptApprox?: boolean; transcriptUnverified?: string; reference?: StyleProfile; assetTerms?: string[]; music?: { id: string; tags: string[]; audio?: { bpm?: number; mood?: string; energy?: string } }[]; understanding?: Understanding; /** The research guide written before this edit (video_research). */ guide?: ResearchGuide } = {}): Strategy {
   const g = intent.genre, P = POLICY[g] ?? POLICY.generic!, c = intent.constraints ?? {};
   const decisions: Strategy['decisions'] = [];
   const open: string[] = [];
@@ -280,10 +281,36 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
   if (!c.allowBackgroundChange) say('no background change', 'never without an explicit instruction', 'policy');
   if (P.graphics.length && graphicsAllowed) open.push('graphic wording beyond spoken figures/lists (titles, names) needs the user');
   if (c.music !== false && !c.music && !tracks.length && g !== 'cinematic' && !c.minimal) open.push('music: none chosen (selection is a creative decision)');
+  // The research guide: what viral videos of this type do, with sources. It sets what neither the user nor the footage
+  // decided; every choice it makes is logged with its citation.
+  const G = opts.guide ? guideSettings(opts.guide) : undefined;
+  const gcite = (area: Parameters<typeof citeGuide>[1]) => (opts.guide ? citeGuide(opts.guide, area) : '') || `research guide (${opts.guide?.mode})`;
+  let tightPause: number | undefined;
+  const gc = G?.captions;
+  const capFromGuide: Partial<Strategy['captions']> = {};
+  let guideTransitions: string[] | undefined;
+  let guideSfx: string[] | undefined;
+  if (G) {
+    if (G.pacing?.maxPause !== undefined) { tightPause = G.pacing.maxPause; say(`pauses inside speech cut to ${tightPause} s`, gcite('pacing'), 'research'); }
+    if (!cpmGoal && G.pacing?.cutsPerMinute) { cpmGoal = Math.round((G.pacing.cutsPerMinute[0] + G.pacing.cutsPerMinute[1]) / 2); say(`pacing goal ${cpmGoal} cuts/min`, gcite('pacing'), 'research'); }
+    if (gc && burn && !capObj) {
+      if (gc.style && gc.style !== 'none') capFromGuide.style = gc.style;
+      if (gc.maxWords) capFromGuide.maxWords = gc.maxWords;
+      if (gc.motion) capFromGuide.motion = gc.motion;
+      if (gc.highlight) capFromGuide.highlight = gc.highlight;
+      if (gc.font) capFromGuide.font = gc.font;
+      if (gc.emphasisFont) capFromGuide.emphasisFont = gc.emphasisFont;
+      if (gc.upper !== undefined) capFromGuide.upper = gc.upper;
+      say(`captions ${[gc.style, gc.maxWords && `${gc.maxWords} words`, gc.motion, gc.highlight && `${gc.highlight} highlight`, gc.font].filter(Boolean).join(', ')}`, gcite(gc.font || gc.emphasisFont ? 'typography' : 'captions') || gcite('captions'), 'research');
+    }
+    const tn = (G.transitions?.names ?? []).filter((n) => n !== 'cut');
+    if (transitionsAllowed && tn.length) { guideTransitions = tn; say(`transitions: ${tn.join(', ')}`, gcite('transitions'), 'research'); }
+    if (sfxAllowed && G.sfx?.kinds?.length) { guideSfx = G.sfx.kinds; say(`sound effects: ${guideSfx.join(', ')}`, gcite('sfx'), 'research'); }
+  }
   return {
     schema: STRATEGY_SCHEMA, genre: g, ...(goalVal && { goal: goalVal }), ...(c.target && { target: c.target }), ratio: c.ratio ?? '9:16',
     ...(c.glossary?.length && { glossary: c.glossary }),
-    pacing: { removePausesOver: pause, padding: 0.15, ...(cpmGoal && { cutsPerMinuteGoal: cpmGoal }) },
+    pacing: { removePausesOver: pause, padding: 0.15, ...(cpmGoal && { cutsPerMinuteGoal: cpmGoal }), ...(tightPause !== undefined && { tightPause }) },
     zooms: { allowed: zoomsAllowed, perMinute: zoomsAllowed ? P.zoomPerMin : 0, on: zoomsAllowed ? P.zoomOn : 'none' },
     jumpCuts: zoomsAllowed ? P.jump : 'leave',
     graphics: { allowed: graphicsAllowed, kinds: graphicsAllowed ? P.graphics : [] },
@@ -299,9 +326,10 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
       ...(capObj?.font && { font: capObj.font }),
       ...(capObj?.size !== undefined && { size: capObj.size }),
       ...(capObj?.upper !== undefined && { upper: capObj.upper }),
+      ...capFromGuide,
     },
-    transitions: { allowed: transitionsAllowed, kinds: transitionsAllowed ? (P.transitions.length ? P.transitions : ['fade']) : [] },
-    sfx: sfxAllowed ? { allowed: true, kind: P.sfx ?? 'pop', on: 'graphic-entrances' } : { allowed: false, on: 'none' },
+    transitions: { allowed: transitionsAllowed, kinds: transitionsAllowed ? (guideTransitions ?? (P.transitions.length ? P.transitions : ['fade'])) : [] },
+    sfx: sfxAllowed ? { allowed: true, kind: guideSfx?.[0] ?? P.sfx ?? 'pop', ...(guideSfx && { kinds: guideSfx }), ...(G?.sfx?.perMinute !== undefined && { perMinute: G.sfx.perMinute }), on: 'graphic-entrances' } : { allowed: false, on: 'none' },
     framing,
     design,
     ...(u && { understanding: { summary: u.summary, captions: u.captions, products: u.products, segments: u.segments, opportunities: u.opportunities.slice(0, 60), ...(u.evidence && { evidence: u.evidence }), ...(u.production && { production: u.production }), ...(u.uncertain?.length && { uncertain: u.uncertain }), ...(u.provenance && { provenance: u.provenance }) } }),

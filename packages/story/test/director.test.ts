@@ -73,3 +73,16 @@ test('fitRanges never cuts everything: one long sentence over the target is trim
   const total = r.ranges.reduce((s, [a, b]) => s + b - a, 0);
   assert.ok(r.ranges.length >= 1 && total > 20 && total <= 25.1, JSON.stringify(r));
 });
+
+test('the research guide sets what the user and footage left open, and every choice cites it', async () => {
+  const { builtinGuide } = await import('../src/research.ts');
+  const g = builtinGuide('faceless-tutorial', 'ai tools');
+  const s = direct({ genre: 'informative', constraints: { sfx: true } }, a, words, { guide: g });
+  assert.equal(s.pacing.tightPause, 0.2);
+  assert.equal(s.captions.style, 'boxed'); assert.equal(s.captions.maxWords, 3); assert.equal(s.captions.highlight, 'box');
+  assert.ok(s.sfx.kinds?.includes('ui-click'));
+  assert.ok(s.decisions.filter((d) => d.source === 'research').length >= 3);
+  // The user's own caption choice still wins.
+  const u = direct({ genre: 'informative', constraints: { captions: { style: 'clean' } } }, a, words, { guide: g });
+  assert.equal(u.captions.style, 'clean'); assert.equal(u.captions.maxWords, undefined);
+});

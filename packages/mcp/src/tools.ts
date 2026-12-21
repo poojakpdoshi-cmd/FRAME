@@ -74,6 +74,11 @@ export const TOOLS: ToolDef[] = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: 'video_research',
+    description: 'Before editing: research how viral videos of this type are edited. action plan (queries to search), save (guide with sources and settings, or offline:true for built-in rules), show. Later FRAME choices cite the guide.',
+    schema: obj({ action: oneOf(['plan', 'save', 'show'] as const).optional(), genre: str().optional(), topic: str().optional(), platform: str().optional(), audience: str().optional(), guide: record(any()).optional(), offline: bool().optional(), ...project }),
+  },
+  {
     name: 'video_doctor',
     description: 'Check FFmpeg, encoders, local speech engines; models=true adds semantic model status. install=[names] returns the download plan (sizes, licences); with confirm=true it downloads. setup=true: full readiness plan (core/speech/vision/OCR/fonts, what each missing piece disables, sizes, licences); setup=true + install=[ids|groups] + confirm=true installs into FRAME home.',
     schema: obj({ models: bool().optional(), install: arr(str()).optional(), confirm: bool().optional(), setup: bool().optional() }),

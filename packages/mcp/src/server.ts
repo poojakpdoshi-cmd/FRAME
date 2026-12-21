@@ -302,6 +302,8 @@ export class McpServer {
         // library: metadata + licence → the visual asset library (not the editing timeline's media list)
         if (a.library) return api.library(ctx, { action: 'add', paths: a.paths as string[], meta: a.library as never });
         return api.importMedia(ctx, { paths: a.paths as string[] });
+      case 'video_research':
+        return (await import('../../engine/src/research.ts')).research(ctx, a as never);
       case 'video_reference':
         return api.reference(ctx, a as never);
       case 'video_transcribe': {

@@ -45,7 +45,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number; /** The source's speech-energy envelope: pauses are cut where the audio is quiet, not where the words say. */ env?: Envelope }
+export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number; /** Pauses inside kept speech are cut down to this (research guide); default TIGHT_PAUSE. */ tight?: number; /** The source's speech-energy envelope: pauses are cut where the audio is quiet, not where the words say. */ env?: Envelope }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -76,7 +76,7 @@ export function retainedRanges(i: PlanInputs, pad = 0.15, gap = 0.8): { ranges: 
     const padded = out.map(([s, e]): [number, number] => [r2(Math.max(0, s - pad)), r2(Math.min(i.dur, e + pad))]);
     // Inside what is kept, every pause longer than a beat is still dead air: tighten it as `clean` does (from the
     // audio when there is an envelope), with fillers, stutters and retakes, so a produced reel has no silences left.
-    const beat = Math.min(TIGHT_PAUSE, gap / 2);
+    const beat = Math.min(i.tight ?? TIGHT_PAUSE, gap / 2);
     const ranges: [number, number][] = [];
     let cutCount = 0;
     for (const rg of padded) {

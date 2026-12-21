@@ -11,7 +11,7 @@ test('mcp parity: video_doctor, compact storyboard/scene help, and script/storyb
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'frame-mcp-parity-'));
   const srv = new McpServer({ cwd: dir });
   try {
-    assert.ok(toolList().length <= 10);
+    assert.ok(toolList().length <= 11);
 
     // 1. video_doctor
     const doc = (await srv.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'video_doctor', arguments: {} } })) as any;

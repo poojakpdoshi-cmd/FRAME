@@ -5,7 +5,7 @@ description: Route FRAME editing, creative craft, direction, post-production, an
 
 # FRAME Skills Index (40 Specialized Skills)
 
-FRAME exposes **10 MCP tools**: `video_import`, `video_reference`, `video_transcribe`, `video_plan`, `video_edit`, `video_inspect`, `video_render`, `video_status`, `video_help`, `video_doctor`.
+FRAME exposes **11 MCP tools**: `video_import`, `video_research`, `video_reference`, `video_transcribe`, `video_plan`, `video_edit`, `video_inspect`, `video_render`, `video_status`, `video_help`, `video_doctor`.
 Do **not** load every skill into context at once. Query selectively using:
 - `video_help { topic: "skills", need: "<your creative problem>", genre?: "...", stage?: "..." }` -> returns the top 2–4 ranked matching `frame://skills/<slug>` URIs.
 - Read individual skills via MCP resource `frame://skills/<slug>` or inspect machine metadata at `frame://skills/manifest`.
