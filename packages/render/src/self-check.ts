@@ -74,7 +74,9 @@ export function settleFindings(tl: Timeline, edges: Record<string, TakeEdge | un
 /** A shot shorter than this flashes past: no one reads it as a shot. */
 export const FLASH_SHOT = 0.4;
 /** Talk with no word for this long, inside the edit (not its ends), is dead air a cut should have taken out. */
-export const DEAD_AIR = 0.8;
+export const DEAD_AIR = 0.5;
+/** The op that cuts dead air down to a breath, from the audio. */
+export const CLEAN_PAUSES_OP = { op: 'clean', maxPause: 0.3, edges: false } as const;
 
 /**
  * The rhythm of the cut: a shot too short to see (a sliver of a take left between two cuts) is a defect; a stretch
@@ -90,7 +92,7 @@ export function cutFindings(tl: Timeline, words: { w: string; s: number; e: numb
   }
   for (let k = 1; k < words.length; k++) {
     const a = words[k - 1]!, b = words[k]!;
-    if (b.s - a.e >= DEAD_AIR) out.push({ code: 'dead-air', severity: 'advisory', msg: `${r2(b.s - a.e)} s with no word between "${a.w}" and "${b.w}"`, at: [r2(a.e), r2(b.s)] });
+    if (b.s - a.e >= DEAD_AIR) out.push({ code: 'dead-air', severity: 'advisory', msg: `${r2(b.s - a.e)} s with no word between "${a.w}" and "${b.w}": a short-form cut keeps about 0.15 s`, at: [r2(a.e), r2(b.s)], fixOps: [{ ...CLEAN_PAUSES_OP }] });
   }
   return out;
 }

@@ -758,6 +758,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
             baseRev: origHead,
             pause: s.pacing.removePausesOver,
             pad: s.pacing.padding,
+            env: (await api.envelopesFor(p, [pr.asset]))[pr.asset],
           });
           const motionItems = itemsFor('motion', vPlan, s, totalDur / 60).filter((i) => i.kind === 'graphic');
           varOps = compilePlan({ ...vPlan, items: motionItems }, (id) => importedByLib.get(id) ?? id, { ranges, timeline: tlBase })
@@ -1063,7 +1064,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           if (pr.assets) {
             pr.plan = creativeSourcePlan(await p.timeline(), analyses, wordsBy, pr.sourceUnderstanding ?? {}, s, lib, (await p.manifest()).head, pr.genre);
           } else {
-            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+            pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding, env: (await api.envelopesFor(p, [pr.asset]))[pr.asset] });
             pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
             const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
             const keptRanges = chunks.filter((c) => c.src === pr.asset).map((c) => c.range);
@@ -1125,7 +1126,7 @@ export async function produce(ctx: api.Ctx, inp: ProductionInput, signal?: Abort
           return { ...res, sources: pr.assets!.length, chapters: pr.longform.chapters.length, cutaways: cut.length, seconds: Math.round(total * 10) / 10 };
         }
         const lib = (await api.readLibrary(p)).entries;
-        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding });
+        pr.plan = buildPlan({ ...(s.understanding && { opportunities: s.understanding.opportunities, segments: s.understanding.segments }), framing: s.framing, zooms: s.zooms.allowed, ...(s.design && { design: s.design }), asset: pr.asset, dur: a.asset.dur, analysis: a, words: words as never, library: lib, ratio: s.ratio, task: pr.genre, baseRev: (await p.manifest()).head, pause: s.pacing.removePausesOver, pad: s.pacing.padding, env: (await api.envelopesFor(p, [pr.asset]))[pr.asset] });
         pr.plan.items = pr.plan.items.map((i) => ['audio', 'colour', 'reframe'].includes(i.kind) ? { ...i, source: pr.asset } : i);
         const retain = pr.plan.items.find((i) => i.kind === 'retain')!;
         // Phase 8: the Director's chosen structure (cleaned speech, possibly hook-first) replaces plain pause removal.

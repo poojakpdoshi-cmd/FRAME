@@ -8,7 +8,7 @@
  * for identical inputs.
  */
 import { createHash } from 'node:crypto';
-import { layout, type Timeline, type Word } from '../../core/src/index.ts';
+import { layout, planPace, type Envelope, type Timeline, type Word } from '../../core/src/index.ts';
 import type { FootageAnalysis } from '../../media/src/footage.ts';
 import { recommend, type AssetRequest, type LibraryEntry } from '../../media/src/library.ts';
 import { backdropLuma, chooseTreatments, designSystem, keepClear, presenterBox, shotFraming, subjectBoxes } from './treatments.ts';
@@ -45,7 +45,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number }
+export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number; /** The source's speech-energy envelope: pauses are cut where the audio is quiet, not where the words say. */ env?: Envelope }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -60,6 +60,11 @@ export function planInputs(i: PlanInputs): Record<Dep, string> {
   };
 }
 
+/** A pause longer than this, inside kept speech, is cut down to a breath (pro short-form pace). */
+export const TIGHT_PAUSE = 0.3;
+/** A kept piece shorter than this is a sliver, not speech. */
+const MIN_PIECE = 0.12;
+
 /** Retained source ranges: speech (with padding) when there is a transcript, else non-silent audio, else all. */
 export function retainedRanges(i: PlanInputs, pad = 0.15, gap = 0.8): { ranges: [number, number][]; basis: string } {
   if (i.words.length) {
@@ -68,7 +73,19 @@ export function retainedRanges(i: PlanInputs, pad = 0.15, gap = 0.8): { ranges: 
       const last = out.at(-1);
       if (last && w.s - last[1] < gap) last[1] = w.e; else out.push([w.s, w.e]);
     }
-    return { ranges: out.map(([s, e]) => [r2(Math.max(0, s - pad)), r2(Math.min(i.dur, e + pad))]), basis: `transcript speech, pauses ≥ ${gap} s removed, ${pad} s padding` };
+    const padded = out.map(([s, e]): [number, number] => [r2(Math.max(0, s - pad)), r2(Math.min(i.dur, e + pad))]);
+    // Inside what is kept, every pause longer than a beat is still dead air: tighten it as `clean` does (from the
+    // audio when there is an envelope), with fillers, stutters and retakes, so a produced reel has no silences left.
+    const beat = Math.min(TIGHT_PAUSE, gap / 2);
+    const ranges: [number, number][] = [];
+    let cutCount = 0;
+    for (const rg of padded) {
+      const plan = planPace(i.words, rg, i.env, { maxPause: beat, breath: 0.06 });
+      let t = rg[0];
+      for (const c of [...plan.cuts].sort((x, y) => x.s - y.s)) { if (c.s - t >= MIN_PIECE) ranges.push([r2(t), r2(c.s)]); t = Math.max(t, c.e); cutCount++; }
+      if (rg[1] - t >= MIN_PIECE) ranges.push([r2(t), r2(rg[1])]);
+    }
+    return { ranges: ranges.length ? ranges : padded, basis: `transcript speech, pauses ≥ ${gap} s removed, ${pad} s padding; then ${cutCount} pauses over ${beat} s, fillers and retakes cut from ${i.env ? 'the audio' : 'word gaps'}` };
   }
   const sil = i.analysis.observed.silences.filter((s) => s.t1 - s.t0 >= 1.0);
   if (i.analysis.asset.audio && sil.length) {

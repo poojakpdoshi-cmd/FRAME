@@ -771,7 +771,7 @@ async function headsFor(p: Project, ids: Iterable<string>): Promise<Record<strin
   return out;
 }
 
-async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
+export async function envelopesFor(p: Project, ids: Iterable<string>): Promise<Record<string, Envelope | undefined>> {
   const out: Record<string, Envelope | undefined> = {};
   let ff: string | undefined;
   for (const id of new Set(ids)) {
@@ -800,7 +800,7 @@ async function edgesFor(p: Project, ids: Iterable<string>): Promise<Record<strin
   for (const id of new Set(ids)) {
     const a = await p.asset(id).catch(() => undefined);
     if (!a || a.kind !== 'video' || !(a.dur > 0)) continue;
-    const key = p.cachePath('an', `${a.hash}-edges1.json`);
+    const key = p.cachePath('an', `${a.hash}-edges2.json`);
     let e = await readJsonOr<TakeEdge | undefined>(key, undefined);
     if (!e) {
       ff ??= (await ffmpegInfo()).ffmpeg;
@@ -925,7 +925,7 @@ export async function edit(ctx: Ctx, inp: { ops?: unknown[]; undo?: number; redo
       c.envelopes = await envelopesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
       // ... and the picture, for the ends of each take (unless every clean says edges=false).
       const wantsEdges = inp.ops!.some((raw) => typeof raw === 'string' ? /^\s*clean\b/.test(raw) && !/\bedges=(false|0|no)\b/.test(raw) : (raw as { op?: unknown; edges?: unknown } | null)?.op === 'clean' && (raw as { edges?: unknown }).edges !== false);
-      if (wantsEdges) c.edges = await edgesFor(p, base.clips.map((x) => x.src));
+      if (wantsEdges) c.edges = await edgesFor(p, [...base.clips.map((x) => x.src), ...Object.keys(c.transcripts)]);
     }
     const abstainedMatchcuts: { fromClip: string; toClip: string; reason: string }[] = [];
     const directNotes: string[] = [];
