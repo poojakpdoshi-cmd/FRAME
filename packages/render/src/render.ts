@@ -533,10 +533,13 @@ async function renderUnlocked(project: Project, tl: Timeline, transcripts: Recor
   // ---- audio ----
   const sfxDir = project.cachePath('sfx');
   const sfxList: { file: string; t: number; vol: number }[] = [];
+  const sfxUses = new Map<string, number>(); // rotate variants so repeated cues do not sound identical
   for (const s of tl.sfx) {
     const t = resolveRef(placed, s.ref);
     if (t === undefined) continue;
-    sfxList.push({ file: await sfxFile(sfxDir, s.kind), t, vol: s.vol });
+    const used = sfxUses.get(s.kind) ?? 0;
+    sfxUses.set(s.kind, used + 1);
+    sfxList.push({ file: await sfxFile(sfxDir, s.kind, used), t, vol: s.vol });
   }
   const audioRange = span ? { s: span[0], e: span[1] } : undefined;
   const duckEnvelope = tl.music?.duck && words.length
