@@ -15,7 +15,8 @@ import { backdropLuma, chooseTreatments, designSystem, keepClear, presenterBox, 
 import { autoGraphicOps } from './autographics.ts';
 import { centreToOffset } from '../../media/src/semantic.ts';
 import { captionBand } from './director.ts';
-import { detectList, detectStat, splitSentences } from './rules.ts';
+import { splitSentences, type Sent } from './rules.ts';
+import { graphicNeeds } from './graphic-needs.ts';
 
 export const PLAN_SCHEMA = 'frame.plan/1';
 export const PLAN_KINDS = ['retain', 'moment', 'captions', 'graphic', 'graphic-zone', 'asset', 'reframe', 'jump-cut', 'audio', 'colour'] as const;
@@ -45,7 +46,7 @@ export interface EditPlan {
   baseRev: number;
   items: PlanItem[]; requests: AssetRequest[]; notes: string[];
 }
-export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number; /** Pauses inside kept speech are cut down to this (research guide); default TIGHT_PAUSE. */ tight?: number; /** The source's speech-energy envelope: pauses are cut where the audio is quiet, not where the words say. */ env?: Envelope }
+export interface PlanInputs { /** Already selected source ranges, e.g. long-form chapters/takes. */ retained?: [number, number][]; /** Phase 11: creative opportunities (replace per-sentence asset matching). */ opportunities?: import('./understanding.ts').Opportunity[]; /** Segment density/cadence metrics (#61). */ segments?: import('./understanding.ts').Segment[]; /** Framing strategy with section shot ladder & eyeline (#138, #170). */ framing?: import('./director.ts').Strategy['framing']; /** Allowed zoom flag (honours constraints.zooms:false). */ zooms?: boolean; /** Phase 12: the production's design system. */ design?: import('./treatments.ts').Design; asset: string; dur: number; analysis: FootageAnalysis; words: Word[]; library: LibraryEntry[]; ratio: string; task: string; baseRev: number; /** Phase 6: pause threshold and padding from the Director. */ pause?: number; pad?: number; /** Pauses inside kept speech are cut down to this (research guide); default TIGHT_PAUSE. */ tight?: number; /** Graphics per minute the edit may spend (research guide or genre policy); default 4. */ graphicsPerMinute?: number; /** Timeline seconds where the picture already changes (b-roll, screen recording, another shot). */ visualChanges?: number[]; /** The source's speech-energy envelope: pauses are cut where the audio is quiet, not where the words say. */ env?: Envelope }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const h = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -207,31 +208,58 @@ export function buildPlan(i: PlanInputs): EditPlan {
       const r = autoGraphicOps(preset, props, `tl:${t}`, d, gctx);
       return 'why' in r ? { ops: [{ op: 'gfx', preset, at: `tl:${t}`, props }], note: [`legacy ${preset}: ${r.why}`] } : { ops: r.ops, note: [`composition ${r.kind}`] };
     };
-    const cands: { kind: 'stat' | 'list'; tl0: number; d: number; stat?: ReturnType<typeof detectStat>; list?: ReturnType<typeof detectList> }[] = [];
+    // What is said decides the kind; where the picture has been static and the budget decide whether it gets one.
+    // Sentences are split in source time (as before), then mapped to the timeline for scoring and spacing.
+    const srcOf = new Map<number, number>();
+    const sents: Sent[] = [];
     for (const sent of splitSentences(tlw as never)) {
-      const stat = detectStat(sent), list = detectList(sent);
-      if (stat) {
-        const sp = tlSpanOf(stat.t, stat.t, 2.5, 0);
-        if (sp) cands.push({ kind: 'stat', tl0: sp.t0, d: sp.rawD, stat });
-      } else if (list && list.length >= 2) {
-        const sp = tlSpanOf(list[0]!.t, list.at(-1)!.t, 2, 1.5);
-        if (sp) cands.push({ kind: 'list', tl0: sp.t0, d: sp.rawD, list });
-      }
+      const words = sent.words.flatMap((w) => {
+        const s0 = mapToTimeline(ret.ranges, w.s);
+        if (s0 === undefined) return [];
+        srcOf.set(s0, w.s);
+        return [{ ...w, s: s0, e: mapToTimeline(ret.ranges, w.e) ?? s0 + (w.e - w.s) }];
+      });
+      if (words.length) sents.push({ words, s: words[0]!.s, e: words.at(-1)!.e });
     }
-    for (let ci = 0; ci < cands.length; ci++) {
-      const cur = cands[ci]!;
-      const nextTl = ci + 1 < cands.length ? cands[ci + 1]!.tl0 : tlEnd + 0.1;
-      const room = r2(Math.min(tlEnd - 0.1 - cur.tl0, nextTl - cur.tl0 - 0.25));
+    const src = (t: number) => srcOf.get(t) ?? t;
+    const needs = graphicNeeds(sents, { dur: tlEnd, perMinute: i.graphicsPerMinute ?? 4, visualChanges: i.visualChanges ?? a.observed.shots.map((s) => mapToTimeline(ret.ranges, s.t0)).filter((t): t is number => t !== undefined && t > 0) });
+    let summary: string[] | undefined;
+    if (needs.skipped.length) {
+      const reasons = [...new Set(needs.skipped.map((x) => x.why.replace(/[\d.]+/g, '#')))].slice(0, 3);
+      summary = [`${needs.skipped.length} other candidate(s) skipped: ${reasons.join('; ')}`];
+    }
+    for (let ci = 0; ci < needs.chosen.length; ci++) {
+      const cur = needs.chosen[ci]!;
+      const nextTl = ci + 1 < needs.chosen.length ? needs.chosen[ci + 1]!.t0 : tlEnd + 0.1;
+      const room = r2(Math.min(tlEnd - 0.1 - cur.t0, nextTl - cur.t0 - 0.25));
       if (room < 1.8) continue;
-      const d = r2(Math.min(cur.d, room));
+      const why = cur.why.join('; ');
+      const extra = summary ? summary.splice(0) : [];
+      const ev = (...e: string[]) => [...e, ...extra];
       if (cur.kind === 'stat' && cur.stat) {
         const st = cur.stat;
-        const g = graphic('stat', { value: st.value, ...(st.label && { label: st.label }) }, st.t, d);
-        add({ kind: 'graphic', family: 'stat', at: [r2(st.t), r2(st.t + d)], ops: g.ops, reason: 'a spoken figure', evidence: [`"${st.value}${st.label ? ` ${st.label}` : ''}" at ${r2(st.t)} s`, ...g.note], confidence: 0.6, deps: ['transcript', 'footage'] });
+        const d = r2(Math.min(2.5, room));
+        const g = graphic('stat', { value: st.value, ...(st.label && { label: st.label }) }, src(st.t), d);
+        add({ kind: 'graphic', family: 'stat', at: [r2(src(st.t)), r2(src(st.t) + d)], ops: g.ops, reason: why, evidence: ev(`"${st.value}${st.label ? ` ${st.label}` : ''}" at ${r2(src(st.t))} s`, ...g.note), confidence: 0.6, deps: ['transcript', 'footage'] });
       } else if (cur.kind === 'list' && cur.list) {
-        const ls = cur.list;
+        const ls = cur.list.map((l) => ({ label: l.label, t: src(l.t) }));
+        const d = r2(Math.min(5, Math.max(2, cur.list.at(-1)!.t - cur.list[0]!.t + 1.5), room));
         const g = graphic('icons', { items: ls.map((l) => ({ label: l.label, at: r2(l.t - ls[0]!.t) })) }, ls[0]!.t, d);
-        add({ kind: 'graphic', family: 'icons', at: [r2(ls[0]!.t), r2(ls.at(-1)!.t + 1)], ops: g.ops, reason: 'a spoken list', evidence: [ls.map((l) => l.label).join(', '), ...g.note], confidence: 0.55, deps: ['transcript', 'footage'] });
+        add({ kind: 'graphic', family: 'icons', at: [r2(ls[0]!.t), r2(ls.at(-1)!.t + 1)], ops: g.ops, reason: why, evidence: ev(ls.map((l) => l.label).join(', '), ...g.note), confidence: 0.55, deps: ['transcript', 'footage'] });
+      } else if (cur.kind === 'steps' && cur.steps && cur.steps.length >= 2) {
+        const ls = cur.steps.map((l) => ({ label: l.label, t: src(l.t) }));
+        const d = r2(Math.min(5, Math.max(2.5, cur.steps.at(-1)!.t - cur.steps[0]!.t + 1.5), room));
+        const g = graphic('icons', { items: ls.map((l) => ({ label: l.label, at: r2(l.t - ls[0]!.t) })) }, ls[0]!.t, d);
+        add({ kind: 'graphic', family: 'icons', at: [r2(ls[0]!.t), r2(ls[0]!.t + d)], ops: g.ops, reason: why, evidence: ev(ls.map((l) => l.label).join(' > '), ...g.note), confidence: 0.5, deps: ['transcript', 'footage'] });
+      } else if (cur.kind === 'compare' && cur.compare) {
+        // No two-column scene exists yet: the two sides appear as a two-item kinetic list.
+        const t = src(cur.t0), d = r2(Math.min(3, room));
+        const g = graphic('icons', { items: [{ label: cur.compare.a, at: 0 }, { label: cur.compare.b, at: 0.6 }] }, t, d);
+        add({ kind: 'graphic', family: 'icons', at: [r2(t), r2(t + d)], ops: g.ops, reason: why, evidence: ev(`${cur.compare.a} vs ${cur.compare.b}`, ...g.note), confidence: 0.5, deps: ['transcript', 'footage'] });
+      } else if (cur.kind === 'keyword' && cur.keyword) {
+        const t = src(cur.t0), d = r2(Math.min(1.6, room));
+        const g = graphic('keyword', { text: cur.keyword }, t, d);
+        add({ kind: 'graphic', family: 'keyword', at: [r2(t), r2(t + d)], ops: g.ops, reason: why, evidence: ev(`"${cur.keyword}" at ${r2(t)} s`, ...g.note), confidence: 0.45, deps: ['transcript', 'footage'] });
       }
     }
   }

@@ -88,7 +88,7 @@ export interface Strategy {
   pacing: { removePausesOver: number; padding: number; cutsPerMinuteGoal?: number; /** Pauses inside kept speech are cut down to this (from the research guide). */ tightPause?: number };
   zooms: { allowed: boolean; perMinute: number; on: 'strong-moments' | 'event-candidates' | 'none' };
   jumpCuts: 'punch-alternate' | 'leave';
-  graphics: { allowed: boolean; kinds: string[] };
+  graphics: { allowed: boolean; kinds: string[]; /** Graphics the edit may spend per minute (guide, else half the genre effect budget). */ perMinute?: number };
   captions: { burn: boolean; position: 'upper' | 'lower'; reason: string; style?: string; maxWords?: number; motion?: string; highlight?: string; emphasisFont?: string; emphasis?: boolean; emphasisWords?: string[]; color?: string; accent?: string; font?: string; size?: number; upper?: boolean };
   transitions: { allowed: boolean; kinds: string[] };
   /** Phase 7: SFX only where a visual event motivates them (graphic entrances), at most one per graphic. */
@@ -118,8 +118,8 @@ export interface Strategy {
 
 const POLICY: Record<Genre, { pause: number; zoomPerMin: number; zoomOn: Strategy['zooms']['on']; graphics: string[]; captions: boolean; transitions: string[]; budget: number; jump: Strategy['jumpCuts']; assets: boolean; sfx?: string; cpm?: [number, number] }> = {
   generic: { pause: 3600, zoomPerMin: 0, zoomOn: 'none', graphics: [], captions: false, transitions: [], budget: 0, jump: 'leave', assets: false },
-  informative: { pause: 0.6, zoomPerMin: 3, zoomOn: 'strong-moments', graphics: ['stat', 'icons'], captions: true, transitions: [], budget: 6, jump: 'punch-alternate', assets: true, sfx: 'pop', cpm: [6, 30] },
-  educational: { pause: 0.8, zoomPerMin: 2, zoomOn: 'strong-moments', graphics: ['stat', 'icons'], captions: true, transitions: [], budget: 4, jump: 'punch-alternate', assets: true, sfx: 'pop', cpm: [3, 15] },
+  informative: { pause: 0.6, zoomPerMin: 3, zoomOn: 'strong-moments', graphics: ['stat', 'icons', 'keyword'], captions: true, transitions: [], budget: 6, jump: 'punch-alternate', assets: true, sfx: 'pop', cpm: [6, 30] },
+  educational: { pause: 0.8, zoomPerMin: 2, zoomOn: 'strong-moments', graphics: ['stat', 'icons', 'keyword'], captions: true, transitions: [], budget: 4, jump: 'punch-alternate', assets: true, sfx: 'pop', cpm: [3, 15] },
   podcast: { pause: 1.0, zoomPerMin: 2, zoomOn: 'strong-moments', graphics: [], captions: true, transitions: [], budget: 3, jump: 'punch-alternate', assets: false, cpm: [2, 12] },
   product: { pause: 0.6, zoomPerMin: 2, zoomOn: 'strong-moments', graphics: ['callout'], captions: true, transitions: [], budget: 4, jump: 'punch-alternate', assets: true, sfx: 'click', cpm: [6, 24] },
   cinematic: { pause: 1.5, zoomPerMin: 0, zoomOn: 'none', graphics: [], captions: false, transitions: ['fade'], budget: 1, jump: 'leave', assets: false, cpm: [2, 20] },
@@ -307,13 +307,18 @@ export function direct(intent: Intent, a: FootageAnalysis, words: { w: string; s
     if (transitionsAllowed && tn.length) { guideTransitions = tn; say(`transitions: ${tn.join(', ')}`, gcite('transitions'), 'research'); }
     if (sfxAllowed && G.sfx?.kinds?.length) { guideSfx = G.sfx.kinds; say(`sound effects: ${guideSfx.join(', ')}`, gcite('sfx'), 'research'); }
   }
+  let gfxPerMin: number | undefined;
+  if (graphicsAllowed) {
+    if (G?.motion?.perMinute !== undefined) { gfxPerMin = Math.max(1, Math.round(G.motion.perMinute)); say(`graphics ≤ ${gfxPerMin}/min`, gcite('motion'), 'research'); }
+    else { gfxPerMin = Math.max(1, Math.round(budget / 2)); say(`graphics ≤ ${gfxPerMin}/min`, `half the ${g} effect budget (${budget}/min), at least one`, 'policy'); }
+  }
   return {
     schema: STRATEGY_SCHEMA, genre: g, ...(goalVal && { goal: goalVal }), ...(c.target && { target: c.target }), ratio: c.ratio ?? '9:16',
     ...(c.glossary?.length && { glossary: c.glossary }),
     pacing: { removePausesOver: pause, padding: 0.15, ...(cpmGoal && { cutsPerMinuteGoal: cpmGoal }), ...(tightPause !== undefined && { tightPause }) },
     zooms: { allowed: zoomsAllowed, perMinute: zoomsAllowed ? P.zoomPerMin : 0, on: zoomsAllowed ? P.zoomOn : 'none' },
     jumpCuts: zoomsAllowed ? P.jump : 'leave',
-    graphics: { allowed: graphicsAllowed, kinds: graphicsAllowed ? P.graphics : [] },
+    graphics: { allowed: graphicsAllowed, kinds: graphicsAllowed ? P.graphics : [], ...(gfxPerMin !== undefined && { perMinute: gfxPerMin }) },
     captions: {
       burn,
       position,
