@@ -41,7 +41,7 @@ function evTone(evs: Ev[], k: number, harm: [number, number, number?][], att = 0
 /** A tonal body slightly detuned (two copies, 0.4% apart). */
 const detuned = (ph: string, a: number): string => `${f(a * 0.6)}*sin(2*PI*${ph})+${f(a * 0.4)}*sin(2*PI*1.004*${ph})`;
 
-interface Mix { L: number; echo?: string; drive?: number; crush?: string; hp?: number; lpL?: number; lpR?: number; haas?: number; widen?: number; fo?: number }
+interface Mix { L: number; echo?: string; drive?: number; crush?: string; hp?: number; lpL?: number; lpR?: number; haas?: number; widen?: number; fo?: number; pan?: 'lr' | 'rl' }
 /** Mix mono layers, shape them, spread to stereo, fade, and finish at exactly L seconds as [out]. */
 function build(layers: string[], m: Mix): string {
   const fo = Math.min(m.fo ?? 0.02, m.L / 2);
@@ -55,10 +55,13 @@ function build(layers: string[], m: Mix): string {
     ...(m.echo ? [`aecho=${m.echo}`] : []),
     'asplit=2[a][b]',
   ].join(',');
+  // pan mode: no haas/widen; a moving equal-power pan (position kept within 0.15-0.85) travels across the field
+  const pp = `clip((t-${f(0.1 * m.L)})/${f(0.7 * m.L)},0,1)`;
+  const pos = m.pan === 'rl' ? `(0.85-0.7*${pp})` : `(0.15+0.7*${pp})`;
   const stereo = [
     `[a]lowpass=f=${m.lpL ?? 14000}[L]`,
-    `[b]adelay=${f(m.haas ?? 0.7)}:all=1,lowpass=f=${m.lpR ?? 11000},volume=0.9[R]`,
-    `[L][R]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR,extrastereo=m=${f(m.widen ?? 1.4)},afade=t=in:d=0.002,afade=t=out:st=${f(m.L - fo)}:d=${f(fo)}:curve=qsin,atrim=end=${f(m.L)},apad=whole_dur=${f(m.L)}[out]`,
+    m.pan ? `[b]lowpass=f=${m.lpR ?? 11000}[R]` : `[b]adelay=${f(m.haas ?? 0.7)}:all=1,lowpass=f=${m.lpR ?? 11000},volume=0.9[R]`,
+    `[L][R]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR,${m.pan ? `aeval='val(0)*cos(${pos}*PI/2)|val(1)*sin(${pos}*PI/2)':c=same` : `extrastereo=m=${f(m.widen ?? 1.4)}`},afade=t=in:d=0.002,afade=t=out:st=${f(m.L - fo)}:d=${f(fo)}:curve=qsin,atrim=end=${f(m.L)},apad=whole_dur=${f(m.L)}[out]`,
   ].join(';');
   return `${parts};${mix};${stereo}`;
 }
@@ -123,16 +126,24 @@ const riser = (v: number): string => {
 };
 
 const swoosh = (v: number): string => {
-  const L = scale(0.35, v);
-  const fs = [[700, 1600, 3200], [900, 2000, 3800], [600, 1400, 2800]][v]!;
-  const q = [0.8, 0.9, 1][v]!;
-  // asymmetric swell: fast attack, slower release, peak near 55% of the length, staggered per band
-  const swell = (p: number, wa: number, wb: number): string => `exp(-pow((t-${f(p)})/(${f(wa)}+${f(wb - wa)}*gte(t,${f(p)})),2))`;
-  return build([
-    noise({ seed: 111 + v, d: L, a: 0.8, chain: `bandpass=f=${fs[0]}:width_type=q:w=${q}`, env: `0.7*${swell(L * 0.5, 0.07, 0.1)}` }),
-    noise({ seed: 121 + v, d: L, a: 0.8, chain: `bandpass=f=${fs[1]}:width_type=q:w=${q}`, env: `0.9*${swell(L * 0.55, 0.06, 0.09)}` }),
-    noise({ seed: 131 + v + 10, d: L, a: 0.8, chain: `bandpass=f=${fs[2]}:width_type=q:w=${q}`, env: `0.8*${swell(L * 0.6, 0.05, 0.08)}` }),
-  ], { L, hp: 150, lpR: 7500, haas: [0.8, 0.6, 0.7][v], widen: 1.5, fo: 0.1 });
+  const L = scale(0.4, v);
+  // filter sweep: 8 bandpass centres, log-spaced along a path, peaking one after another
+  const pathF = (u: number): number => [
+    500 * (6000 / 500) ** u,
+    5000 * (600 / 5000) ** u,
+    u < 0.6 ? 700 * (4000 / 700) ** (u / 0.6) : 4000 * (1500 / 4000) ** ((u - 0.6) / 0.4),
+  ][v]!;
+  const cf = Array.from({ length: 8 }, (_, i) => pathF(i / 7));
+  const lo = Math.min(...cf); const hi = Math.max(...cf);
+  const w = 0.045 * L / 0.4;
+  // asymmetric overall shape: fast rise to a peak at 0.55 L, quicker fall
+  const pk = 0.55 * L; const wa = 0.27 * L; const wb = 0.2 * L;
+  const shape = `exp(-pow((t-${f(pk)})/(${f(wa)}+${f(wb - wa)}*gte(t,${f(pk)})),2))`;
+  const layers = cf.map((c, i) => {
+    const taper = 1 - 0.4 * Math.log(c / lo) / Math.log(hi / lo);
+    return noise({ seed: 111 + v * 10 + i, d: L, a: 0.8, chain: `bandpass=f=${Math.round(c)}:width_type=q:w=1.2`, env: `${f(taper)}*${bump((0.18 + 0.44 * i / 7) * L, w)}*${shape}` });
+  });
+  return build(layers, { L, hp: 120, lpL: 12000, lpR: 12000, pan: v === 1 ? 'rl' : 'lr', fo: 0.1 });
 };
 
 const uiClick = (v: number): string => {
@@ -224,14 +235,27 @@ const mouseClick = (v: number): string => {
   ], { L, echo: '0.9:0.3:6|13:0.18|0.1', hp: 180, lpR: 9000, haas: 0.4, fo: 0.03 });
 };
 
+/** One FM note: env * sin(2 PI fc t' + sum_k I_k exp(-t' kI_k) sin(2 PI fm_k t')), t' = t - t0. */
+const fmNote = (t0: number, fc: number, a: number, kA: number, ops: { fm: number; I: number; k: number }[], att = 0.002): string => {
+  const tt = `(t-${f(t0)})`;
+  const mod = ops.map((o) => `${f(o.I)}*exp(-${tt}*${f(o.k)})*sin(2*PI*${f(o.fm)}*${tt})`).join('+');
+  return `${f(a)}*gte(t,${f(t0)})*min(${tt}/${f(att)},1)*exp(-${tt}*${f(kA)})*sin(2*PI*${f(fc)}*${tt}+${mod})`;
+};
+
 const notification = (v: number): string => {
-  const L = scale(0.6, v); const notes = [[784, 1046.5], [659.25, 987.8], [880, 1318.5]][v]!;
-  const gap = [0.09, 0.11, 0.08][v]!;
-  const evs: Ev[] = [{ t: 0, a: 0.8, f: notes[0] }, { t: gap, a: 1, f: notes[1] }];
-  return build([
-    expr(evTone(evs, 12, [[1, 0.6], [3.93, 0.12, 3.5], [9.2, 0.04, 4]], 0.004), L),
-    noise({ seed: 241 + v, d: L, a: 0.15, chain: 'bandpass=f=2000:width_type=q:w=1', env: evEnv(evs, 600, 0.001) }),
-  ], { L, echo: '0.85:0.4:45|85:0.12|0.06', hp: 200, lpR: 7000, haas: 0.6, widen: 1.4, fo: 0.15 });
+  const L = scale(0.7, v);
+  let e: string;
+  if (v === 0) { // glass ping
+    const g = (t0: number, fc: number, a: number): string => fmNote(t0, fc, a, 9, [{ fm: 3.5 * fc, I: 2.2, k: 18 }]);
+    e = `${g(0, 1046.5, 0.8)}+${g(0.09, 1568, 1)}`;
+  } else if (v === 1) { // soft electric piano with a tine attack
+    const p = (t0: number, fc: number, a: number): string => fmNote(t0, fc, a, 7, [{ fm: fc, I: 1.8, k: 10 }, { fm: 14 * fc, I: 0.6, k: 60 }]);
+    e = `${p(0, 659.25, 0.8)}+${p(0.11, 987.8, 1)}`;
+  } else { // bubble pop (400 -> 1200 Hz in 35 ms) then one FM bell
+    const pop35 = `0.6*lt(t,0.035)*min(t/0.002,1)*exp(-t*110)*sin(2*PI*(1200*t-800*(1-exp(-t*80))/80))`;
+    e = `${pop35}+${fmNote(0.06, 1318.5, 1, 8, [{ fm: 1.4 * 1318.5, I: 3, k: 12 }])}`;
+  }
+  return build([expr(e, L)], { L, echo: '0.85:0.4:50|90:0.1|0.05', hp: 200, lpR: 8000, haas: 0.5, widen: 1.4, fo: 0.15 });
 };
 
 const shutter = (v: number): string => {
@@ -292,7 +316,7 @@ export const SFX: Record<string, SfxDef> = {
   ding: def('bright bell (stats, highlights)', 0.9, ding),
   whoosh: def('air whoosh (transitions)', 0.6, whoosh),
   riser: def('rising sweep (build-up before reveal)', 1.0, riser),
-  swoosh: def('short high swish (text slides)', 0.32, swoosh),
+  swoosh: def('swept-filter swish moving across the stereo field (text slides)', 0.4, swoosh),
   'ui-click': def('capacitive crisp UI tap (cursor / button click)', 0.07, uiClick),
   impact: def('tight low sub-hit (hero title / bold stat slam)', 0.6, impact),
   chime: def('warm harmonic resolve (end card / section close)', 1.1, chime),
@@ -300,7 +324,7 @@ export const SFX: Record<string, SfxDef> = {
   ambience: def('soft airy swell (section breather / b-roll texture)', 1.0, ambience),
   typing: def('6-8 soft keyboard keystrokes with a heavier space bar (typing on screen, text appearing, chat)', 0.9, typing),
   'mouse-click': def('two-part plastic mouse click, press then release (screen recordings, cursor clicks)', 0.15, mouseClick),
-  notification: def('soft two-note UI ping (message/alert, app notification)', 0.6, notification),
+  notification: def('FM glass/e-piano two-note UI ping or bubble pop plus bell (message/alert, app notification)', 0.7, notification),
   shutter: def('camera shutter, noise burst plus mechanical click pair (photo/screenshot moment)', 0.3, shutter),
   glitch: def('short digital stutter (error, cut-to-glitch, tech transition)', 0.35, glitch),
   sparkle: def('quiet high shimmering bell cluster (magic, polish, success; use low volume)', 0.9, sparkle),
