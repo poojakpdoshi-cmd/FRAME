@@ -25,8 +25,8 @@ test('educational script creates ordered animated scenes with cumulative frame t
   const plan = api.planScript(script);
   assert.equal(plan.storyboard.script, script);
   assert.ok(plan.frames / 30 >= 20 && plan.frames / 30 <= 30);
-  // a multi-sentence opening gets a generated headline hook, then the sequence becomes one flow scene
-  assert.equal(diagramOf(plan.storyboard.scenes[0]!).kind, 'headline');
+  // a multi-sentence opening gets a generated hook (a headline, or a character scene carrying it), then the sequence becomes one flow scene
+  assert.ok(['headline', 'scene'].includes(diagramOf(plan.storyboard.scenes[0]!).kind));
   const flow = diagramOf(plan.storyboard.scenes[1]!);
   assert.equal(flow.kind, 'flow');
   assert.deepEqual(flow.items.map((item) => item.label), ['Sort the records', 'Group matching keys', 'Count each group']);
@@ -125,7 +125,9 @@ test('planner labels keep whole phrases and never repeat a process step as its t
   const scenes = api.planScript(script).storyboard.scenes;
   const [hook, flow, explanation, comparison] = scenes.map(diagramOf);
   // The opening question is the hook; it does not become a fragment scene or the flow's title.
-  assert.deepEqual(hook, { kind: 'headline', title: 'How does a solar panel make *electricity*?', items: [] });
+  // a question hook is acted out by a character; with characters off it stays a plain headline
+  assert.deepEqual(hook, { kind: 'scene', title: 'How does a solar panel make *electricity*?', items: [], character: { action: 'explain', side: 'right' } });
+  assert.deepEqual(diagramOf(api.planScript(script, { characters: false }).storyboard.scenes[0]!), { kind: 'headline', title: 'How does a solar panel make *electricity*?', items: [] });
   assert.equal(flow!.kind, 'flow');
   assert.equal(flow!.title, '3 steps');
   assert.deepEqual(flow!.items.map((item) => item.label),

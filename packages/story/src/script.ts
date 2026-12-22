@@ -472,19 +472,16 @@ function specOf(d: Draft, duration: number, ctx: Ctx, mark: () => void): Diagram
       ...(item.good !== undefined && { good: item.good }), ...(withCue && { cue: cueOf(item) }) };
   };
   const title = d.title ? { title: label(d.title, 40 - suffix.length, mark) + suffix } : {};
+  // the key word of a headline is set in the accent colour
+  const accented = (text: string) => {
+    const i = d.accent ? text.toLowerCase().indexOf(d.accent.toLowerCase()) : -1;
+    return i < 0 || text.includes('*') ? text : `${text.slice(0, i)}*${text.slice(i, i + d.accent!.length)}*${text.slice(i + d.accent!.length)}`;
+  };
   switch (d.kind) {
-    case 'headline': {
-      const limit = Math.max(24, Math.floor(84 * d.shrink));
-      let text = label(d.title ?? d.srcText, limit, mark);
-      if (d.accent) {
-        const i = text.toLowerCase().indexOf(d.accent.toLowerCase());
-        if (i >= 0 && !text.includes('*')) text = `${text.slice(0, i)}*${text.slice(i, i + d.accent.length)}*${text.slice(i + d.accent.length)}`;
-      }
-      return { kind: 'headline', title: text, items: [] };
-    }
+    case 'headline': return { kind: 'headline', title: accented(label(d.title ?? d.srcText, Math.max(24, Math.floor(84 * d.shrink)), mark)), items: [] };
     case 'scene': {
       const text = label(d.title ?? d.srcText, 60, mark);
-      return { kind: 'scene', ...(d.cta ? { items: [{ label: text }] } : { title: text, items: [] }), character: d.character!, ...(d.prop && { prop: d.prop }) };
+      return { kind: 'scene', ...(d.cta ? { items: [{ label: text }] } : { title: accented(text), items: [] }), character: d.character!, ...(d.prop && { prop: d.prop }) };
     }
     case 'stat': return { kind: 'stat', items: [make(d.items[0]!, false)], ...(d.unit && { unit: d.unit }), ...(d.prefix && { prefix: d.prefix }) };
     case 'compare': {
