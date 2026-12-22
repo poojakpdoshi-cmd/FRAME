@@ -206,7 +206,16 @@ export class ChromePage {
     const exited = !proc || proc.exitCode !== null || proc.signalCode !== null
       ? Promise.resolve()
       : new Promise<void>((r) => { proc.once('exit', () => r()); proc.once('error', () => r()); setTimeout(r, 5000).unref(); });
-    return exited.then(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })).catch(() => undefined);
+    // Chrome's helper processes (crash handler, zygote) can outlive the main one by a moment and write the folder
+    // again after it was removed: remove it, then check it stays gone, a few times.
+    const removeForGood = async () => {
+      for (let i = 0; i < 6; i++) {
+        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        await new Promise((r) => setTimeout(r, 150));
+        if (!existsSync(dir)) return;
+      }
+    };
+    return exited.then(removeForGood).catch(() => undefined);
   }
 }
 

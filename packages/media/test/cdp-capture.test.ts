@@ -42,7 +42,11 @@ test('CDP fallback captureWithCdp exercises step loop (hover, type, click, scrol
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const port = (srv.address() as { port: number }).port;
   const dir = await mkdtemp(path.join(tmpdir(), 'frame-cdp-'));
-  const profiles = async () => (await readdir(tmpdir())).filter((n) => n.startsWith('frame-chrome-')).sort();
+  // Other test files launch Chrome at the same time; give this one its own temp folder so only its profiles are counted.
+  const ownTmp = await mkdtemp(path.join(tmpdir(), 'frame-cdp-tmp-'));
+  const envBefore = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+  process.env.TMPDIR = process.env.TEMP = process.env.TMP = ownTmp;
+  const profiles = async () => (await readdir(ownTmp)).filter((n) => n.startsWith('frame-chrome-')).sort();
   const before = await profiles();
 
   try {
@@ -94,6 +98,8 @@ test('CDP fallback captureWithCdp exercises step loop (hover, type, click, scrol
   } finally {
     srv.close();
     priv.close();
+    for (const [k, v] of Object.entries(envBefore)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     await rm(dir, { recursive: true, force: true });
+    await rm(ownTmp, { recursive: true, force: true });
   }
 });

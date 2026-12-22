@@ -9,6 +9,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as api from '../packages/engine/src/api.ts';
+import { research } from '../packages/engine/src/research.ts';
 import { ffmpeg } from '../packages/media/src/ffmpeg.ts';
 
 const w = (t: string, s0: number) => t.split(' ').map((x, i) => ({ w: x, s: s0 + i * 0.33, e: s0 + i * 0.33 + 0.25 }));
@@ -32,8 +33,11 @@ test('story: label sentences in any language, cut one, keep the labels through l
     await api.transcribe(ctx, { asset: 'v1', file: tf });
     await api.edit(ctx, { ops: [{ op: 'format', ratio: '9:16' }, { op: 'keep', src: 'v1', ranges: [[0, 14]] }] });
 
+    // research comes before the paper edit; with no web, the built-in guide stands in (said aloud)
+    assert.match((await api.inspect(ctx, { what: 'next' }) as any).next, /video_research/);
+    await research(ctx, { action: 'save', offline: true, genre: 'generic' });
     const gates = await api.inspect(ctx, { what: 'next' }) as any;
-    assert.match(gates.stages.join('\n'), /done footage[\s\S]*done words: transcribed \(es\)[\s\S]*done cut[\s\S]*todo paper edit/);
+    assert.match(gates.stages.join('\n'), /done footage[\s\S]*done research[\s\S]*done words: transcribed \(es\)[\s\S]*done cut[\s\S]*todo paper edit/);
     assert.match(gates.next, /sentences/);
 
     const before = await api.inspect(ctx, { what: 'sentences' }) as any;

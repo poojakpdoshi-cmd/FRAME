@@ -41,7 +41,9 @@ try {
   mkdirSync(storyboard);
   const plan = frame(storyboard, ['script', lesson]);
   assert.equal(plan.script, readFileSync(lesson, 'utf8'));
-  assert.deepEqual(plan.scenes.map(({ template }) => template), ['process', 'explanation']);
+  // every idea becomes a planned diagram; the process in the lesson becomes a flow
+  assert.ok(plan.scenes.length >= 2 && plan.scenes.every(({ template }) => template === 'diagram'), JSON.stringify(plan.scenes.map(({ template }) => template)));
+  assert.ok(JSON.stringify(plan.scenes).includes('"kind":"flow"'), 'the process is drawn as a flow');
   const frames = plan.scenes.reduce((sum, scene) => sum + scene.frames, 0);
   const planFile = path.join(storyboard, 'storyboard.json');
   writeFileSync(planFile, JSON.stringify(plan, null, 2));
