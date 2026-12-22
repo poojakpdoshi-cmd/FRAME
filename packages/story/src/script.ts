@@ -1,5 +1,7 @@
-import { num, obj, oneOf, str, FrameError, type Infer } from '../../core/src/index.ts';
-import { DIAGRAM_LIMITS, THEMES, iconForLabel, validateDiagram, type DiagramKind, type DiagramSpec } from './diagrams.ts';
+import { bool, num, obj, oneOf, str, FrameError, type Infer } from '../../core/src/index.ts';
+import { DIAGRAM_LIMITS, THEMES, iconForLabel, validateDiagram, type DiagramCharacter, type DiagramKind, type DiagramSpec } from './diagrams.ts';
+import { actionForText } from './character.ts';
+import { propForText, type PropName } from './props.ts';
 import { critiqueSequence } from './graphics-critic.ts';
 import { compileStoryboard, storyboardSchema, STORYBOARD_FPS } from './storyboard.ts';
 
@@ -7,10 +9,14 @@ const optionsSchema = obj({
   wpm: num({ min: 60, max: 240 }).default(150),
   narration: str({ pattern: /^a[1-9]\d*$/ }).optional(),
   theme: oneOf(Object.keys(THEMES)).default('midnight'),
+  /** turn hooks, feelings and calls to action into animated character scenes */
+  characters: bool().default(true),
 });
 
 type Storyboard = Infer<typeof storyboardSchema>;
 type Scene = Storyboard['scenes'][number];
+/** Objects a person can hold up in one hand. */
+const HOLDABLE = new Set<PropName>(['phone', 'camera', 'book', 'coins', 'money', 'lightbulb', 'mail', 'trophy']);
 const sentenceSplitter = new Intl.Segmenter('en', { granularity: 'sentence' });
 const wordSplitter = new Intl.Segmenter('en', { granularity: 'word' });
 const SEQ_WORDS = 'first(?:ly)?|second(?:ly)?|third(?:ly)?|fourth|next|then|after that|finally|lastly|step\\s*\\d+';
@@ -151,6 +157,7 @@ interface Draft {
   kind: DiagramKind; why: string; srcText: string; /** word index of the scene's first word */ at: number; /** frame */ start: number; para: number; shrink: number;
   title?: string; items: Item[]; center?: Item; columns?: [Item[], Item[]]; columnTitles?: [string, string]; unit?: string; prefix?: string;
   accent?: string; cta?: boolean; hook?: boolean; group?: number; part?: [number, number]; stat?: Item;
+  character?: DiagramCharacter; prop?: PropName;
 }
 
 interface Idea { units: Unit[]; mode: 'single' | 'run' | 'list' | 'dates' | 'contrast' | 'change'; heading?: Unit; N?: number; noun?: string }
@@ -465,15 +472,16 @@ function specOf(d: Draft, duration: number, ctx: Ctx, mark: () => void): Diagram
       ...(item.good !== undefined && { good: item.good }), ...(withCue && { cue: cueOf(item) }) };
   };
   const title = d.title ? { title: label(d.title, 40 - suffix.length, mark) + suffix } : {};
+  // the key word of a headline is set in the accent colour
+  const accented = (text: string) => {
+    const i = d.accent ? text.toLowerCase().indexOf(d.accent.toLowerCase()) : -1;
+    return i < 0 || text.includes('*') ? text : `${text.slice(0, i)}*${text.slice(i, i + d.accent!.length)}*${text.slice(i + d.accent!.length)}`;
+  };
   switch (d.kind) {
-    case 'headline': {
-      const limit = Math.max(24, Math.floor(84 * d.shrink));
-      let text = label(d.title ?? d.srcText, limit, mark);
-      if (d.accent) {
-        const i = text.toLowerCase().indexOf(d.accent.toLowerCase());
-        if (i >= 0 && !text.includes('*')) text = `${text.slice(0, i)}*${text.slice(i, i + d.accent.length)}*${text.slice(i + d.accent.length)}`;
-      }
-      return { kind: 'headline', title: text, items: [] };
+    case 'headline': return { kind: 'headline', title: accented(label(d.title ?? d.srcText, Math.max(24, Math.floor(84 * d.shrink)), mark)), items: [] };
+    case 'scene': {
+      const text = label(d.title ?? d.srcText, 60, mark);
+      return { kind: 'scene', ...(d.cta ? { items: [{ label: text }] } : { title: accented(text), items: [] }), character: d.character!, ...(d.prop && { prop: d.prop }) };
     }
     case 'stat': return { kind: 'stat', items: [make(d.items[0]!, false)], ...(d.unit && { unit: d.unit }), ...(d.prefix && { prefix: d.prefix }) };
     case 'compare': {
@@ -534,6 +542,7 @@ function alternative(d: Draft): Draft | undefined {
     case 'venn': return { ...keep, kind: 'compare', items: [], center: undefined, columns: [[d.items[0]!], [d.items[1]!]] };
     case 'stat': return { ...headlineDraft({ text: d.srcText, at: d.at, para: d.para }, d.why), why, start: d.start, cta: d.cta, group: d.group };
     case 'headline': return d.stat ? { ...keep, kind: 'stat', items: [d.stat], title: undefined } : undefined;
+    case 'scene': return { ...keep, kind: 'headline', character: undefined, prop: undefined };
   }
 }
 
@@ -564,7 +573,7 @@ export function planScript(script: unknown, options: unknown = {}) {
   }
   const parsed = optionsSchema.parse(options);
   if (!parsed.ok) throw new FrameError('E_INPUT', parsed.issues.map(({ path, msg }) => `${path}: ${msg}`).join('; '));
-  const { wpm, narration, theme } = parsed.value;
+  const { wpm, narration, theme, characters } = parsed.value;
   const units = splitScript(script);
   const content = words(units.map((unit) => unit.text.replace(sequence, '')).join(' '));
   if (!content.some((word) => /\p{L}/u.test(word) && !vague.test(word))) {
@@ -632,6 +641,22 @@ export function planScript(script: unknown, options: unknown = {}) {
     });
     drafts = out;
     if (!changed) break;
+  }
+
+  // 2b. people: a headline whose words carry a gesture or a feeling becomes an animated character, at most one scene in three
+  if (characters) {
+    let lastScene = -3;
+    drafts.forEach((d, i) => {
+      if (d.kind !== 'headline' || i - lastScene < 3) return;
+      const found = actionForText(d.srcText);
+      const action = found ?? (d.cta ? 'wave' : undefined);
+      if (!action) return;
+      const prop = propForText(d.srcText);
+      const act = prop && HOLDABLE.has(prop) && (action === 'present' || action === 'explain' || action === 'point') ? 'hold' : action;
+      drafts[i] = { ...d, kind: 'scene', character: { action: act, side: i % 2 ? 'left' : 'right' }, ...(prop && { prop }),
+        why: `${d.why}; ${found ? 'its words suggest' : 'a call to action gets'} a person who ${act === 'hold' ? 'holds the object' : act === 'stressed' ? 'looks stressed' : `${act}s`} → animated character${prop ? ` with a ${prop}` : ''}` };
+      lastScene = i;
+    });
   }
 
   // 3. variety: never the same layout twice in a row

@@ -16,6 +16,7 @@ function specFor(kind: DiagramKind, n: number): DiagramSpec {
   if (kind === 'venn') base.center = { label: 'Overlap' };
   if (kind === 'stat') { base.items = [{ label: 'faster edits', value: 85 }]; base.unit = '%'; }
   if (kind === 'compare') base.columnTitles = ['Old', 'New'];
+  if (kind === 'scene') { base.character = { action: n ? 'present' : 'wave' }; if (n) base.prop = 'rocket'; }
   return base;
 }
 const sizes = (kind: DiagramKind) => [DIAGRAM_LIMITS[kind].min, DIAGRAM_LIMITS[kind].max];
