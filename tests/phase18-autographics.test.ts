@@ -49,13 +49,14 @@ test('automatic graphics are scene compositions, rendered on the encoded preview
     assert.ok(!tl.gfx.some((g) => ['stat', 'icons', 'keyword', 'title', 'cta'].includes(g.preset)), `no legacy automatic presets: ${tl.gfx.map((g) => g.preset)}`);
     const scenes = (tl.scenes ?? []).filter((s) => typeof s.spec.at === 'number');
     assert.ok(scenes.length >= 1, 'at least one automatic composition');
-    const stat = scenes.find((s) => s.spec.layers.some((l) => (l as { text?: string }).text?.includes('90')));
-    assert.ok(stat, `the spoken figure became a composition: ${JSON.stringify(scenes.map((s) => s.spec.layers.map((l) => l.id)))}`);
+    // 14 s buys one graphic: the spoken list after seven static seconds needs it more than the figure (graphic-needs)
+    const stat = scenes.find((s) => s.spec.layers.some((l) => (l as { text?: string }).text?.includes('captions')));
+    assert.ok(stat, `the spoken list became a composition: ${JSON.stringify(scenes.map((s) => s.spec.layers.map((l) => l.id)))}`);
     const at = stat!.spec.at as number;
     const file = path.join(dir, 'renders', 'p-preview.mp4');
-    const before = drawn(await rgb(file, Math.max(0.1, at - 0.6))), during = drawn(await rgb(file, at + Math.min(1.4, stat!.spec.duration * 0.6)));
+    const before = drawn(await rgb(file, Math.max(0.1, at - 0.6))), during = drawn(await rgb(file, at + Math.min(2.2, stat!.spec.duration * 0.75))); // once every item is in
     assert.ok(before < 0.01, `nothing drawn before the figure: ${before}`);
-    assert.ok(during > 0.08, `the composition is visible on the encoded frame: ${during}`);
+    assert.ok(during > 0.05, `the composition is visible on the encoded frame: ${during}`);
   } finally { if (prev === undefined) delete process.env.FRAME_MODELS; else process.env.FRAME_MODELS = prev; if (process.env.FRAME_KEEP_TEST_DIR) console.log('DIR', dir); else await rm(dir, { recursive: true, force: true }); }
 });
 

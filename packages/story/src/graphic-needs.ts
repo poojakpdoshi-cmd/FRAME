@@ -99,7 +99,8 @@ export function graphicNeeds(
     const stepsHit = detectStep(s) !== undefined || SEQ.test(text);
     if (stepsHit) {
       const steps = stepsOf(s);
-      set({ kind: 'steps', t0: steps[0]?.t ?? s.words[0]!.s, steps }, 2, 'a sequence of steps');
+      // one step is not a sequence ("the next morning"): only two or more steps can be drawn
+      if (steps.length >= 2) set({ kind: 'steps', t0: steps[0]!.t, steps }, 2, 'a sequence of steps');
     }
     const list = detectList(s);
     if (list && list.length >= 2) set({ kind: 'list', t0: list[0]!.t, list }, 3, `spoken list of ${list.length} items`);
